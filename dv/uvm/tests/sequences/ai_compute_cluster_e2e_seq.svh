@@ -10,6 +10,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
     localparam bit [31:0] REG_CPLQ_SIZE = 32'h0000_0098;
     localparam bit [31:0] REG_CPLQ_TAIL = 32'h0000_009c;
     localparam bit [31:0] REG_CPLQ_HEAD = 32'h0000_00cc;
+    localparam bit [31:0] REG_SPAD_INFO = 32'h0000_0164;
     localparam bit [31:0] REG_DOORBELL = 32'h0000_00a0;
     localparam bit [31:0] REG_ABORT = 32'h0000_00a4;
     localparam bit [31:0] REG_DMA_CTRL = 32'h0000_00b0;
@@ -18,46 +19,22 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
     localparam bit [31:0] REG_DMA_SPAD = 32'h0000_00bc;
     localparam bit [31:0] REG_DMA_LEN = 32'h0000_00c0;
 
-    localparam bit [31:0] CMDQ_LOCAL = 32'h0000_4000;
-    localparam bit [31:0] CPLQ_LOCAL = 32'h0000_5000;
-    localparam bit [31:0] MATRIX_A_LOCAL = 32'h0001_0000;
-    localparam bit [31:0] MATRIX_B_LOCAL = 32'h0001_2000;
-    localparam bit [31:0] MATRIX_Y_LOCAL = 32'h0003_0000;
-    localparam bit [31:0] GELU_A_LOCAL = 32'h0002_0000;
-    localparam bit [31:0] GELU_B_LOCAL = 32'h0002_0100;
-    localparam bit [31:0] GELU_Y0_LOCAL = 32'h0002_0200;
-    localparam bit [31:0] GELU_Y1_LOCAL = 32'h0002_0300;
-    localparam bit [31:0] CNM_A_LOCAL = 32'h0004_8000;
-    localparam bit [31:0] CNM_B_LOCAL = 32'h0004_9000;
-    localparam bit [31:0] CNM_Y_LOCAL = 32'h0004_a000;
-    localparam bit [31:0] CLUSTER_SWEEP_CMDQ = 32'h0000_4400;
-    localparam bit [31:0] CLUSTER_SWEEP_CPLQ = 32'h0000_5400;
-    localparam bit [31:0] CLUSTER_CONTRACT_CMDQ = 32'h0000_4800;
-    localparam bit [31:0] CLUSTER_CONTRACT_CPLQ = 32'h0000_5800;
-    localparam bit [31:0] CONTRACT_SHARED_LOCAL = 32'h0004_7000;
-    localparam bit [31:0] CONTRACT_B_LOCAL = 32'h0004_7200;
-    localparam bit [31:0] CONTRACT_Y0_LOCAL = 32'h0004_7400;
-    localparam bit [31:0] CONTRACT_Y1_LOCAL = 32'h0004_7500;
-    localparam bit [31:0] CONTRACT_MUTATED_Y_LOCAL = 32'h0004_7600;
-    localparam bit [31:0] CONTRACT_SFU_Y_LOCAL = 32'h0004_7800;
-    localparam bit [31:0] SCALAR_A_LOCAL = 32'h0004_6000;
-    localparam bit [31:0] SCALAR_B_LOCAL = 32'h0004_6100;
-    localparam bit [31:0] SCALAR_Y_LOCAL = 32'h0004_6200;
-    localparam bit [31:0] FP_A_LOCAL = 32'h0004_6400;
-    localparam bit [31:0] FP_B_LOCAL = 32'h0004_6404;
-    localparam bit [31:0] FP_Y_LOCAL = 32'h0004_6408;
-    localparam bit [31:0] CONV_A_LOCAL = 32'h0004_6600;
-    localparam bit [31:0] CONV_W_LOCAL = 32'h0004_6640;
-    localparam bit [31:0] CONV_Y_LOCAL = 32'h0004_6680;
-    localparam bit [31:0] KV_VECTOR_LOCAL = 32'h0004_6800;
-    localparam bit [31:0] KV_CACHE_LOCAL = 32'h0004_6840;
-    localparam bit [31:0] KV_READ_LOCAL = 32'h0004_6900;
-    localparam bit [31:0] SWEEP_MATRIX_Y_LOCAL = 32'h0004_c000;
-    localparam bit [31:0] SWEEP_CNM_Y_LOCAL = 32'h0004_c800;
-    localparam bit [31:0] SWEEP_SFU_Y_LOCAL = 32'h0004_d000;
-    localparam bit [31:0] FAULT_Y_LOCAL = 32'h0004_e000;
-    localparam bit [31:0] MATRIX_FAULT_A_LOCAL = 32'h0004_f000;
-    localparam bit [31:0] MATRIX_FAULT_B_LOCAL = 32'h0004_f100;
+    bit [31:0] CMDQ_LOCAL, CPLQ_LOCAL, MATRIX_A_LOCAL, MATRIX_B_LOCAL, MATRIX_Y_LOCAL;
+    bit [31:0] GELU_A_LOCAL, GELU_B_LOCAL, GELU_Y0_LOCAL, GELU_Y1_LOCAL;
+    bit [31:0] CNM_A_LOCAL, CNM_B_LOCAL, CNM_Y_LOCAL;
+    bit [31:0] CLUSTER_SWEEP_CMDQ, CLUSTER_SWEEP_CPLQ;
+    bit [31:0] CLUSTER_CONTRACT_CMDQ, CLUSTER_CONTRACT_CPLQ;
+    bit [31:0] CONTRACT_SHARED_LOCAL, CONTRACT_B_LOCAL, CONTRACT_Y0_LOCAL;
+    bit [31:0] CONTRACT_Y1_LOCAL, CONTRACT_MUTATED_Y_LOCAL, CONTRACT_SFU_Y_LOCAL;
+    bit [31:0] SCALAR_A_LOCAL, SCALAR_B_LOCAL, SCALAR_Y_LOCAL;
+    bit [31:0] FP_A_LOCAL, FP_B_LOCAL, FP_Y_LOCAL;
+    bit [31:0] CONV_A_LOCAL, CONV_W_LOCAL, CONV_Y_LOCAL;
+    bit [31:0] KV_VECTOR_LOCAL, KV_CACHE_LOCAL, KV_READ_LOCAL;
+    bit [31:0] SWEEP_MATRIX_Y_LOCAL, SWEEP_CNM_Y_LOCAL, SWEEP_SFU_Y_LOCAL;
+    bit [31:0] FAULT_Y_LOCAL, MATRIX_FAULT_A_LOCAL, MATRIX_FAULT_B_LOCAL;
+    bit [31:0] DMA_SOURCE_LOCAL, ABORT_MATRIX_DST_LOCAL, ABORT_SFU_DST_LOCAL;
+    bit [31:0] RESET_MATRIX_DST_LOCAL, RESET_SFU_DST_LOCAL, RESET_SWEEP_DST_LOCAL;
+    ai_compute_cluster_spad_map spad_map;
 
     virtual ai_compute_cluster_if compute_vif;
     bit [31:0] rng_state;
@@ -104,6 +81,67 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
 
     task automatic spad_write(input bit [31:0] addr, input bit [31:0] data);
         axil_write(CIMFORGE_SPAD_BASE + addr, data);
+    endtask
+
+    task automatic initialize_spad_map();
+        bit [31:0] spad_bytes;
+        axil_read(REG_SPAD_INFO, spad_bytes);
+        spad_map = ai_compute_cluster_spad_map::type_id::create("cluster_spad_map");
+        if (!spad_map.build(spad_bytes))
+            `uvm_fatal("CLUSTER_SPAD_MAP", $sformatf(
+                "fixture map does not fit or overlaps: SPAD_INFO=%0d bytes required_end=%0d regions=%0d",
+                spad_bytes, spad_map.mapped_end(), spad_map.allocated_regions))
+
+        CMDQ_LOCAL = spad_map.addr(CL_SPAD_CMDQ);
+        CPLQ_LOCAL = spad_map.addr(CL_SPAD_CPLQ);
+        CLUSTER_SWEEP_CMDQ = spad_map.addr(CL_SPAD_SWEEP_CMDQ);
+        CLUSTER_SWEEP_CPLQ = spad_map.addr(CL_SPAD_SWEEP_CPLQ);
+        CLUSTER_CONTRACT_CMDQ = spad_map.addr(CL_SPAD_CONTRACT_CMDQ);
+        CLUSTER_CONTRACT_CPLQ = spad_map.addr(CL_SPAD_CONTRACT_CPLQ);
+        MATRIX_A_LOCAL = spad_map.addr(CL_SPAD_MATRIX_A);
+        MATRIX_B_LOCAL = spad_map.addr(CL_SPAD_MATRIX_B);
+        MATRIX_Y_LOCAL = spad_map.addr(CL_SPAD_MATRIX_Y);
+        GELU_A_LOCAL = spad_map.addr(CL_SPAD_GELU_A);
+        GELU_B_LOCAL = spad_map.addr(CL_SPAD_GELU_B);
+        GELU_Y0_LOCAL = spad_map.addr(CL_SPAD_GELU_Y0);
+        GELU_Y1_LOCAL = spad_map.addr(CL_SPAD_GELU_Y1);
+        CNM_A_LOCAL = spad_map.addr(CL_SPAD_CNM_A);
+        CNM_B_LOCAL = spad_map.addr(CL_SPAD_CNM_B);
+        CNM_Y_LOCAL = spad_map.addr(CL_SPAD_CNM_Y);
+        CONTRACT_SHARED_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_SHARED);
+        CONTRACT_B_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_B);
+        CONTRACT_Y0_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_Y0);
+        CONTRACT_Y1_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_Y1);
+        CONTRACT_MUTATED_Y_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_MUTATED_Y);
+        CONTRACT_SFU_Y_LOCAL = spad_map.addr(CL_SPAD_CONTRACT_SFU_Y);
+        SCALAR_A_LOCAL = spad_map.addr(CL_SPAD_SCALAR_A);
+        SCALAR_B_LOCAL = spad_map.addr(CL_SPAD_SCALAR_B);
+        SCALAR_Y_LOCAL = spad_map.addr(CL_SPAD_SCALAR_Y);
+        FP_A_LOCAL = spad_map.addr(CL_SPAD_FP_A);
+        FP_B_LOCAL = spad_map.addr(CL_SPAD_FP_B);
+        FP_Y_LOCAL = spad_map.addr(CL_SPAD_FP_Y);
+        CONV_A_LOCAL = spad_map.addr(CL_SPAD_CONV_A);
+        CONV_W_LOCAL = spad_map.addr(CL_SPAD_CONV_W);
+        CONV_Y_LOCAL = spad_map.addr(CL_SPAD_CONV_Y);
+        KV_VECTOR_LOCAL = spad_map.addr(CL_SPAD_KV_VECTOR);
+        KV_CACHE_LOCAL = spad_map.addr(CL_SPAD_KV_CACHE);
+        KV_READ_LOCAL = spad_map.addr(CL_SPAD_KV_READ);
+        SWEEP_MATRIX_Y_LOCAL = spad_map.addr(CL_SPAD_SWEEP_MATRIX_Y);
+        SWEEP_CNM_Y_LOCAL = spad_map.addr(CL_SPAD_SWEEP_CNM_Y);
+        SWEEP_SFU_Y_LOCAL = spad_map.addr(CL_SPAD_SWEEP_SFU_Y);
+        FAULT_Y_LOCAL = spad_map.addr(CL_SPAD_FAULT_Y);
+        MATRIX_FAULT_A_LOCAL = spad_map.addr(CL_SPAD_MATRIX_FAULT_A);
+        MATRIX_FAULT_B_LOCAL = spad_map.addr(CL_SPAD_MATRIX_FAULT_B);
+        DMA_SOURCE_LOCAL = spad_map.addr(CL_SPAD_DMA_SOURCE);
+        ABORT_MATRIX_DST_LOCAL = spad_map.addr(CL_SPAD_ABORT_MATRIX_DST);
+        ABORT_SFU_DST_LOCAL = spad_map.addr(CL_SPAD_ABORT_SFU_DST);
+        RESET_MATRIX_DST_LOCAL = spad_map.addr(CL_SPAD_RESET_MATRIX_DST);
+        RESET_SFU_DST_LOCAL = spad_map.addr(CL_SPAD_RESET_SFU_DST);
+        RESET_SWEEP_DST_LOCAL = spad_map.addr(CL_SPAD_RESET_SWEEP_DST);
+        `uvm_info("CLUSTER_SPAD_MAP_PASS", $sformatf(
+            "capacity=%0dKiB bytes=%0d mapped_end=0x%08h regions=%0d disjoint=1",
+            spad_bytes / 1024, spad_bytes, spad_map.mapped_end(),
+            spad_map.allocated_regions), UVM_LOW)
     endtask
 
     task automatic expect_spad(input bit [31:0] addr, input bit [31:0] expected, input string tag);
@@ -435,7 +473,6 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
     endtask
 
     task automatic run_dma_store_response_test();
-        localparam bit [31:0] DMA_SOURCE_SPAD = 32'h0005_8000;
         localparam bit [31:0] DMA_DEST_DDR = 32'h0000_1800;
         bit [31:0] expected[0:3];
         bit [31:0] dma_status;
@@ -448,10 +485,10 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
 
         for (word_idx = 0; word_idx < 4; word_idx++) begin
             expected[word_idx] = 32'hd00d_1000 ^ (word_idx * 32'h0101_0101);
-            spad_write(DMA_SOURCE_SPAD + (word_idx << 2), expected[word_idx]);
+            spad_write(DMA_SOURCE_LOCAL + (word_idx << 2), expected[word_idx]);
         end
         axil_write(REG_DMA_EXT, DMA_DEST_DDR);
-        axil_write(REG_DMA_SPAD, DMA_SOURCE_SPAD);
+        axil_write(REG_DMA_SPAD, DMA_SOURCE_LOCAL);
         axil_write(REG_DMA_LEN, 32'd4);
         axil_write(REG_DMA_CTRL, 32'd3); // SPAD -> DDR store
 
@@ -744,7 +781,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
         for (engine = 0; engine < 7; engine++) begin
             task_id = 16'h0700 + engine;
             completion_base = CLUSTER_CONTRACT_CPLQ + 32'h400 + (engine * 32'h10);
-            reset_dst = 32'h0003_3000 + (engine * 32'h100);
+            reset_dst = RESET_SWEEP_DST_LOCAL + (engine * 32'h100);
             sentinel = 32'hbad0_7000 + engine;
             spad_write(reset_dst, sentinel);
             for (poll = 0; poll < 4; poll++)
@@ -1056,6 +1093,8 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
 
         if (compute_vif == null)
             `uvm_fatal("CLUSTER_NOVIF", "real compute cluster sequence requires compute_vif")
+
+        initialize_spad_map();
 
         seed = 20261025;
         void'($value$plusargs("COMPUTE_CLUSTER_SEED=%d", seed));
@@ -1552,12 +1591,12 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
         // Abort two real in-flight engines after their overlap is observed.
         // Sentinels prove the Matrix tile has not started writeback at abort.
         for (word_idx = 0; word_idx < 4; word_idx++)
-            spad_write(32'h0003_1000 + (word_idx << 2), 32'hbad0_0600 + word_idx);
+            spad_write(ABORT_MATRIX_DST_LOCAL + (word_idx << 2), 32'hbad0_0600 + word_idx);
         write_v3_desc(CMDQ_LOCAL + 32'h100, 8'h30, 16'h0610,
-                      MATRIX_A_LOCAL, MATRIX_B_LOCAL, 32'h0003_1000,
+                      MATRIX_A_LOCAL, MATRIX_B_LOCAL, ABORT_MATRIX_DST_LOCAL,
                       16'd16, 16'd16, 16'd16);
         write_v3_desc(CMDQ_LOCAL + 32'h140, 8'h35, 16'h0611,
-                      GELU_A_LOCAL, 32'd0, 32'h0003_1100,
+                      GELU_A_LOCAL, 32'd0, ABORT_SFU_DST_LOCAL,
                       16'd0, 16'd0, 16'd1024);
         axil_write(REG_CMDQ_BASE, CMDQ_LOCAL + 32'h100);
         axil_write(REG_CMDQ_SIZE, 32'd4);
@@ -1582,7 +1621,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
         expect_spad(CPLQ_LOCAL + 32'h110, 32'h0000_0611, "abort SFU task ID");
         expect_spad(CPLQ_LOCAL + 32'h114, 32'h0000_0032, "abort SFU status/code");
         for (word_idx = 0; word_idx < 4; word_idx++)
-            expect_spad(32'h0003_1000 + (word_idx << 2), 32'hbad0_0600 + word_idx,
+            expect_spad(ABORT_MATRIX_DST_LOCAL + (word_idx << 2), 32'hbad0_0600 + word_idx,
                         $sformatf("abort Matrix no-writeback[%0d]", word_idx));
         if (compute_vif.engine_busy != 0)
             `uvm_fatal("CLUSTER_ABORT", $sformatf("abort completion published with engine_busy=%07b", compute_vif.engine_busy))
@@ -1594,12 +1633,12 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
         // contents are retained across accelerator reset; the command and
         // completion lifecycle state must be cleared without stale writeback.
         for (word_idx = 0; word_idx < 4; word_idx++)
-            spad_write(32'h0003_2000 + (word_idx << 2), 32'hbad0_0620 + word_idx);
+            spad_write(RESET_MATRIX_DST_LOCAL + (word_idx << 2), 32'hbad0_0620 + word_idx);
         write_v3_desc(CMDQ_LOCAL + 32'h200, 8'h30, 16'h0620,
-                      MATRIX_A_LOCAL, MATRIX_B_LOCAL, 32'h0003_2000,
+                      MATRIX_A_LOCAL, MATRIX_B_LOCAL, RESET_MATRIX_DST_LOCAL,
                       16'd16, 16'd16, 16'd16);
         write_v3_desc(CMDQ_LOCAL + 32'h240, 8'h35, 16'h0621,
-                      GELU_A_LOCAL, 32'd0, 32'h0003_2100,
+                      GELU_A_LOCAL, 32'd0, RESET_SFU_DST_LOCAL,
                       16'd0, 16'd0, 16'd1024);
         axil_write(REG_CMDQ_BASE, CMDQ_LOCAL + 32'h200);
         axil_write(REG_CMDQ_SIZE, 32'd4);
@@ -1631,7 +1670,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
         if (value !== 32'd0)
             `uvm_fatal("CLUSTER_RESET", $sformatf("stale completion tail after reset: %0d", value))
         for (word_idx = 0; word_idx < 4; word_idx++)
-            expect_spad(32'h0003_2000 + (word_idx << 2), 32'hbad0_0620 + word_idx,
+            expect_spad(RESET_MATRIX_DST_LOCAL + (word_idx << 2), 32'hbad0_0620 + word_idx,
                         $sformatf("reset Matrix no-writeback[%0d]", word_idx));
 
         // Prove the real cluster and queue path recover after reset by
