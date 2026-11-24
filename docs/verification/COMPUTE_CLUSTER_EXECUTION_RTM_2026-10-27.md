@@ -203,6 +203,33 @@ SHA-256 evidence:
 - `CLUSTER-S2-TOP-SMOKE-FA2B` retains one `[LOOP-REROLL-ENABLED]` fixture warning; it is not an SVA port warning and is not silently counted as zero-warning.
 - Whole-top URG line/condition/FSM/branch/assertion/group figures include DUT, SVA, testbench and UVM. They are not DUT-only coverage. Do not use them as a cluster closure percentage.
 
+## V1.2 P0 branch addendum — `NMAFORGE-V1.2-P0-C668479-20261124`
+
+This addendum is a separate source-bound run on research branch
+`feat/shape-adaptive-gemv-v2`, source SHA
+`c668479570e182e833146fd4a5f1d15bd06daf6c`; it does not change the inherited
+24 PASS-SCOPED / 14 PARTIAL classification above, which refers to the selected
+candidate source identities recorded in this RTM.
+
+The former 128 KiB `CLUSTER_MEMORY_EMPTY` setup was reproduced at SHA
+`f919bb787dab1a4e3bef44b5308ead56d6e77b72`: fixture address `0x7d000` returned
+SLVERR before an engine transaction. A SPAD_INFO-driven, capacity-checked map
+now allocates 46 disjoint fixture regions through `0x9740`. Compute Cluster
+real-top UVM passed 3 seeds each at 128/256/512 KiB; every seed checked 5,368
+words with no mismatch, unknown, stale or orphan response. Current-branch
+`ai_smoke` and the 20-case seeded top regression also passed. No Product RTL,
+ABI or protection-policy change was made.
+
+The report's [Requirement-to-Testpoint mapping delta](NMAFORGE_V1_2_P0_RUN_REPORT.md#dv-testpoint-mapping-delta-for-this-run)
+maps the new run markers to affected `REQ-CL` and `REQ-PC` rows and records
+coverage limits. Formal (3/3 dispatch/ownership assertions, 7/7 dispatch covers)
+and passive-monitor checker-sensitivity mutation (25/25) remain separate
+evidence classes. Full per-engine protection crosses, independent per-engine
+scoreboard components, full requirement closure, and external-fabric reset
+qualification remain open. Exact commands, exit codes, tool versions, CSV and
+compressed raw-log SHA-256 digests are in the [P0 run report](NMAFORGE_V1_2_P0_RUN_REPORT.md)
+and [`run_manifest.json`](../../benchmark/representative/v1_2/p0/run_manifest.json).
+
 ## Sign-off interpretation
 
 This RTM supports **CL-RC1 review** and a **bounded CL-RC2 evidence review**. It does not meet CL-DV-v1.0 closure: `OPEN-CL-003` remains for target external-fabric qualification; partial Line WSTRB semantics and broader legal fault/reset crosses remain open. All 38 requirements have PASS-SCOPED/PARTIAL dispositions (24/14); no item is BLOCKED_SPEC or NOT_RUN, but this does not mean all requirements are closed. Behavioral AXI R/B reset is checked by R27; Matrix accepted-read fault lifecycle by R30; CNM/DMA-SPAD abort/reset and RREADY stalls by R31; accepted-read reset on all seven top engines by R32; Matrix FSM legal guard dispositions by R28. See [readiness report](COMPUTE_CLUSTER_DV_SIGNOFF_READINESS_2026-10-27.md) and [open issue list](COMPUTE_CLUSTER_OPEN_ISSUES_2026-10-27.md).
