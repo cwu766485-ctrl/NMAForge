@@ -101,53 +101,49 @@ module ai_accel_regs #(
     reg [3:0] error_code_n, error_source_n, dma_error_code_n;
     reg [31:0] result_n, cycles_n, elements_n;
 
+    wire status_clear_done = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == STATUS && reg_req_wdata[1]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_error = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == STATUS && reg_req_wdata[2]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_irq = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == IRQ_STATUS && reg_req_wdata[0]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_dma = status_write && a == DMA_CTRL &&
+                            reg_req_wdata[0] && !processor_busy && !dma_busy;
+    wire status_clear_dma_done = status_write && a == DMA_STATUS && reg_req_wdata[1];
+    wire status_clear_dma_error = status_write && a == DMA_STATUS && reg_req_wdata[2];
+
     always @(*) begin
-      done_n=done_r; error_n=error_r; irq_status_n=irq_status_r;
-      error_code_n=error_code_r; error_source_n=error_source_r;
-      result_n=result_r; cycles_n=cycles_r; elements_n=elements_r;
-      dma_done_n=dma_done_r; dma_error_n=dma_error_r;
-      dma_error_code_n=dma_error_code_r;
-      if(processor_event_valid) begin
-        done_n=1; error_n=processor_event_error;
-        error_code_n=processor_event_error_code;
-        error_source_n=processor_event_error ? 4'd1 : 4'd0;
-        result_n=processor_event_result; cycles_n=processor_event_cycles;
-        elements_n=processor_event_elements; irq_status_n=1;
-      end
-      if(dma_done) begin
-        dma_done_n=1; dma_error_n=dma_error; dma_error_code_n=dma_error_code;
-        if(dma_error) begin
-          error_n=1; error_code_n=dma_error_code;
-          error_source_n=4'd2; irq_status_n=1;
-        end
-      end
-      if(status_write) case(a)
-        CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        STATUS: begin
-          if(reg_req_wdata[1]) done_n=0;
-          if(reg_req_wdata[2]) begin error_n=0; error_code_n=0; error_source_n=0; end
-        end
-        IRQ_STATUS: if(reg_req_wdata[0]) irq_status_n=0;
-        DOORBELL: if(!processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        DMA_CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          dma_done_n=0; dma_error_n=0; dma_error_code_n=0;
-        end
-        DMA_STATUS: begin
-          if(reg_req_wdata[1]) dma_done_n=0;
-          if(reg_req_wdata[2]) begin dma_error_n=0; dma_error_code_n=0; end
-        end
-        TILE_CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        default: begin end
-      endcase
+      done_n = status_clear_done ? 1'b0 :
+               processor_event_valid ? 1'b1 : done_r;
+      error_n = status_clear_error ? 1'b0 :
+                (dma_done && dma_error) ? 1'b1 :
+                processor_event_valid ? processor_event_error : error_r;
+      irq_status_n = status_clear_irq ? 1'b0 :
+                     ((dma_done && dma_error) || processor_event_valid) ? 1'b1 : irq_status_r;
+      error_code_n = status_clear_error ? 4'd0 :
+                     (dma_done && dma_error) ? dma_error_code :
+                     processor_event_valid ? processor_event_error_code : error_code_r;
+      error_source_n = status_clear_error ? 4'd0 :
+                       (dma_done && dma_error) ? 4'd2 :
+                       processor_event_valid ? (processor_event_error ? 4'd1 : 4'd0) : error_source_r;
+      result_n = processor_event_valid ? processor_event_result : result_r;
+      cycles_n = processor_event_valid ? processor_event_cycles : cycles_r;
+      elements_n = processor_event_valid ? processor_event_elements : elements_r;
+      dma_done_n = status_clear_dma || status_clear_dma_done ? 1'b0 :
+                   dma_done ? 1'b1 : dma_done_r;
+      dma_error_n = status_clear_dma || status_clear_dma_error ? 1'b0 :
+                    dma_done ? dma_error : dma_error_r;
+      dma_error_code_n = status_clear_dma || status_clear_dma_error ? 4'd0 :
+                         dma_done ? dma_error_code : dma_error_code_r;
     end
     // Keep the legal-address and write-protection policies in one place.
     // The read and write muxes below remain the ABI source of truth.

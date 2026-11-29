@@ -88,13 +88,12 @@ module ai_conv3x3_linebuffer_core #(
         IDLE: begin busy<=0; error<=0; error_code<=0; if(start) begin
           if(op_mode!=OP_CONV3X3 && op_mode!=OP_DWCONV3X3) begin error<=1; error_code<=ERR_OP; state_r<=ERROR; end
           else if(height<3||width<3||width>MAX_WIDTH) begin error<=1; error_code<=ERR_CONFIG; state_r<=ERROR; end
-          else begin busy<=1; src_r<=src0_base; weight_r<=src1_base; dst_r<=dst_base; h_r<=height; w_r<=width; watchdog_r<=watchdog_limit; row_r<=0; col_r<=0; row_bank_r<=0; weight_idx_r<=0; element_count<=0; result<=0; state_r<=W_REQ; end
+          else begin busy<=1; row_r<=0; col_r<=0; row_bank_r<=0; weight_idx_r<=0; element_count<=0; result<=0; state_r<=W_REQ; end
         end end
         W_REQ: if(spad_ready) state_r<=W_WAIT;
-        W_WAIT: if(spad_rsp_valid) begin weights[weight_idx_r]<=spad_rdata[7:0]; if(weight_idx_r==8) state_r<=P_REQ; else begin weight_idx_r<=weight_idx_r+1; state_r<=W_REQ; end end
+        W_WAIT: if(spad_rsp_valid) begin if(weight_idx_r==8) state_r<=P_REQ; else begin weight_idx_r<=weight_idx_r+1; state_r<=W_REQ; end end
         P_REQ: if(spad_ready) state_r<=P_WAIT;
         P_WAIT: if(spad_rsp_valid) begin
-          case(row_bank_r) 0:line0[col_r]<=spad_rdata[7:0]; 1:line1[col_r]<=spad_rdata[7:0]; default:line2[col_r]<=spad_rdata[7:0]; endcase
           if(row_r>=2 && col_r>=2) state_r<=CALC; else state_r<=NEXT;
         end
         CALC: begin
@@ -106,6 +105,33 @@ module ai_conv3x3_linebuffer_core #(
         NEXT: if(col_r+1>=w_r) begin col_r<=0; if(row_r+1>=h_r) state_r<=DONE; else begin row_r<=row_r+1; row_bank_r<=row_bank_r==2?0:row_bank_r+1; state_r<=P_REQ; end end else begin col_r<=col_r+1; state_r<=P_REQ; end
         DONE: begin busy<=0; done<=1; state_r<=IDLE; end
         ERROR: begin busy<=0; done<=1; state_r<=IDLE; end
+      endcase
+    end
+  end
+  // These command fields are consumed only after a valid start handshake.
+  // Keep their enables outside the asynchronous reset process.
+  always @(posedge clk) begin
+    if (state_r==IDLE && start &&
+        (op_mode==OP_CONV3X3 || op_mode==OP_DWCONV3X3) &&
+        height>=3 && width>=3 && width<=MAX_WIDTH) begin
+      src_r       <= src0_base;
+      weight_r    <= src1_base;
+      dst_r       <= dst_base;
+      h_r         <= height;
+      w_r         <= width;
+      watchdog_r  <= watchdog_limit;
+    end
+  end
+  // Weight storage is data state.  Keep its write port synchronous so the
+  // asynchronous control reset cannot be inferred as a memory write enable.
+  always @(posedge clk) begin
+    if (state_r==W_WAIT && spad_rsp_valid)
+      weights[weight_idx_r] <= spad_rdata[7:0];
+    if (state_r==P_WAIT && spad_rsp_valid) begin
+      case (row_bank_r)
+        0: line0[col_r] <= spad_rdata[7:0];
+        1: line1[col_r] <= spad_rdata[7:0];
+        default: line2[col_r] <= spad_rdata[7:0];
       endcase
     end
   end
