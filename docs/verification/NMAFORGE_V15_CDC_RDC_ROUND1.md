@@ -4,7 +4,7 @@
 
 - Branch: `integration/nmaforge-v1.5_lint_cdc_rdc`
 - Baseline: `1eb6daab03beb9463c7b74cefa532a39ece8a3d3`
-- Final commit: recorded after this document is committed
+- Final commit: `e8d1f305a4037674f99234224039088128e4ca71` (report metadata commit follows)
 - Tool host: Rocky Linux 8.10, SpyGlass/VCS V-2023.12-SP1
 - Product RTL changes in this round: none. The round closes analysis and verification
   dispositions without changing compute datapaths, SPAD capacity, ABI, FIFO architecture,
