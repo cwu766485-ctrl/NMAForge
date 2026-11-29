@@ -61,7 +61,7 @@ module ai_banked_cnm_core(
     reg [31:0] watchdog_limit_r;
     reg cnm_protection_error_seen_r;
     wire local_start = (state_r == ST_LAUNCH);
-    wire [3:0] local_busy, local_done, local_error;
+    wire [3:0] local_done, local_error;
     wire signed [63:0] sum0, sum1, sum2, sum3;
     wire signed [63:0] global_sum = sum0 + sum1 + sum2 + sum3;
     wire signed [63:0] shifted_sum = global_sum >>> scale_shift_r;
@@ -91,7 +91,7 @@ module ai_banked_cnm_core(
         .req_valid(cnm_req_valid[0]), .req_addr(cnm_addr0), .req_ready(cnm_req_ready[0]),
         .rsp_valid(cnm_rsp_valid[0]), .rsp_data(cnm_data0),
         .rsp_parity_error(cnm_parity_error[0] | cnm_protection_error),
-        .busy(local_busy[0]), .done(local_done[0]), .error(local_error[0]),
+        .done(local_done[0]), .error(local_error[0]),
         .local_sum(sum0), .read_issue_events(l0_reads), .prefetch_events(l0_prefetch),
         .compute_events(l0_compute), .response_wait_cycles(l0_wait)
     );
@@ -101,7 +101,7 @@ module ai_banked_cnm_core(
         .req_valid(cnm_req_valid[1]), .req_addr(cnm_addr1), .req_ready(cnm_req_ready[1]),
         .rsp_valid(cnm_rsp_valid[1]), .rsp_data(cnm_data1),
         .rsp_parity_error(cnm_parity_error[1] | cnm_protection_error),
-        .busy(local_busy[1]), .done(local_done[1]), .error(local_error[1]),
+        .done(local_done[1]), .error(local_error[1]),
         .local_sum(sum1), .read_issue_events(l1_reads), .prefetch_events(l1_prefetch),
         .compute_events(l1_compute), .response_wait_cycles(l1_wait)
     );
@@ -111,7 +111,7 @@ module ai_banked_cnm_core(
         .req_valid(cnm_req_valid[2]), .req_addr(cnm_addr2), .req_ready(cnm_req_ready[2]),
         .rsp_valid(cnm_rsp_valid[2]), .rsp_data(cnm_data2),
         .rsp_parity_error(cnm_parity_error[2] | cnm_protection_error),
-        .busy(local_busy[2]), .done(local_done[2]), .error(local_error[2]),
+        .done(local_done[2]), .error(local_error[2]),
         .local_sum(sum2), .read_issue_events(l2_reads), .prefetch_events(l2_prefetch),
         .compute_events(l2_compute), .response_wait_cycles(l2_wait)
     );
@@ -121,7 +121,7 @@ module ai_banked_cnm_core(
         .req_valid(cnm_req_valid[3]), .req_addr(cnm_addr3), .req_ready(cnm_req_ready[3]),
         .rsp_valid(cnm_rsp_valid[3]), .rsp_data(cnm_data3),
         .rsp_parity_error(cnm_parity_error[3] | cnm_protection_error),
-        .busy(local_busy[3]), .done(local_done[3]), .error(local_error[3]),
+        .done(local_done[3]), .error(local_error[3]),
         .local_sum(sum3), .read_issue_events(l3_reads), .prefetch_events(l3_prefetch),
         .compute_events(l3_compute), .response_wait_cycles(l3_wait)
     );

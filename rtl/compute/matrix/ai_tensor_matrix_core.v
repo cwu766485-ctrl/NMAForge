@@ -223,8 +223,8 @@ module ai_tensor_matrix_core #(
     wire prefetch_active = (prefetch_state_r != PF_IDLE);
     wire prefetch_is_b_req = (prefetch_state_r == PF_B_REQ);
     wire prefetch_request_pending =
-        ((prefetch_state_r == PF_A_REQ) && (prefetch_group_r < a_group_count)) ||
-        ((prefetch_state_r == PF_B_REQ) && (prefetch_group_r < b_group_count));
+        ((prefetch_state_r == PF_A_REQ) && ({29'd0,prefetch_group_r} < a_group_count)) ||
+        ((prefetch_state_r == PF_B_REQ) && ({29'd0,prefetch_group_r} < b_group_count));
     wire [31:0] prefetch_word_offset =
         (({29'd0,prefetch_group_r} * {16'd0,k_words_r}) +
          {16'd0,prefetch_k_group_r}) << 4;
@@ -240,12 +240,12 @@ module ai_tensor_matrix_core #(
     wire [15:0] banked_request_k_group = prefetch_active ?
                                          prefetch_k_group_r : k_group_r;
     wire banked_request_buffer = prefetch_active ? prefetch_buffer_r : 1'b0;
-    wire a_cache_tag_match = ENABLE_A_TILE_CACHE &&
+    wire a_cache_tag_match = (ENABLE_A_TILE_CACHE != 0) &&
                              (k_words_r <= A_TILE_CACHE_K_WORDS) &&
                              (a_cache_base_r == a_tile_base_r);
     wire a_cache_initial_hit = a_cache_tag_match &&
                                a_cache_valid_r[k_group_r[3:0]];
-    wire a_cache_prefetch_hit = ENABLE_A_TILE_CACHE &&
+    wire a_cache_prefetch_hit = (ENABLE_A_TILE_CACHE != 0) &&
         (k_words_r <= A_TILE_CACHE_K_WORDS) &&
         (a_cache_base_r == a_tile_base_r) &&
         (prefetch_kick_k_group < A_TILE_CACHE_K_WORDS) &&
@@ -259,8 +259,8 @@ module ai_tensor_matrix_core #(
     wire banked_read_accept = banked_read_valid && banked_ready;
     wire read_request_pending = prefetch_active ? prefetch_request_pending :
         (((state_r == ST_A_REQ) && !a_cache_initial_copy &&
-          (read_group_r < a_group_count)) ||
-         ((state_r == ST_B_REQ) && (read_group_r < b_group_count)));
+          ({29'd0,read_group_r} < a_group_count)) ||
+         ((state_r == ST_B_REQ) && ({29'd0,read_group_r} < b_group_count)));
     wire banked_response_accept = banked_rsp_valid &&
                                   (read_outstanding_count != 0);
     wire banked_response_fault = banked_response_accept &&
@@ -333,14 +333,6 @@ module ai_tensor_matrix_core #(
     wire [31:0] write_index1 = write_index0 + 32'd1;
     wire [31:0] write_index2 = write_index0 + 32'd2;
     wire [31:0] write_index3 = write_index0 + 32'd3;
-    wire signed [63:0] write_acc0 =
-        array_accumulator_vector[write_index0*64 +: 64];
-    wire signed [63:0] write_acc1 =
-        array_accumulator_vector[write_index1*64 +: 64];
-    wire signed [63:0] write_acc2 =
-        array_accumulator_vector[write_index2*64 +: 64];
-    wire signed [63:0] write_acc3 =
-        array_accumulator_vector[write_index3*64 +: 64];
     wire signed [31:0] write_bias0 =
         bias_enable_r ? bias_words_r[write_col_r] : 32'sd0;
     wire signed [31:0] write_bias1 =
@@ -349,7 +341,16 @@ module ai_tensor_matrix_core #(
         bias_enable_r ? bias_words_r[write_col_r+2'd2] : 32'sd0;
     wire signed [31:0] write_bias3 =
         bias_enable_r ? bias_words_r[write_col_r+2'd3] : 32'sd0;
+    wire signed [63:0] write_acc0 =
+        array_selected_accumulator;
+    wire signed [63:0] write_acc1 =
+        array_accumulator_vector[write_index1*64 +: 64];
+    wire signed [63:0] write_acc2 =
+        array_accumulator_vector[write_index2*64 +: 64];
+    wire signed [63:0] write_acc3 =
+        array_accumulator_vector[write_index3*64 +: 64];
     wire [31:0] write_result0 =
+        array_selected_overflow ? array_selected_result :
         post_process_matrix(write_acc0,write_bias0,scale_shift_r,activation_r);
     wire [31:0] write_result1 =
         post_process_matrix(write_acc1,write_bias1,scale_shift_r,activation_r);
@@ -369,6 +370,13 @@ module ai_tensor_matrix_core #(
          (read_outstanding_count != 0) && !banked_rsp_valid);
     assign line_write = 1'b1;
     assign line_wstrb = 16'hffff;
+
+    function [1:0] matrix_vector_major_index;
+        input integer vector_index;
+        begin
+            matrix_vector_major_index = vector_index % 4;
+        end
+    endfunction
 
     function [7:0] matrix_tile_element;
         input [31:0] w0;
@@ -439,14 +447,14 @@ module ai_tensor_matrix_core #(
             banked_addr = prefetch_read_addr;
         end else if (!prefetch_active && (state_r == ST_A_REQ) &&
             !a_cache_initial_copy &&
-            (read_group_r < a_group_count) &&
+            ({29'd0,read_group_r} < a_group_count) &&
             (read_outstanding_count < MAX_OUTSTANDING_READS) &&
             !abort && !watchdog_expired && !banked_response_fault &&
             !banked_response_context_fault) begin
             banked_read_valid = 1'b1;
             banked_addr = a_read_addr;
         end else if (!prefetch_active && (state_r == ST_B_REQ) &&
-                     (read_group_r < b_group_count) &&
+                     ({29'd0,read_group_r} < b_group_count) &&
                      (read_outstanding_count < MAX_OUTSTANDING_READS) &&
                      !abort && !watchdog_expired && !banked_response_fault &&
                      !banked_response_context_fault) begin
@@ -478,13 +486,13 @@ module ai_tensor_matrix_core #(
                 a_tile_words_r[compute_buffer_r][(vector_i/4)*4+1],
                 a_tile_words_r[compute_buffer_r][(vector_i/4)*4+2],
                 a_tile_words_r[compute_buffer_r][(vector_i/4)*4+3],
-                vector_i%4,array_load_lane,transpose_a_r);
+                matrix_vector_major_index(vector_i),array_load_lane,transpose_a_r);
             array_load_b[vector_i*8 +: 8] = matrix_tile_element(
                 b_tile_words_r[compute_buffer_r][(vector_i/4)*4+0],
                 b_tile_words_r[compute_buffer_r][(vector_i/4)*4+1],
                 b_tile_words_r[compute_buffer_r][(vector_i/4)*4+2],
                 b_tile_words_r[compute_buffer_r][(vector_i/4)*4+3],
-                vector_i%4,array_load_lane,transpose_b_r);
+                matrix_vector_major_index(vector_i),array_load_lane,transpose_b_r);
         end
     end
 
@@ -512,9 +520,9 @@ module ai_tensor_matrix_core #(
         .mac_enable(array_mac_enable),
         .mac_bank(lane_r[0]),
         .result_index(write_index0[ARRAY_INDEX_WIDTH-1:0]),
-        .result_bias(32'sd0),
-        .result_shift(5'd0),
-        .result_activation(2'd0),
+        .result_bias(write_bias0),
+        .result_shift(scale_shift_r),
+        .result_activation(activation_r),
         .accumulator_vector(array_accumulator_vector),
         .selected_accumulator(array_selected_accumulator),
         .selected_result(array_selected_result),
@@ -920,7 +928,7 @@ module ai_tensor_matrix_core #(
                                 bias_index_r <= {(TILE_INDEX_WIDTH+1){1'b0}};
                                 state_r <= ST_BIAS_REQ;
                             end else begin
-                                if (ENABLE_NEXT_K_PREFETCH && (k_words_r > 1)) begin
+                                if ((ENABLE_NEXT_K_PREFETCH != 0) && (k_words_r > 1)) begin
                                     prefetch_kick <= 1'b1;
                                     prefetch_kick_k_group <= 16'd1;
                                     prefetch_kick_buffer <= 1'b1;
@@ -953,7 +961,7 @@ module ai_tensor_matrix_core #(
                                     state_r <= ST_BIAS_REQ;
                                 end else begin
                                     bias_loaded_r <= 1'b1;
-                                    if (ENABLE_NEXT_K_PREFETCH &&
+                                    if ((ENABLE_NEXT_K_PREFETCH != 0) &&
                                         (k_group_r == 0) && (k_words_r > 1)) begin
                                         prefetch_kick <= 1'b1;
                                         prefetch_kick_k_group <= 16'd1;
@@ -979,7 +987,7 @@ module ai_tensor_matrix_core #(
                                 write_lane_r <= 2'd0;
                                 dst_row_addr_r <= dst_tile_base_r;
                                 state_r <= ST_WRITE;
-                            end else if (!ENABLE_NEXT_K_PREFETCH) begin
+                            end else if ((ENABLE_NEXT_K_PREFETCH == 0)) begin
                                 k_group_r <= k_group_r + 1'b1;
                                 compute_buffer_r <= 1'b0;
                                 read_group_r <= 3'd0;
@@ -1006,7 +1014,7 @@ module ai_tensor_matrix_core #(
                     end
 
                     ST_PREFETCH_WAIT: begin
-                        if (!ENABLE_NEXT_K_PREFETCH) begin
+                        if ((ENABLE_NEXT_K_PREFETCH == 0)) begin
                             k_group_r <= k_group_r + 1'b1;
                             compute_buffer_r <= 1'b0;
                             read_group_r <= 3'd0;

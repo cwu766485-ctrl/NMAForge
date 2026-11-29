@@ -19,7 +19,7 @@ module ai_bank_local_controller #(
     input wire [15:0] length,
     output reg req_valid, output reg [31:0] req_addr, input wire req_ready,
     input wire rsp_valid, input wire [31:0] rsp_data, input wire rsp_parity_error,
-    output reg busy, output reg done, output reg error,
+    output reg done, output reg error,
     output reg signed [63:0] local_sum,
     output reg [31:0] read_issue_events, output reg [31:0] prefetch_events,
     output reg [31:0] compute_events, output reg [31:0] response_wait_cycles
@@ -34,6 +34,7 @@ module ai_bank_local_controller #(
     localparam [2:0] ST_PREFETCH_A = 3'd7;
 
     reg [2:0] state_r;
+    reg busy;
     reg [31:0] src0_r, src1_r;
     reg [15:0] length_r, k_r;
     reg [31:0] a_buf0_r, a_buf1_r;
@@ -116,7 +117,7 @@ module ai_bank_local_controller #(
                         if (rsp_valid) begin
                             if (select_a_buffer1) a_buf1_r<=rsp_data;
                             else a_buf0_r<=rsp_data;
-                            a_response_seen_r<=1'b1;
+                            if (!req_ready) a_response_seen_r<=1'b1;
                         end
                         if (req_ready) begin
                             if (rsp_valid || a_response_seen_r) begin

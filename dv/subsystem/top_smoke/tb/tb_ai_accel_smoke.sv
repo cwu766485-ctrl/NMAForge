@@ -486,7 +486,8 @@ module tb_ai_accel_smoke;
         .m_axi_bid     (m_axi_bid),
         .m_axi_bresp   (m_axi_bresp),
         .m_axi_bvalid  (m_axi_bvalid),
-        .m_axi_bready  (m_axi_bready)
+        .m_axi_bready  (m_axi_bready),
+        .cmdq_desc_base(), .doorbell_pulse(), .launch_task_id()
     );
 
     axi_memory_model axi_mem_u(

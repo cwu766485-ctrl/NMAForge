@@ -132,15 +132,15 @@ module ai_tensor_sfu_core(
     reg signed [63:0] vector_product_r;
     reg [31:0] rms_root_r, inv_rms_r;
     reg rms_normalize_phase_r, beta_enable_r, pack_enable_r, pack_tile_a_r;
-    reg [15:0] m_size_r, n_size_r, pack_row_r, pack_k_group_r;
+    reg [15:0] n_size_r, pack_row_r, pack_k_group_r;
     reg [31:0] pack_tile_group_base_r;
     reg [31:0] pack_word_r;
 
     reg div_start_r, sqrt_start_r;
     reg [63:0] div_dividend_r, div_divisor_r;
-    wire div_busy, div_done, div_error;
-    wire [63:0] div_quotient, div_remainder;
-    wire sqrt_busy, sqrt_done;
+    wire div_done, div_error;
+    wire [63:0] div_quotient;
+    wire sqrt_done;
     wire [31:0] sqrt_root;
 
     wire [31:0] src0_addr = src0_r + ({16'd0,index_r}<<2);
@@ -191,14 +191,12 @@ module ai_tensor_sfu_core(
     ai_unsigned_divider #(.WIDTH(64)) divider_u(
         .clk(clk), .resetn(resetn), .start(div_start_r),
         .dividend(div_dividend_r), .divisor(div_divisor_r),
-        .busy(div_busy), .done(div_done), .error(div_error),
-        .quotient(div_quotient), .remainder(div_remainder)
+        .done(div_done), .error(div_error), .quotient(div_quotient)
     );
 
     ai_integer_sqrt sqrt_u(
         .clk(clk), .resetn(resetn), .start(sqrt_start_r),
-        .radicand(mean_sq_r+epsilon_r), .busy(sqrt_busy),
-        .done(sqrt_done), .root(sqrt_root)
+        .radicand(mean_sq_r+epsilon_r), .done(sqrt_done), .root(sqrt_root)
     );
 
     // All fixed-point arithmetic remains combinational.  The surrounding
@@ -255,7 +253,7 @@ module ai_tensor_sfu_core(
             mean_sq_r<=0; vector_product_r<=0; rms_root_r<=0; inv_rms_r<=0;
             sum_x_r<=0; rms_normalize_phase_r<=0; beta_enable_r<=0;
             pack_enable_r<=0; pack_word_r<=0; pack_tile_a_r<=0;
-            m_size_r<=0; n_size_r<=0; pack_row_r<=0; pack_k_group_r<=0;
+            n_size_r<=0; pack_row_r<=0; pack_k_group_r<=0;
             pack_tile_group_base_r<=0;
             div_start_r<=0; sqrt_start_r<=0; div_dividend_r<=0; div_divisor_r<=0;
             busy<=0; done<=0; error<=0; error_code<=0; result<=0;
@@ -275,7 +273,7 @@ module ai_tensor_sfu_core(
                         op_r<=op_mode; src0_r<=src0_base; src1_r<=src1_base;
                         beta_base_r<=beta_base; beta_enable_r<=beta_enable;
                         pack_enable_r<=pack_enable; pack_tile_a_r<=pack_tile_a;
-                        m_size_r<=m_size; n_size_r<=n_size;
+                        n_size_r<=n_size;
                         pack_row_r<=0; pack_k_group_r<=0;
                         pack_tile_group_base_r<=0; dst_r<=dst_base;
                         length_r<=length; scale_shift_r<=scale_shift;

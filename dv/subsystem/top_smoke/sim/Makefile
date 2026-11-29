@@ -360,6 +360,7 @@ ai_cnm_signoff: ai_cnm_compare ai_spad_arb_run ai_smoke
 ai_async_fifo_comp:
 	$(VCS_FOCUSED) -top tb_ai_async_fifo \
 		../../../../rtl/control/cdc/ai_async_fifo.v \
+		../../../block/cdc/assertions/ai_async_fifo_sva.sv \
 		../../../block/cdc/tb/tb_ai_async_fifo.sv -o simv_async_fifo -l ai_async_fifo_comp.log
 
 ai_async_fifo_run: ai_async_fifo_comp
@@ -370,6 +371,7 @@ ai_async_fifo: ai_async_fifo_run
 ai_async_fifo_random_comp:
 	$(VCS_FOCUSED) -top tb_ai_async_fifo_random \
 		../../../../rtl/control/cdc/ai_async_fifo.v \
+		../../../block/cdc/assertions/ai_async_fifo_sva.sv \
 		../../../block/cdc/tb/tb_ai_async_fifo_random.sv -o simv_async_fifo_random -l ai_async_fifo_random_comp.log
 
 ai_async_fifo_random_run: ai_async_fifo_random_comp
@@ -380,6 +382,7 @@ ai_async_fifo_random: ai_async_fifo_random_run
 ai_async_fifo_reset_comp:
 	$(VCS_FOCUSED) -top tb_ai_async_fifo_reset \
 		../../../../rtl/control/cdc/ai_async_fifo.v \
+		../../../block/cdc/assertions/ai_async_fifo_sva.sv \
 		../../../block/cdc/tb/tb_ai_async_fifo_reset.sv -o simv_async_fifo_reset -l ai_async_fifo_reset_comp.log
 
 ai_async_fifo_reset_run: ai_async_fifo_reset_comp
@@ -390,6 +393,7 @@ ai_async_fifo_reset: ai_async_fifo_reset_run
 ai_ctrl_compute_cdc_comp:
 	$(VCS_FOCUSED) -top tb_ai_ctrl_compute_cdc \
 		../../../../rtl/control/cdc/ai_async_fifo.v \
+		../../../block/cdc/assertions/ai_async_fifo_sva.sv \
 		../../../../rtl/control/cdc/ai_ctrl_compute_cdc.v \
 		../../../block/cdc/tb/tb_ai_ctrl_compute_cdc.sv -o simv_ctrl_compute_cdc -l ai_ctrl_compute_cdc_comp.log
 

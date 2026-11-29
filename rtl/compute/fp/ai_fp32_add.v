@@ -61,10 +61,10 @@ module ai_fp32_add (
 
         sig_a = {1'b0, frac_a};
         sig_b = {1'b0, frac_b};
-        if (exp_a_field != 0) sig_a[23] = 1'b1;
-        if (exp_b_field != 0) sig_b[23] = 1'b1;
-        exp_a = (exp_a_field == 0) ? -126 : (exp_a_field - 127);
-        exp_b = (exp_b_field == 0) ? -126 : (exp_b_field - 127);
+        if (exp_a_field != 8'd0) sig_a[23] = 1'b1;
+        if (exp_b_field != 8'd0) sig_b[23] = 1'b1;
+        exp_a = (exp_a_field == 8'd0) ? -126 : (exp_a_field - 127);
+        exp_b = (exp_b_field == 8'd0) ? -126 : (exp_b_field - 127);
 
         result_bits = 32'b0;
         result_sign = 1'b0;
@@ -120,11 +120,11 @@ module ai_fp32_add (
                 end
             end else begin
                 work_ext = large_ext - small_ext;
-                if (work_ext == 0) begin
+                if (work_ext == 28'd0) begin
                     result_bits = 32'b0; // exact nonzero cancellation is +0
                 end else begin
                     for (i = 0; i < 27; i = i + 1) begin
-                        if (!work_ext[26] && (work_ext != 0)) begin
+                        if (!work_ext[26] && (work_ext != 28'd0)) begin
                             work_ext = work_ext << 1;
                             exp_work = exp_work - 1;
                         end
@@ -132,7 +132,7 @@ module ai_fp32_add (
                 end
             end
 
-            if (!((sign_a != sign_b) && (work_ext == 0))) begin
+            if (!((sign_a != sign_b) && (work_ext == 28'd0))) begin
                 // Shift into the subnormal exponent range before rounding.
                 if (exp_work < -126) begin
                     work_ext = shift_right_jam(work_ext, -126 - exp_work);

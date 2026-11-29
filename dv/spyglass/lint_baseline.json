@@ -1,0 +1,255 @@
+{
+  "format": 1,
+  "warnings": [
+    {
+      "rule": "STARC05-1.3.1.3",
+      "file": "../../rtl/compute/cnm/ai_bank_local_controller.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.1.3.1",
+      "file": "../../rtl/compute/matrix/ai_tensor_matrix_core.v",
+      "count": 2
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/cnm/ai_bank_local_controller.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/cnm/ai_banked_cnm_core.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/cnn/ai_conv3x3_linebuffer_core.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/fp/ai_mixed_precision_dot_fp32_core.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/int8/ai_int8_compute_core.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/kv/ai_kv_cache_engine.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/matrix/ai_tensor_matrix_core.v",
+      "count": 3
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/compute/sfu/ai_tensor_sfu_core.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/axi_lite/axi_lite_reg_if.v",
+      "count": 2
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/descriptor/ai_desc_fetch.v",
+      "count": 2
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/descriptor/axi_desc_fetch.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/queue/ai_command_processor.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/queue/ai_completion_writer.v",
+      "count": 2
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 2
+    },
+    {
+      "rule": "STARC05-2.11.3.1",
+      "file": "../../rtl/dma/ai_axi128_dma.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/compute/cnm/ai_bank_local_controller.v",
+      "count": 1
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/compute/fp/ai_mixed_precision_dot_fp32_core.v",
+      "count": 14
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/compute/matrix/ai_tensor_matrix_core.v",
+      "count": 4
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/compute/pipeline/ai_tile_pipeline.v",
+      "count": 15
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/control/axi_lite/axi_lite_reg_if.v",
+      "count": 15
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/control/queue/ai_command_processor.v",
+      "count": 6
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 12
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/dma/ai_axi128_dma.v",
+      "count": 54
+    },
+    {
+      "rule": "STARC05-2.2.3.3",
+      "file": "../../rtl/top/ai_accel_top.v",
+      "count": 3
+    },
+    {
+      "rule": "W216",
+      "file": "../../rtl/top/fabric/compute/ai_compute_spad_mux.v",
+      "count": 1
+    },
+    {
+      "rule": "W240",
+      "file": "../../rtl/memory/ai_scratchpad.v",
+      "count": 1
+    },
+    {
+      "rule": "W287b",
+      "file": "../../rtl/control/queue/ai_command_processor.v",
+      "count": 6
+    },
+    {
+      "rule": "W287b",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 8
+    },
+    {
+      "rule": "W287b",
+      "file": "../../rtl/top/ai_accel_top.v",
+      "count": 7
+    },
+    {
+      "rule": "W287b",
+      "file": "../../rtl/top/fabric/compute/ai_accel_compute_cluster.v",
+      "count": 6
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/compute/cnm/ai_bank_local_controller.v",
+      "count": 4
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/compute/fp/ai_fp32_add.v",
+      "count": 8
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/compute/fp/ai_mixed_precision_dot_fp32_core.v",
+      "count": 17
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/compute/matrix/ai_tensor_matrix_core.v",
+      "count": 17
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/compute/pipeline/ai_tile_pipeline.v",
+      "count": 9
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/control/axi_lite/ai_accel_regs.v",
+      "count": 25
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/control/axi_lite/axi_lite_reg_if.v",
+      "count": 10
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/control/queue/ai_command_processor.v",
+      "count": 4
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 5
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/dma/ai_axi128_dma.v",
+      "count": 41
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/top/ai_accel_top.v",
+      "count": 3
+    },
+    {
+      "rule": "W415a",
+      "file": "../../rtl/top/fabric/compute/ai_compute_spad_mux.v",
+      "count": 2
+    },
+    {
+      "rule": "W426",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 56
+    },
+    {
+      "rule": "W528",
+      "file": "../../rtl/compute/cnm/ai_banked_cnm_core.v",
+      "count": 1
+    },
+    {
+      "rule": "W528",
+      "file": "../../rtl/compute/matrix/ai_tensor_matrix_core.v",
+      "count": 3
+    },
+    {
+      "rule": "W528",
+      "file": "../../rtl/compute/sfu/ai_tensor_sfu_core.v",
+      "count": 4
+    },
+    {
+      "rule": "W528",
+      "file": "../../rtl/control/queue/ai_parallel_compute_dispatcher.v",
+      "count": 2
+    },
+    {
+      "rule": "W528",
+      "file": "../../rtl/top/ai_accel_top.v",
+      "count": 9
+    }
+  ]
+}

@@ -58,7 +58,7 @@ module ai_mixed_precision_dot_fp32_core (
     wire compute_slot = element_index_r[1];
 
     wire watchdog_expired = busy && (state_r != ST_WRITE) &&
-                            (watchdog_r != 0) && (cycle_count >= watchdog_r);
+                            (watchdog_r != 32'd0) && (cycle_count >= watchdog_r);
     wire request_in_range = ({1'b0, request_word_index_r} < words_needed);
     wire request_slot_available = request_is_b_r ? pair_busy_r[request_slot] :
                                                    !pair_busy_r[request_slot];
@@ -126,8 +126,8 @@ module ai_mixed_precision_dot_fp32_core (
     );
     ai_fp32_accumulator u_acc (
         .clk(clk), .rst_n(resetn), .clear(state_r == ST_IDLE && start &&
-                    (length != 0) && (src0_base[1:0] == 0) &&
-                    (src1_base[1:0] == 0) && (dst_base[1:0] == 0)),
+                    (length != 16'd0) && (src0_base[1:0] == 2'b00) &&
+                    (src1_base[1:0] == 2'b00) && (dst_base[1:0] == 2'b00)),
         .accumulate(compute_fire), .product_bits(product_bits),
         .accumulator_bits(accumulator_bits)
     );
@@ -156,28 +156,28 @@ module ai_mixed_precision_dot_fp32_core (
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             state_r <= ST_IDLE;
-            src0_r <= 0; src1_r <= 0; dst_r <= 0; watchdog_r <= 0;
-            length_r <= 0; request_word_index_r <= 0;
-            response_word_index_r <= 0; element_index_r <= 0;
-            memory_error_cutoff_r <= 0; memory_error_cutoff_valid_r <= 0;
-            request_is_b_r <= 0; response_is_b_r <= 0;
-            format_fp16_r <= 0; pending_error_r <= ERR_NONE;
-            pair_busy_r <= 0; pair_a_valid_r <= 0; pair_b_valid_r <= 0;
-            pair_a_r[0] <= 0; pair_a_r[1] <= 0;
-            pair_b_r[0] <= 0; pair_b_r[1] <= 0;
-            outstanding_reads_r <= 0;
-            busy <= 0; done <= 0; error <= 0; error_code <= ERR_NONE;
-            result <= 0; cycle_count <= 0; element_count <= 0;
+            src0_r <= 32'd0; src1_r <= 32'd0; dst_r <= 32'd0; watchdog_r <= 32'd0;
+            length_r <= 16'd0; request_word_index_r <= 16'd0;
+            response_word_index_r <= 16'd0; element_index_r <= 16'd0;
+            memory_error_cutoff_r <= 16'd0; memory_error_cutoff_valid_r <= 1'b0;
+            request_is_b_r <= 1'b0; response_is_b_r <= 1'b0;
+            format_fp16_r <= 1'b0; pending_error_r <= ERR_NONE;
+            pair_busy_r <= 2'd0; pair_a_valid_r <= 2'd0; pair_b_valid_r <= 2'd0;
+            pair_a_r[0] <= 32'd0; pair_a_r[1] <= 32'd0;
+            pair_b_r[0] <= 32'd0; pair_b_r[1] <= 32'd0;
+            outstanding_reads_r <= 2'd0;
+            busy <= 1'b0; done <= 1'b0; error <= 1'b0; error_code <= ERR_NONE;
+            result <= 32'd0; cycle_count <= 32'd0; element_count <= 32'd0;
         end else begin
-            done <= 0;
-            if ((state_r == ST_IDLE) && start) cycle_count <= 0;
+            done <= 1'b0;
+            if ((state_r == ST_IDLE) && start) cycle_count <= 32'd0;
             else if (busy) cycle_count <= cycle_count + 1'b1;
 
             case ({read_fire, response_fire})
                 2'b10: if (outstanding_reads_r < 2)
                            outstanding_reads_r <= outstanding_reads_r + 1'b1;
                        else outstanding_reads_r <= outstanding_reads_r;
-                2'b01: if (outstanding_reads_r != 0)
+                2'b01: if (outstanding_reads_r != 2'd0)
                            outstanding_reads_r <= outstanding_reads_r - 1'b1;
                        else outstanding_reads_r <= outstanding_reads_r;
                 default: outstanding_reads_r <= outstanding_reads_r;
@@ -240,17 +240,17 @@ module ai_mixed_precision_dot_fp32_core (
                     src0_r <= src0_base; src1_r <= src1_base;
                     dst_r <= dst_base; length_r <= length;
                     watchdog_r <= watchdog_limit;
-                    request_word_index_r <= 0; response_word_index_r <= 0;
-                    request_is_b_r <= 0; response_is_b_r <= 0;
-                    element_index_r <= 0; outstanding_reads_r <= 0;
-                    memory_error_cutoff_r <= 0;
+                    request_word_index_r <= 16'd0; response_word_index_r <= 16'd0;
+                    request_is_b_r <= 1'b0; response_is_b_r <= 1'b0;
+                    element_index_r <= 16'd0; outstanding_reads_r <= 2'd0;
+                    memory_error_cutoff_r <= 16'd0;
                     memory_error_cutoff_valid_r <= 1'b0;
-                    pair_busy_r <= 0; pair_a_valid_r <= 0;
-                    pair_b_valid_r <= 0; pending_error_r <= ERR_NONE;
-                    element_count <= 0; result <= 0;
-                    error <= 0; error_code <= ERR_NONE; busy <= 1;
-                    if ((length == 0) || (src0_base[1:0] != 0) ||
-                        (src1_base[1:0] != 0) || (dst_base[1:0] != 0)) begin
+                    pair_busy_r <= 2'd0; pair_a_valid_r <= 2'd0;
+                    pair_b_valid_r <= 2'd0; pending_error_r <= ERR_NONE;
+                    element_count <= 32'd0; result <= 32'd0;
+                    error <= 1'b0; error_code <= ERR_NONE; busy <= 1'b1;
+                    if ((length == 16'd0) || (src0_base[1:0] != 2'b00) ||
+                        (src1_base[1:0] != 2'b00) || (dst_base[1:0] != 2'b00)) begin
                         pending_error_r <= ERR_CONFIG;
                         state_r <= ST_ERROR;
                     end else state_r <= ST_RUN;
@@ -269,7 +269,7 @@ module ai_mixed_precision_dot_fp32_core (
                             element_index_r <= element_index_r + 1'b1;
                         end
                     end
-                    if (failure_active && (outstanding_after == 0) &&
+                    if (failure_active && (outstanding_after == 2'd0) &&
                         (immediate_cancel ||
                          (!pending_memory_error && !first_memory_error_now) ||
                          (pending_memory_error &&
@@ -288,11 +288,11 @@ module ai_mixed_precision_dot_fp32_core (
                     end
                 end
                 ST_DONE: begin
-                    busy <= 0; done <= 1; error <= 0;
+                    busy <= 1'b0; done <= 1'b1; error <= 1'b0;
                     error_code <= ERR_NONE; state_r <= ST_IDLE;
                 end
                 ST_ERROR: begin
-                    busy <= 0; done <= 1; error <= 1;
+                    busy <= 1'b0; done <= 1'b1; error <= 1'b1;
                     error_code <= pending_error_r; state_r <= ST_IDLE;
                 end
                 default: state_r <= ST_IDLE;

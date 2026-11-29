@@ -149,7 +149,26 @@ module ai_accel_top #(
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_AXI BVALID" *)
     input  wire        m_axi_bvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_AXI BREADY" *)
-    output wire        m_axi_bready
+    output wire        m_axi_bready,
+
+    // Debug/verification observability aliases. These remain outside the
+    // software ABI but are exposed as ports so top-level SVA and UVM can
+    // consume the same signals without leaving dead internal assignments.
+    output wire [31:0] cmdq_desc_base,
+    output wire        doorbell_pulse,
+    output wire [15:0] launch_task_id,
+    // Verification observability aliases for the CNM benchmark counters.
+    output wire [31:0] cnm_local_accumulate_events,
+    output wire [31:0] cnm_global_reduce_events,
+    output wire [31:0] cnm_banked_read_issue_events,
+    output wire [31:0] cnm_prefetch_events,
+    output wire [31:0] cnm_pipeline_compute_events,
+    output wire [31:0] cnm_response_wait_cycles,
+    // Live DMA read-window observability. These are the backend's current
+    // outstanding count and high-water mark, distinct from the software-
+    // clearable performance snapshot exposed through the register ABI.
+    output wire [2:0]  dma_rd_outstanding_live,
+    output wire [2:0]  dma_rd_highwater_live
 );
 
     // AXI-Lite 地址空间划分：
@@ -207,8 +226,6 @@ module ai_accel_top #(
     wire        submit;
     wire [63:0] cmdq_base;
     // Compatibility observability aliases used by the existing SVA/testbench.
-    wire [31:0] cmdq_desc_base;
-    wire        doorbell_pulse;
     wire        cmdq_external;
     wire [31:0] cmdq_size;
     wire [31:0] cmdq_tail;
@@ -375,7 +392,6 @@ module ai_accel_top #(
     wire        fetch_external;
     wire        launch_valid;
     wire [7:0]  launch_op;
-    wire [15:0] launch_task_id;
     wire [31:0] launch_src0, launch_src1, launch_dst;
     wire [15:0] launch_length, launch_m, launch_n, launch_k;
     wire [4:0]  launch_shift;
@@ -531,6 +547,11 @@ module ai_accel_top #(
     wire        tensor_sfu_op;
     wire        conv_linebuffer_op;
     wire        kv_cache_op;
+    wire        launch_opcode_valid;
+    wire        launch_int8_op;
+    wire        launch_macro_op;
+    wire        launch_bf16_dot_op;
+    wire        launch_fp16_dot_op;
     wire        conv_spad_valid, conv_spad_write;
     wire [31:0] conv_spad_addr, conv_spad_wdata;
     wire        conv_busy;
@@ -634,12 +655,17 @@ module ai_accel_top #(
     // Keep all launch-path opcode classifications in one stateless decoder.
     // The individual outputs retain the original direct combinational cones.
     ai_accel_opcode_decode launch_opcode_decode_u(
-        .op(launch_op), .op_valid(), .is_int8(), .is_banked(banked_op),
+        .op(launch_op), .op_valid(launch_opcode_valid),
+        .is_int8(launch_int8_op), .is_banked(banked_op),
         .is_tensor_matrix(tensor_matrix_op), .is_tensor_sfu(tensor_sfu_op),
-        .is_cnn_kv(kv_cache_op), .is_macro(), .is_bf16_dot(),
-        .is_fp16_dot()
+        .is_cnn_kv(kv_cache_op), .is_macro(launch_macro_op),
+        .is_bf16_dot(launch_bf16_dot_op), .is_fp16_dot(launch_fp16_dot_op)
     );
-    assign conv_linebuffer_op = (launch_op == 8'h16) || (launch_op == 8'h17);
+    assign conv_linebuffer_op = launch_int8_op &&
+                                ((launch_op == 8'h16) || (launch_op == 8'h17));
+    assign core_start = launch_valid &&
+                        (launch_opcode_valid || launch_macro_op ||
+                         launch_bf16_dot_op || launch_fp16_dot_op);
     assign compute_engine_req_valid = {kv_spad_valid, conv_spad_valid,
                                        sfu_spad_valid, matrix_spad_valid,
                                        banked_spad_valid, fp_spad_valid,
@@ -706,7 +732,7 @@ module ai_accel_top #(
         .ROW_BITS       (SPAD_ROW_BITS),
         .SPAD_BYTES     (SPAD_BYTES)
     ) spad_subsystem_u (
-        .clk(aclk), .resetn(aresetn),
+        .clk(aclk),
         .region0_base(region0_base), .region0_limit(region0_limit), .region0_perm(region0_perm),
         .region1_base(region1_base), .region1_limit(region1_limit), .region1_perm(region1_perm),
         .region2_base(region2_base), .region2_limit(region2_limit), .region2_perm(region2_perm),
@@ -1239,7 +1265,6 @@ module ai_accel_top #(
         .event_cycles(pd_event_cycles), .event_elements(pd_event_elements),
         .dependency_events(pd_dependency_events), .legacy_handoff(pd_legacy_handoff)
     );
-    assign core_start = launch_valid;
 
     ai_perf_monitor perf_monitor_u(
         .clk(aclk), .resetn(aresetn), .clear(perf_clear),
@@ -1299,7 +1324,7 @@ module ai_accel_top #(
         .m_axi_awid(dma_m_axi_awid), .m_axi_awvalid(dma_m_axi_awvalid), .m_axi_awaddr(dma_m_axi_awaddr), .m_axi_awlen(dma_m_axi_awlen), .m_axi_awsize(dma_m_axi_awsize), .m_axi_awburst(dma_m_axi_awburst), .m_axi_awready(m_axi_awready),
         .m_axi_wvalid(dma_m_axi_wvalid), .m_axi_wdata(dma_m_axi_wdata), .m_axi_wstrb(dma_m_axi_wstrb), .m_axi_wlast(dma_m_axi_wlast), .m_axi_wready(m_axi_wready),
         .m_axi_bid(m_axi_bid), .m_axi_bresp(m_axi_bresp), .m_axi_bvalid(m_axi_bvalid), .m_axi_bready(dma_m_axi_bready),
-        .rd_outstanding(), .rd_highwater(),
+        .rd_outstanding(dma_rd_outstanding_live), .rd_highwater(dma_rd_highwater_live),
         .r_beat_bytes(dma_r_beat_bytes), .w_beat_bytes(dma_w_beat_bytes)
     );
 
@@ -1424,15 +1449,12 @@ module ai_accel_top #(
         .banked_data3(banked_data3), .banked_parity(banked_parity),
         .arb_banked_ready(arb_banked_ready), .banked_rsp_valid(banked_rsp_valid),
         .banked_protection_error(banked_protection_error),
-        .arb_core_ready(arb_core_ready), .core_rsp_valid(core_rsp_valid),
-        .arb_rsp_rdata(arb_rsp_rdata), .core_rsp_error(core_rsp_error),
-        .core_spad_parity_error(core_spad_parity_error),
         .engine_core_ready(compute_engine_ready),
         .engine_core_rsp_valid(compute_engine_rsp_valid),
         .engine_core_rsp_rdata(compute_engine_rsp_rdata),
         .engine_core_rsp_error(compute_engine_rsp_error),
         .engine_core_protection_error(compute_engine_protection_error),
-        .compute_prot_error(compute_prot_error), .arb_core_line_ready(arb_core_line_ready),
+        .arb_core_line_ready(arb_core_line_ready),
         .line_prot_error(line_prot_error), .spad_line_raw_error(spad_line_raw_error),
         .cnm_read_valid(cnm_read_valid), .cnm_read_addr0(cnm_read_addr0),
         .cnm_read_addr1(cnm_read_addr1), .cnm_read_addr2(cnm_read_addr2),
@@ -1462,11 +1484,22 @@ module ai_accel_top #(
         .core_done(core_done), .core_error(core_error),
         .core_error_code(core_error_code), .core_result(core_result),
         .core_cycle_count(core_cycle_count), .core_element_count(core_element_count),
-        .engine_busy(engine_busy), .engine_done(engine_done),
+        .engine_done(engine_done),
         .engine_error(engine_error), .engine_error_code(engine_error_code),
         .engine_result(engine_result), .engine_cycle_count(engine_cycle_count),
         .engine_element_count(engine_element_count),
         .matrix_perf_mac_active(matrix_perf_mac_active),
-        .matrix_perf_banked_wait(matrix_perf_banked_wait)
+        .matrix_perf_banked_wait(matrix_perf_banked_wait),
+        .cnm_local_accumulate_events(cnm_local_accumulate_events),
+        .cnm_global_reduce_events(cnm_global_reduce_events),
+        .cnm_banked_read_issue_events(cnm_banked_read_issue_events),
+        .cnm_prefetch_events(cnm_prefetch_events),
+        .cnm_pipeline_compute_events(cnm_pipeline_compute_events),
+        .cnm_response_wait_cycles(cnm_response_wait_cycles)
     );
+
+    // The cluster uses the per-engine busy signals internally. Rebuild the
+    // packed view here for the parallel dispatcher and retain its ABI order.
+    assign engine_busy = {kv_busy, conv_busy, sfu_busy, matrix_busy,
+                          banked_busy, fp_busy, scalar_busy};
 endmodule

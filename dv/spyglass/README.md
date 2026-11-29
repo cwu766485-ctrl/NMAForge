@@ -32,3 +32,19 @@ but lacks the `Advanced_CDC` and `rdc_adv_checker` license features.  A report
 that says those advanced rules were not run is a tool-coverage limitation, not
 an RTL pass or an RTL violation.  Record it explicitly and re-run the same
 project in an environment with those features before sign-off.
+
+The lint command compares the reported warning counts by rule and source file
+against `lint_baseline.json` using `check_lint_baseline.py`; any increase,
+missing/incomplete report, or reported Fatal/Error fails the gate. A baseline is
+only a regression ceiling, not a waiver or evidence that individual findings
+have been reviewed. After reviewing changes, update it with:
+
+```bash
+python3 check_lint_baseline.py \
+  a8_static/ai_accel_top/lint/lint_rtl/spyglass_reports/moresimple.rpt \
+  lint_baseline.json --write
+```
+
+`a8_static.prj` reads `a8_rtl.f`; the independent dual-clock project reads
+`cdc_dual_clock_rtl.f`. Run its structural checks with
+`./run_spyglass_a8.sh dual_cdc`. It is not the shipping single-clock top.

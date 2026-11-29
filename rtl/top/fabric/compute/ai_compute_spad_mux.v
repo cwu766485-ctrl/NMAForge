@@ -51,7 +51,7 @@ module ai_compute_spad_mux(
                 if (candidate >= 7)
                     candidate = candidate - 7;
                 if (!selected_valid && req_valid[candidate]) begin
-                    selected_owner = candidate[2:0];
+                    selected_owner = candidate;
                     selected_valid = 1'b1;
                 end
             end

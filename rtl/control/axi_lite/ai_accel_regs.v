@@ -280,12 +280,12 @@ module ai_accel_regs #(
     end
     always @(posedge clk or negedge resetn) begin
       if(!resetn) begin
-        done_r<=0; error_r<=0; irq_status_r<=0; irq_enable_r<=0; error_code_r<=0; error_source_r<=0; result_r<=0; cycles_r<=0; elements_r<=0;
-        direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cmdq_head_seed<=0; cplq_tail_load<=0; cplq_tail_seed<=0; dma_store<=0; dma_ext_addr<=0; dma_spad_addr<=0; dma_length_words<=0; dma_row_words<=0; dma_row_count<=0; dma_ext_stride<=0; dma_spad_stride<=0; dma_gather_enable<=0; dma_gather_index_base<=0; dma_read_outstanding<=3'd4;
-        op_mode<=0; src0_base<=0; src1_base<=0; dst_base<=0; length<=0; m_size<=0; n_size<=0; k_words<=0; scale_shift<=0; activation<=0; watchdog_limit<=0; bias_base<=0; bias_enable<=0;
-        tile_count<=0; tile_ext_input_base<=0; tile_ext_output_base<=0; tile_ext_input_stride<=0; tile_ext_output_stride<=0; tile_buffer0_base<=0; tile_buffer1_base<=0; tile_output_offset<=0; tile_input_words<=0; tile_output_words<=0;
-        cmd_base_r<=0; cmd_hi_r<=0; cmd_size_r<=0; cmd_tail_r<=0; cmdq_external<=0; cpl_base_r<=0; cpl_hi_r<=0; cpl_size_r<=0; cpl_head_r<=0; dma_done_r<=0; dma_error_r<=0; dma_error_code_r<=0;
-        r0b<=0;r0l<=0;r0p<=0;r1b<=0;r1l<=0;r1p<=0;r2b<=0;r2l<=0;r2p<=0;r3b<=0;r3l<=0;r3p<=0;
+        done_r<=0; error_r<=0; irq_status_r<=0; irq_enable_r<=0; error_code_r<=4'd0; error_source_r<=4'd0; result_r<=32'd0; cycles_r<=32'd0; elements_r<=32'd0;
+        direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cmdq_head_seed<=32'd0; cplq_tail_load<=0; cplq_tail_seed<=32'd0; dma_store<=0; dma_ext_addr<=64'd0; dma_spad_addr<=32'd0; dma_length_words<=16'd0; dma_row_words<=16'd0; dma_row_count<=16'd0; dma_ext_stride<=32'd0; dma_spad_stride<=32'd0; dma_gather_enable<=0; dma_gather_index_base<=32'd0; dma_read_outstanding<=3'd4;
+        op_mode<=8'd0; src0_base<=32'd0; src1_base<=32'd0; dst_base<=32'd0; length<=16'd0; m_size<=16'd0; n_size<=16'd0; k_words<=16'd0; scale_shift<=5'd0; activation<=2'd0; watchdog_limit<=32'd0; bias_base<=32'd0; bias_enable<=0;
+        tile_count<=16'd0; tile_ext_input_base<=64'd0; tile_ext_output_base<=64'd0; tile_ext_input_stride<=32'd0; tile_ext_output_stride<=32'd0; tile_buffer0_base<=32'd0; tile_buffer1_base<=32'd0; tile_output_offset<=32'd0; tile_input_words<=16'd0; tile_output_words<=16'd0;
+        cmd_base_r<=32'd0; cmd_hi_r<=32'd0; cmd_size_r<=32'd0; cmd_tail_r<=32'd0; cmdq_external<=0; cpl_base_r<=32'd0; cpl_hi_r<=32'd0; cpl_size_r<=32'd0; cpl_head_r<=32'd0; dma_done_r<=0; dma_error_r<=0; dma_error_code_r<=4'd0;
+        r0b<=32'd0;r0l<=32'd0;r0p<=4'd0;r1b<=32'd0;r1l<=32'd0;r1p<=4'd0;r2b<=32'd0;r2l<=32'd0;r2p<=4'd0;r3b<=32'd0;r3l<=32'd0;r3p<=4'd0;
       end else begin
         direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cplq_tail_load<=0;
         done_r<=done_n; error_r<=error_n; irq_status_r<=irq_status_n;

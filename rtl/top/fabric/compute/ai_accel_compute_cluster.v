@@ -52,17 +52,11 @@ module ai_accel_compute_cluster (
     input  wire        banked_rsp_valid,
     input  wire        banked_protection_error,
 
-    input  wire        arb_core_ready,
-    input  wire        core_rsp_valid,
-    input  wire [31:0] arb_rsp_rdata,
-    input  wire        core_rsp_error,
     input  wire [6:0]  engine_core_ready,
     input  wire [6:0]  engine_core_rsp_valid,
     input  wire [223:0] engine_core_rsp_rdata,
     input  wire [6:0]  engine_core_rsp_error,
     input  wire [6:0]  engine_core_protection_error,
-    input  wire        core_spad_parity_error,
-    input  wire        compute_prot_error,
     input  wire        arb_core_line_ready,
     input  wire        line_prot_error,
     input  wire        spad_line_raw_error,
@@ -130,7 +124,6 @@ module ai_accel_compute_cluster (
     output wire [31:0] core_result,
     output wire [31:0] core_cycle_count,
     output wire [31:0] core_element_count,
-    output wire [6:0]  engine_busy,
     output wire [6:0]  engine_done,
     output wire [6:0]  engine_error,
     output wire [27:0] engine_error_code,
@@ -138,7 +131,16 @@ module ai_accel_compute_cluster (
     output wire [223:0] engine_cycle_count,
     output wire [223:0] engine_element_count,
     output wire        matrix_perf_mac_active,
-    output wire        matrix_perf_banked_wait
+    output wire        matrix_perf_banked_wait,
+    // CNM performance counters are verification observability outputs. Keep
+    // them at the cluster boundary so block-level benchmark probes and the
+    // product top use the same counter implementation.
+    output wire [31:0] cnm_local_accumulate_events,
+    output wire [31:0] cnm_global_reduce_events,
+    output wire [31:0] cnm_banked_read_issue_events,
+    output wire [31:0] cnm_prefetch_events,
+    output wire [31:0] cnm_pipeline_compute_events,
+    output wire [31:0] cnm_response_wait_cycles
 );
 
     wire        scalar_done, scalar_error;
@@ -183,8 +185,6 @@ module ai_accel_compute_cluster (
 
     // Packed status vectors form the per-engine completion interface used by
     // the parallel command dispatcher. Bit 0 is scalar INT8; bit 6 is KV.
-    assign engine_busy = {kv_busy, conv_busy, sfu_busy, matrix_busy,
-                          banked_busy, fp_busy, scalar_busy};
     assign engine_done = {kv_done, conv_done, sfu_done, matrix_done,
                           banked_done, fp_done, scalar_done};
     assign engine_error = {kv_error, conv_error, sfu_error, matrix_error,
@@ -218,10 +218,12 @@ module ai_accel_compute_cluster (
         .spad_protection_error(engine_core_protection_error[2]),
         .busy(banked_busy), .done(banked_done), .error(banked_error), .error_code(banked_error_code),
         .result(banked_result), .cycle_count(banked_cycle_count), .element_count(banked_element_count),
-        // Optional CNM benchmark counters are not part of the top-level ABI.
-        .local_accumulate_events(), .global_reduce_events(),
-        .banked_read_issue_events(), .prefetch_events(),
-        .pipeline_compute_events(), .response_wait_cycles()
+        .local_accumulate_events(cnm_local_accumulate_events),
+        .global_reduce_events(cnm_global_reduce_events),
+        .banked_read_issue_events(cnm_banked_read_issue_events),
+        .prefetch_events(cnm_prefetch_events),
+        .pipeline_compute_events(cnm_pipeline_compute_events),
+        .response_wait_cycles(cnm_response_wait_cycles)
     );
 
     ai_tensor_matrix_core tensor_matrix_u(

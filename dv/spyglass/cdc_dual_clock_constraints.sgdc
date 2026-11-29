@@ -3,7 +3,65 @@
 # ai_accel_top remains a single-clock IP until the dual-clock path is fully
 # integrated and verified.
 current_design ai_accel_dual_clock_command_path
-clock -name ctrl_clk -domain ctrl_clk
-clock -name compute_clk -domain compute_clk
+# Representative asynchronous timing for the command-path formal CDC goal.
+# These periods match tb_ai_accel_dual_clock_command_path.sv and only provide
+# the edge lists required by Ac_clockperiod01.  The domains remain unrelated.
+clock -name ctrl_clk -domain ctrl_clk -period 11 -edge {0 5.5}
+clock -name compute_clk -domain compute_clk -period 17 -edge {0 8.5}
 reset -name ctrl_resetn -value 0 -async
 reset -name compute_resetn -value 0 -async
+
+# The four FIFO pointers are binary-to-Gray encoded before crossing domains.
+# Keep this modeling at the pointer source so Ac_conv02 can check the actual
+# implementation instead of treating the synchronized Gray buses as generic
+# convergent data.
+gray_signals -name \
+  shell_u.cdc_u.command_fifo.wr_ptr_gray \
+  shell_u.cdc_u.command_fifo.rd_ptr_gray \
+  shell_u.cdc_u.completion_fifo.wr_ptr_gray \
+  shell_u.cdc_u.completion_fifo.rd_ptr_gray \
+  shell_u.cdc_u.command_fifo.wr_gray_rd1 \
+  shell_u.cdc_u.command_fifo.rd_gray_wr1 \
+  shell_u.cdc_u.completion_fifo.wr_gray_rd1 \
+  shell_u.cdc_u.completion_fifo.rd_gray_wr1
+
+# These are the only convergence points reported inside the two async FIFO
+# instances.  They are local FIFO decode/ready gates, so filter only these
+# exact cones while retaining all other convergence checks.
+cdc_filter_coherency -conv_gates \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_fire \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_full \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_full \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_empty \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_empty
+cdc_filter_coherency -stop_points \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_fire
+
+# Stop the generic convergence checker at the synchronizer buses.  Gray
+# encoding is a property of the vector crossing, while the advanced Gray
+# checker is unavailable in this public license profile.
+no_convergence_check -name \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_gray_wr1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_gray_rd1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_gray_rd1
+cdc_filter_coherency -conv_gates \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_gray_wr1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_gray_rd1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_gray_rd1
+
+# Async assertion is intentional for the per-domain FIFO reset.  The FIFO
+# SVA checks reset clearing and the subsequent two-stage sequencing.
+cdc_waive -from_obj ai_accel_dual_clock_command_path.ctrl_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_gray_wr1 \
+  -type reset_sync04 -comments "Intentional async FIFO reset assertion; vector synchronizer stage is checked by ai_async_fifo_sva"
+cdc_waive -from_obj ai_accel_dual_clock_command_path.compute_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_gray_rd1 \
+  -type reset_sync04 -comments "Intentional async FIFO reset assertion; vector synchronizer stage is checked by ai_async_fifo_sva"
+cdc_waive -from_obj ai_accel_dual_clock_command_path.ctrl_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_gray_rd1 \
+  -type reset_sync04 -comments "Intentional async FIFO reset assertion; vector synchronizer stage is checked by ai_async_fifo_sva"
+cdc_waive -from_obj ai_accel_dual_clock_command_path.compute_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
+  -type reset_sync04 -comments "Intentional async FIFO reset assertion; vector synchronizer stage is checked by ai_async_fifo_sva"
