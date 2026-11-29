@@ -37,20 +37,6 @@ cdc_filter_coherency -conv_gates \
 cdc_filter_coherency -stop_points \
   ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_fire
 
-# Stop the generic convergence checker at the synchronizer buses.  Gray
-# encoding is a property of the vector crossing, while the advanced Gray
-# checker is unavailable in this public license profile.
-no_convergence_check -name \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_gray_wr1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_gray_rd1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_gray_rd1
-cdc_filter_coherency -conv_gates \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_gray_wr1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.wr_gray_rd1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_gray_rd1
-
 # Async assertion is intentional for the per-domain FIFO reset.  The FIFO
 # SVA checks reset clearing and the subsequent two-stage sequencing.
 cdc_waive -from_obj ai_accel_dual_clock_command_path.ctrl_resetn \

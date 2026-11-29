@@ -184,12 +184,43 @@ at the actual starting revision. The new warning is the partially-proved complet
 | `Ac_cdc01a` | 2 proved | 1 proved, 1 partial at depth 48 (average 155) |
 | `Ac_datahold01a` | 2 partial at depths 27/24 (averages 87/80) | 2 partial at depth 21 (average 70) |
 
+### One-try Gray-filter follow-up
+
+After the original Round 2 report, the installed V-2023.12 GuideWare `cdc_verify_struct.spq`
+was checked. Its `Ac_conv04` description says the rule checks Gray encoding when formal
+is enabled. The checked-in SGDC had also explicitly stopped convergence analysis and
+filtered all four synchronizer buses. One targeted follow-up removed only those exact
+`no_convergence_check` and `cdc_filter_coherency` entries, kept the `gray_signals` source
+annotations and ran `./run_spyglass_a8.sh dual_cdc` once. The command exited 0.
+
+The structural report now has two `Ac_conv04` rows instead of four, but both still say
+`Gray encoding check:DISABLED`. The same run exposes one `Ac_conv01` warning at
+`ai_ctrl_compute_cdc.v:64`: SpyGlass says ten synchronizers from
+`command_fifo.wr_gray_rd1` and `completion_fifo.rd_gray_rd1` converge on
+`command_stage_valid`. RTL inspection shows `command_stage_valid` is driven by the command
+FIFO read handshake and its own ready/valid state; the completion FIFO drives the separate
+`completion_stage_valid` register. The reported completion-FIFO source therefore has no
+obvious RTL path to that command-valid register. This finding is left open as an unresolved
+tool path attribution or convergence issue. No second configuration experiment was run.
+
+In the same single run, advanced CDC executed six implicit properties with zero failures:
+three proved and three partially proved. Of the Gray checks, the completion FIFO
+write-pointer crossing proved and the command FIFO read-pointer crossing remained partial
+through depth 26 (average depth 84). The two `Ac_cdc01a` properties proved. The command and
+completion data-hold checks remained partial through depths 20 and 19 (average depths 64
+and 63). Advanced CDC reported four warnings total: the new `Ac_conv01`, one partial
+`Ac_conv04`, and two partial `Ac_datahold01a` checks. It reported one convergence. The
+structural and advanced raw reports plus per-rule CSVs are archived under
+`dv/spyglass/evidence/round2/gray_filter_removal_attempt/`. These results narrow the
+remaining issue; they do not close the Gray crossings or convergence finding.
+
 The FIFO source computes Gray pointers as `binary ^ (binary >> 1)` and has synchronizer and
 ordering/reset checks. Those RTL/test properties and randomized functional tests do not
-replace the four disabled vector checks or the partially proved properties. No implementation
-specific Gray-bus max-delay or bus-skew constraints were added because the dual-clock block
-is an experimental test path, not the Product Top. A physical integration must constrain
-the pointer buses against its implementation clocks and floorplan.
+replace the two remaining structurally disabled vector checks or the partially proved
+properties. No implementation-specific Gray-bus max-delay or bus-skew constraints were
+added because the dual-clock block is an experimental test path, not the Product Top. A
+physical integration must constrain the pointer buses against its implementation clocks
+and floorplan.
 
 ## Regression evidence
 
@@ -220,8 +251,10 @@ for the same-domain reset disposition because no functional reset architecture w
 - Lint is not closed. There are 259 reported warning messages and 56 existing waived W426
   messages. `W415a=114`, `InitValUsingNBA=124`, `SepStateNextLogic=21`, and `W426=56` remain.
 - Product CDC still has one `Reset_sync04` warning requiring independent review.
-- Dual structural CDC still has four disabled Gray checks. Advanced CDC still has partial
-  proofs and five warnings. No failed property or unsynchronized crossing was reported.
+- The original dual structural CDC run had four disabled Gray checks. In the single
+  follow-up run, two remain disabled and an `Ac_conv01` warning is exposed. Advanced CDC
+  now proves three properties and partially proves three, with four warnings total. No
+  property failed and no unsynchronized crossing was reported.
 - The exact pre-existing W426 pragma needs an independent owner review before it can be
   called an approved waiver.
 - No Product Top or block RDC work was performed in this round.

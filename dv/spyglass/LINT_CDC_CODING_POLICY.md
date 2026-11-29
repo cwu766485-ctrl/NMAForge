@@ -57,10 +57,14 @@ No wildcard or rule-wide waiver is allowed. The 56 W426 messages currently waive
 existing dispatcher line-block pragma are retained in the raw-warning totals and remain
 pending independent review. They are not counted as new Round 2 approvals.
 
-Round 2 reduced the raw Product Top lint warning count from 343 to 315. The final report
-has 259 reported warnings and 56 waived warnings, zero errors, and three infos. Product CDC
-has one open `Reset_sync04`. Dual CDC has four structurally disabled Gray checks, two
-partially-proved Gray checks, one partially-proved `Ac_cdc01a`, and two partially-proved
-`Ac_datahold01a` checks. These are not closure or signoff claims. See
+Round 2 reduced the raw Product Top lint warning count from 343 to 315. The report has 259
+reported warnings and 56 waived warnings, zero errors, and three infos. Product CDC has
+one open `Reset_sync04`. The original dual CDC run had four structurally disabled Gray
+checks, two partially-proved Gray checks, one partially-proved `Ac_cdc01a`, and two
+partially-proved `Ac_datahold01a` checks. A single follow-up without Gray-bus stop/filter
+constraints reduced the structural Gray rows to two, exposed one `Ac_conv01` warning, and
+produced three proved plus three partially-proved advanced properties. The two remaining
+structural rows are still `DISABLED`; the new convergence attribution remains open. These
+are not closure or signoff claims. See
 `docs/verification/NMAFORGE_V15_CDC_LINT_FINAL_CLOSURE.md` and the archived reports under
 `evidence/round2/` for the exact source state and tool results.
