@@ -34,28 +34,44 @@ module ai_compute_spad_mux(
     reg [2:0] response_owner_r;
     reg       response_owner_valid_d_r;
     reg       response_owner_valid_r;
+    reg [2:0] rotated_owner;
     reg [2:0] selected_owner;
     reg       selected_valid;
-    integer offset;
-    integer candidate;
 
     always @(*) begin
-        selected_owner = rr_owner_r;
-        selected_valid = 1'b0;
-        if (held_owner_valid_r) begin
-            selected_owner = held_owner_r;
-            selected_valid = req_valid[held_owner_r];
-        end else begin
-            for (offset = 0; offset < 7; offset = offset + 1) begin
-                candidate = rr_owner_r + offset;
-                if (candidate >= 7)
-                    candidate = candidate - 7;
-                if (!selected_valid && req_valid[candidate]) begin
-                    selected_owner = candidate;
-                    selected_valid = 1'b1;
-                end
-            end
-        end
+        selected_valid = held_owner_valid_r ? req_valid[held_owner_r] : |req_valid;
+        case (rr_owner_r)
+            3'd0: rotated_owner = req_valid[0] ? 3'd0 : req_valid[1] ? 3'd1 :
+                                  req_valid[2] ? 3'd2 : req_valid[3] ? 3'd3 :
+                                  req_valid[4] ? 3'd4 : req_valid[5] ? 3'd5 :
+                                  req_valid[6] ? 3'd6 : 3'd0;
+            3'd1: rotated_owner = req_valid[1] ? 3'd1 : req_valid[2] ? 3'd2 :
+                                  req_valid[3] ? 3'd3 : req_valid[4] ? 3'd4 :
+                                  req_valid[5] ? 3'd5 : req_valid[6] ? 3'd6 :
+                                  req_valid[0] ? 3'd0 : 3'd1;
+            3'd2: rotated_owner = req_valid[2] ? 3'd2 : req_valid[3] ? 3'd3 :
+                                  req_valid[4] ? 3'd4 : req_valid[5] ? 3'd5 :
+                                  req_valid[6] ? 3'd6 : req_valid[0] ? 3'd0 :
+                                  req_valid[1] ? 3'd1 : 3'd2;
+            3'd3: rotated_owner = req_valid[3] ? 3'd3 : req_valid[4] ? 3'd4 :
+                                  req_valid[5] ? 3'd5 : req_valid[6] ? 3'd6 :
+                                  req_valid[0] ? 3'd0 : req_valid[1] ? 3'd1 :
+                                  req_valid[2] ? 3'd2 : 3'd3;
+            3'd4: rotated_owner = req_valid[4] ? 3'd4 : req_valid[5] ? 3'd5 :
+                                  req_valid[6] ? 3'd6 : req_valid[0] ? 3'd0 :
+                                  req_valid[1] ? 3'd1 : req_valid[2] ? 3'd2 :
+                                  req_valid[3] ? 3'd3 : 3'd4;
+            3'd5: rotated_owner = req_valid[5] ? 3'd5 : req_valid[6] ? 3'd6 :
+                                  req_valid[0] ? 3'd0 : req_valid[1] ? 3'd1 :
+                                  req_valid[2] ? 3'd2 : req_valid[3] ? 3'd3 :
+                                  req_valid[4] ? 3'd4 : 3'd5;
+            3'd6: rotated_owner = req_valid[6] ? 3'd6 : req_valid[0] ? 3'd0 :
+                                  req_valid[1] ? 3'd1 : req_valid[2] ? 3'd2 :
+                                  req_valid[3] ? 3'd3 : req_valid[4] ? 3'd4 :
+                                  req_valid[5] ? 3'd5 : 3'd6;
+            default: rotated_owner = 3'd0;
+        endcase
+        selected_owner = held_owner_valid_r ? held_owner_r : rotated_owner;
 
         spad_valid = selected_valid;
         spad_write = 1'b0;
