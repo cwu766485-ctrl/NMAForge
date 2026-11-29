@@ -682,10 +682,6 @@ module ai_tensor_matrix_core #(
             // accepted Matrix metadata in order until each registered
             // response arrives. A response can coincide with a new accept.
             if (read_fifo_push) begin
-                read_response_meta_fifo[read_fifo_wr_ptr] <= {
-                    banked_request_buffer, banked_request_is_b,
-                    banked_request_group, banked_request_k_group, banked_addr
-                };
                 read_fifo_wr_ptr <= read_fifo_wr_next;
             end
             if (read_fifo_pop)
@@ -1142,6 +1138,17 @@ module ai_tensor_matrix_core #(
                 endcase
             end
         end
+    end
+
+    // The metadata storage is invalid while read_outstanding_count is zero.
+    // Keep its write port in a clock-only process so reset is not interpreted
+    // as a data-array enable by structural lint.
+    always @(posedge clk) begin
+        if (read_fifo_push)
+            read_response_meta_fifo[read_fifo_wr_ptr] <= {
+                banked_request_buffer, banked_request_is_b,
+                banked_request_group, banked_request_k_group, banked_addr
+            };
     end
 
 endmodule

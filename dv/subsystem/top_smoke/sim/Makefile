@@ -188,7 +188,12 @@ ai_precheck: ai_a4_ref ai_quick
 # Focused Linux/VCS gates for the unified DMA and scratchpad line/RR arbiter.
 ai_dma_comp:
 	vcs -full64 -sverilog -timescale=1ns/1ns +define+VCS \
-		-top tb_ai_axi128_dma ../../../../rtl/dma/ai_axi128_dma.v \
+		-top tb_ai_axi128_dma \
+		../../../../rtl/dma/ai_dma_burst_planner.v \
+		../../../../rtl/dma/ai_dma_read_slot_tracker.v \
+		../../../../rtl/dma/ai_dma_write_response_tracker.v \
+		../../../../rtl/dma/ai_dma_spad_transfer_adapter.v \
+		../../../../rtl/dma/ai_axi128_dma.v \
 		../../../block/dma/tb/tb_ai_axi128_dma.sv -o simv_dma -l ai_dma_comp.log
 
 ai_dma_run: ai_dma_comp
