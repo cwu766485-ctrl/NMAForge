@@ -1,0 +1,4 @@
+current_design rdc_unsafe
+clock -name clk -domain clk
+reset -name reset_a_n -value 0 -async
+reset -name reset_b_n -value 0 -async
