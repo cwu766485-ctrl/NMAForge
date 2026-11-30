@@ -117,7 +117,6 @@ module ai_bank_local_controller #(
                         if (rsp_valid) begin
                             if (select_a_buffer1) a_buf1_r<=rsp_data;
                             else a_buf0_r<=rsp_data;
-                            if (!req_ready) a_response_seen_r<=1'b1;
                         end
                         if (req_ready) begin
                             if (rsp_valid || a_response_seen_r) begin
@@ -125,6 +124,8 @@ module ai_bank_local_controller #(
                                 state_r<=ST_WAIT_B;
                             end else
                                 state_r<=ST_WAIT_A;
+                        end else if (rsp_valid) begin
+                            a_response_seen_r<=1'b1;
                         end
                     end
                 end

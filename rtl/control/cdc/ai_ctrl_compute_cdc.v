@@ -60,11 +60,11 @@ module ai_ctrl_compute_cdc #(
             command_stage_valid <= 1'b0;
             command_stage_data <= {CMD_DATA_WIDTH{1'b0}};
         end else begin
-            if (command_stage_valid && compute_cmd_ready)
-                command_stage_valid <= 1'b0;
             if (command_fifo_rd_valid && command_fifo_rd_ready) begin
                 command_stage_data <= command_fifo_rd_data;
                 command_stage_valid <= 1'b1;
+            end else if (command_stage_valid && compute_cmd_ready) begin
+                command_stage_valid <= 1'b0;
             end
         end
     end
@@ -74,11 +74,11 @@ module ai_ctrl_compute_cdc #(
             completion_stage_valid <= 1'b0;
             completion_stage_data <= {CPL_DATA_WIDTH{1'b0}};
         end else begin
-            if (completion_stage_valid && ctrl_cpl_ready)
-                completion_stage_valid <= 1'b0;
             if (completion_fifo_rd_valid && completion_fifo_rd_ready) begin
                 completion_stage_data <= completion_fifo_rd_data;
                 completion_stage_valid <= 1'b1;
+            end else if (completion_stage_valid && ctrl_cpl_ready) begin
+                completion_stage_valid <= 1'b0;
             end
         end
     end

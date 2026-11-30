@@ -1062,17 +1062,17 @@ module ai_accel_top #(
             parallel_queue_mode_r <= 1'b0;
             legacy_queue_active_r <= 1'b0;
         end else begin
-            if (submit && cmdq_size != 0 && parallel_scheduler_ready)
+            if (pd_legacy_handoff ||
+                (parallel_queue_mode_r && !pd_busy && !pd_event_valid))
+                parallel_queue_mode_r <= 1'b0;
+            else if (submit && cmdq_size != 0 && parallel_scheduler_ready)
                 parallel_queue_mode_r <= 1'b1;
-            if (pd_legacy_handoff) begin
-                parallel_queue_mode_r <= 1'b0;
-                legacy_queue_active_r <= 1'b1;
-            end else if (parallel_queue_mode_r && !pd_busy && !pd_event_valid) begin
-                parallel_queue_mode_r <= 1'b0;
-            end
+
             if (legacy_queue_active_r && !cp_busy && !cpl_busy &&
                 cp_cmdq_head == cmdq_tail)
                 legacy_queue_active_r <= 1'b0;
+            else if (pd_legacy_handoff)
+                legacy_queue_active_r <= 1'b1;
         end
     end
 

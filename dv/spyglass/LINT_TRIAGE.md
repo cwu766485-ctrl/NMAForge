@@ -1,5 +1,39 @@
 # NMAForge SpyGlass lint 分类
 
+## 2026-11-30 Lint / CDC / RDC 全面收敛结案
+
+- **工具与分析边界**：SpyGlass V-2023.12-SP1、VCS V-2023.12-SP1_Full64、VC Formal V-2023.12-SP2；
+  `a8_static.prj` 保持 `GuideWare/2023.12/block/rtl_handoff`、`VCS` 行为 RAM 与
+  `SPAD_WORDS_PER_BANK=256` 分析覆盖，属于 **pre-layout / pre-signoff RTL 证据**。
+- **Product Top Lint（`bash ./run_spyglass_a8.sh lint`）**：
+  - 0 Fatal、0 Error、**0 Reported Warning**、21 Waived（`STARC05-2.11.3.1`，0 regex/wildcard）、3 Info。
+  - 基线文件 `dv/spyglass/lint_baseline.json` 已锁定为 `0`（`Warnings: 0; baseline: 0; increases: 0`）。
+  - RTL 消除全部 114 条 `W415a`、124 条 `STARC05-2.2.3.3`（`InitValUsingNBA`）及 56 条 `W426`
+    （重构 `ai_parallel_compute_dispatcher.v` 去除状态修改 task 与源码 pragma）；为
+    `ai_conv3x3_linebuffer_core.v` 与 `ai_kv_cache_engine.v` 补齐 `default:` 非法状态恢复后，
+    以零通配符精确豁免文件 `dv/spyglass/a8_lint_waivers.swl` 管理 21 条单进程 FSM 风格告警。
+- **Product Top CDC（`bash ./run_spyglass_a8.sh cdc`）**：
+  - 0 Error、**0 Warning**、37 Info（unsynchronized crossings=0、convergences=0）。
+  - 在 `a8_static.prj` 的 `cdc/cdc_verify_struct` 下恢复 SpyGlass 默认 `filter_unused_synchronizer`，
+    并在 `docs/spec/SPEC_ZH.md` 明确 `aresetn` 外部同步释放契约。
+- **Product Top RDC（`bash ./run_spyglass_a8.sh rdc`）**：
+  - 0 Error、**0 Warning**、31 Info（50s）。
+  - 在 `a8_static.prj` 的 `rdc/rdc_verify_struct` 下设置 `report_all_reset_cross no`，排除
+    32,768 个无复位行为级 SRAM 寄存器的 `aresetn -> NULL` 组合枚举，同时验证单复位域无跨复位域违例。
+- **Dual-Clock CDC / RDC（`bash ./run_spyglass_a8.sh dual_cdc` / `dual_rdc` + VC Formal）**：
+  - `ai_async_fifo.v` 改为由 `wr_ptr_gray` / `rd_ptr_gray` 组合解码 `wr_ptr_bin` / `rd_ptr_bin`，
+    消除归纳不可达状态；`cdc_dual_clock_constraints.sgdc` 在 `event_buffer_u.valid_r` 增加精确
+    `cdc_filter_coherency -stop_points` 消除伪跨 FIFO 汇聚 `Ac_conv01`。
+  - `dual_cdc` 形式化 `cdc/cdc_verify`：**`Ac_conv01 = 0`、4/4 `Ac_conv04` PROVED、2/2 `Ac_cdc01a` PROVED、0 Failed**；
+    2 条有界 `Ac_datahold01a` 由 VC Formal `dv/block/cdc/formal/run_cdc_datahold.tcl` 完成
+    **12/12 无界 `PROVEN`（均 `non_vacuous`）+ 6/6 `COVERED`** 补充闭环。
+  - `dual_rdc`：**0 Error、0 Warning**、84 Info（15s；保持 `report_all_reset_cross yes`，仅对
+    `command_fifo.mem` 与 `completion_fifo.mem` 添加精确 `reset_filter_path`）。
+- **功能回归**：`make ai_cnm_signoff`、`make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`（`686.29 us`）、
+  `dv/block/cdc/sim`、`ai_async_fifo*` / `ai_ctrl_compute_cdc` / `ai_dma_run`、`fp`（`add-test` / `dot-uvm-test`）、
+  `matrix`（`core-random-test`）、`control` UVM、`dma` UVM、`parallel-uvm-regress`（3 seeds）及
+  `dv/uvm/sim` `make uvm_compile` 全部通过且 0 UVM error/fatal。
+
 ## 2026-11-29 当前工作区最终 lint 复核
 
 - 使用 SpyGlass V-2023.12-SP1 执行

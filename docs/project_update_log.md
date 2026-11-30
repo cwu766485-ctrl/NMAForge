@@ -1,5 +1,47 @@
 # Project update log
 
+## Lint, CDC, and RDC full convergence — 2026-11-30
+
+Completed full RTL Lint, CDC, and RDC convergence on branch
+`integration/nmaforge-v1.5_lint_cdc_rdc` using SpyGlass V-2023.12-SP1, VCS
+V-2023.12-SP1_Full64, and VC Formal V-2023.12-SP2 (pre-layout / pre-signoff RTL
+evidence; Product Top keeps `VCS` behavioral RAM and `SPAD_WORDS_PER_BANK=256`).
+
+- **Product Top Lint** (`cd dv/spyglass && bash ./run_spyglass_a8.sh lint`):
+  0 Fatal, 0 Error, **0 Reported Warning**, 21 exact single-process FSM waivers
+  (`STARC05-2.11.3.1`, 0 regex/wildcard in `dv/spyglass/a8_lint_waivers.swl`),
+  3 Infos; `dv/spyglass/lint_baseline.json` locked to `0` (`increases=0`).
+  Eliminated all 114 `W415a`, 124 `STARC05-2.2.3.3`, and 56 `W426` warnings in
+  RTL (including removing `ai_parallel_compute_dispatcher.v` state-mutating tasks
+  and in-source pragma, and adding missing `default:` state recovery to
+  `ai_conv3x3_linebuffer_core.v` and `ai_kv_cache_engine.v`).
+- **Product Top CDC** (`bash ./run_spyglass_a8.sh cdc`):
+  0 Error, **0 Warning**, 37 Infos (`filter_unused_synchronizer` restored under
+  `a8_static.prj` `cdc/cdc_verify_struct`; external synchronous `aresetn` release
+  contract documented in `docs/spec/SPEC_ZH.md`).
+- **Product Top RDC** (`bash ./run_spyglass_a8.sh rdc`):
+  0 Error, **0 Warning**, 31 Infos in 50s (`report_all_reset_cross no` under
+  `a8_static.prj` `rdc/rdc_verify_struct` avoids enumerating 32,768 unreset
+  behavioral SRAM flops while checking all inter-reset-domain crossings).
+- **Dual-Clock CDC & RDC** (`bash ./run_spyglass_a8.sh dual_cdc` / `dual_rdc` +
+  `vcf -batch -f dv/block/cdc/formal/run_cdc_datahold.tcl`):
+  - `ai_async_fifo.v` derives `wr_ptr_bin`/`rd_ptr_bin` combinatorially from Gray
+    pointers; `cdc_dual_clock_constraints.sgdc` stops false inter-FIFO coherency
+    at `event_buffer_u.valid_r`.
+  - `cdc/cdc_verify`: `Ac_conv01 = 0`, **4/4 `Ac_conv04` PROVED**,
+    **2/2 `Ac_cdc01a` PROVED**, 0 failures; the two bounded `Ac_datahold01a`
+    checks are supplemented by VC Formal **12/12 unbounded `PROVEN` (non-vacuous)
+    + 6/6 `COVERED`** on `ai_ctrl_compute_cdc` (`DEPTH=16`).
+  - `rdc/rdc_verify_struct`: 0 Error, **0 Warning**, 84 Infos in 15s (keeping
+    `report_all_reset_cross yes` with exact `reset_filter_path` on
+    `command_fifo.mem` and `completion_fifo.mem`).
+- **Regressions**: `make ai_cnm_signoff` (`TEST PASS`), `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`
+  (`TEST PASS`, 686.29 us), `dv/block/cdc/sim` (`shell_run`, `command_path_run`),
+  `ai_async_fifo*` / `ai_ctrl_compute_cdc` / `ai_dma_run`, `fp` (`add-test`,
+  `dot-uvm-test`), `matrix` (`core-random-test`), `control` UVM, `dma` UVM,
+  `parallel-uvm-regress` (3 seeds, 21/21 pairs, 0 UVM error/fatal), and
+  `dv/uvm/sim` `make uvm_compile` all passed.
+
 ## Current-tree lint verification — 2026-11-29
 
 Re-ran the lint goal on the current worktree after connecting the DMA live read-window

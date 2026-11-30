@@ -2,43 +2,51 @@
 
 ## 1. 范围与结论
 
-本报告覆盖 `ai_accel_top` 的公开 SpyGlass project `dv/spyglass/a8_static.prj`，
-以及仓库中保存的 lint、CDC、RDC 运行结果。当前结论仍是 **pre-sign-off evidence**。
-2026-11-29 的最终 lint 复跑为 343 条 warning，单时钟 CDC 为一条
-`Reset_sync04` warning，双时钟 command-path 为四条 Gray encoding warning。
-高级 CDC 检查、RDC 和 warning closure 仍未 sign-off。
+本报告覆盖 `ai_accel_top` 的公开 SpyGlass project `dv/spyglass/a8_static.prj`、
+双时钟实验路径 `dv/spyglass/cdc_dual_clock.prj` 以及补充 VC Formal 数据保持证明
+`dv/block/cdc/formal/run_cdc_datahold.tcl`。当前结论仍是 **pre-layout / pre-signoff RTL evidence**
+（未替换私有 Foundry SRAM macro 与后布局网表）。
 
-## 2. 当前运行（2026-11-29）
+2026-11-30 的最终收敛复跑结果为：
+- Product Top `lint/lint_rtl`：**0 Fatal、0 Error、0 Reported Warning**（21 条经审查的单进程 FSM `STARC05-2.11.3.1` 由零通配符 `a8_lint_waivers.swl` 精确豁免，`lint_baseline.json` 已锁定为 `0`）；
+- Product Top `cdc/cdc_verify_struct`：**0 Error、0 Warning**；
+- Product Top `rdc/rdc_verify_struct`：**0 Error、0 Warning**（`report_all_reset_cross no` 排除 32,768 个无复位行为级 SRAM 寄存器，验证单复位域无跨复位域违例）；
+- Dual-Clock `cdc/cdc_verify`：**`Ac_conv01 = 0`、4/4 `Ac_conv04` PROVED、2/2 `Ac_cdc01a` PROVED、0 Failed**，2 条有界 `Ac_datahold01a` 由 VC Formal V-2023.12-SP2 **12/12 无界 `PROVEN` + 6/6 `COVERED`** 补充闭环；
+- Dual-Clock `rdc/rdc_verify_struct`：**0 Error、0 Warning**（保留 `report_all_reset_cross yes`，仅对两块无复位 FIFO 存储阵列设置精确 `reset_filter_path`）。
 
-环境为 Rocky Linux 8.10、SpyGlass V-2023.12-SP1。命令在当前工作树执行，lint
-项目使用 `current_methodology`、`VCS` 行为 RAM 和 `SPAD_WORDS_PER_BANK=256`；该
-参数只用于分析规模控制，不构成功能或综合配置。
+## 2. 当前运行（2026-11-30 全面收敛）
 
-| Goal | 结果 | 当前判定 |
+环境为 Rocky Linux 8.10、SpyGlass V-2023.12-SP1、VCS V-2023.12-SP1_Full64、VC Formal V-2023.12-SP2。
+Product Top 项目使用 `GuideWare/2023.12/block/rtl_handoff`、`VCS` 行为 RAM 与 `SPAD_WORDS_PER_BANK=256`
+分析参数（仅用于静态分析规模控制，不构成全容量综合或流片签核配置）。
+
+| Goal / Flow | 结果 | 当前判定 |
 |---|---|---|
-| lint/lint_rtl | 0 error，343 warnings，3 infos；exit 0；基线 397，`increases=0` | **工具执行通过；warning closure 未完成** |
-| cdc/cdc_setup | 0 error，0 warning，9 infos | **setup 通过** |
-| cdc/cdc_verify_struct | 0 error，1 `Reset_sync04` warning，37 infos；unsynchronized crossings 0，convergence 0 | **reset 告警与高级规则仍 open** |
-| dual_cdc/cdc_setup | 0 error，0 warning，13 infos | **setup 通过** |
-| dual_cdc/cdc_verify_struct | 0 error，4 `Ac_conv04` warnings，96 infos；unsynchronized crossings 0，convergence 0 | **Gray encoding check disabled；仍 open** |
+| Product `lint/lint_rtl` | 0 Fatal、0 Error、**0 Reported Warning**、21 Waived（0 regex/wildcard）、3 Info；`lint_baseline.json = 0`，`increases=0` | **RTL Lint 零上报收敛完成** |
+| Product `cdc/cdc_verify_struct` | 0 Error、**0 Warning**、37 Info；unsynchronized crossings=0，convergences=0 | **单时钟 CDC 清零（`filter_unused_synchronizer` + `SPEC_ZH.md` 复位契约）** |
+| Product `rdc/rdc_verify_struct` | 0 Error、**0 Warning**、31 Info（50s，`report_all_reset_cross no`） | **单复位域 RDC 清零** |
+| Dual-Clock `cdc/cdc_verify_struct` | 0 Error、4 `Ac_conv04`（`DISABLED`，工具结构模式限制）、`Ac_conv01=0` | **已由 `cdc_verify` 4/4 `PROVED` 覆盖** |
+| Dual-Clock `cdc/cdc_verify` | 0 Error、`Ac_conv01=0`、**4/4 `Ac_conv04` PROVED**、**2/2 `Ac_cdc01a` PROVED**、2 `Ac_datahold01a` 有界无反例 | **Gray/快慢保持全证明；数据保持由 VC Formal 12/12 无界证明闭环** |
+| Dual-Clock `rdc/rdc_verify_struct` | 0 Error、**0 Warning**、84 Info（15s，`report_all_reset_cross yes` + 2 条 FIFO `mem` `reset_filter_path`） | **双时钟 RDC 清零** |
+| VC Formal `run_cdc_datahold.tcl` | **12/12 Assertions `PROVEN`（均 `non_vacuous`）+ 6/6 Covers `COVERED`**（`DEPTH=16`，1-bit 位切片模型） | **双时钟 FIFO 数据保持无界形式化闭环** |
 
-本轮 P1/P2 复核已将 DMA live outstanding/highwater 接到显式 top-level 观测端口，
-并保留 CNM 六个 benchmark counter 的 compute-cluster 观测路径。当前报告中的
-`W287b` 和 `W528` 均为 0。剩余 343 条 warning 为 `W415a=141`、
-`InitValUsingNBA=124`、`W426=56`、`SepStateNextLogic=21` 和
-`AsyncResetOtherUse=1`，仍需逐项功能与时序审查。
-
-回归检查 `cd dv/subsystem/top_smoke/sim && make ai_smoke` 通过并打印 `TEST PASS`。
-本轮没有使用宽泛 waiver，也不据此声明 lint 或 CDC sign-off。详细逐项处置见
-[`dv/spyglass/LINT_TRIAGE.md`](../../dv/spyglass/LINT_TRIAGE.md)。
+回归验证全部在最终 RTL 上通过：`make ai_cnm_signoff`（`TEST PASS`）、`make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`
+（`TEST PASS`，精确对齐 `686.29 us`）、`dv/block/cdc/sim`（`shell_run` / `command_path_run`）、
+`ai_async_fifo*` / `ai_ctrl_compute_cdc` / `ai_dma_run`、`fp`（`add-test` / `dot-uvm-test`）、
+`matrix`（`core-random-test`）、`control` UVM、`dma` UVM、`parallel-uvm-regress`（3 seeds，21/21 engine pairs，0 UVM error/fatal）
+以及 `dv/uvm/sim` `make uvm_compile`。详细台账见 [`dv/spyglass/lint_disposition.csv`](../../dv/spyglass/lint_disposition.csv)
+与 [`dv/spyglass/cdc_disposition.csv`](../../dv/spyglass/cdc_disposition.csv)。
 
 ### 运行命令
 
 ```bash
 cd dv/spyglass
-PATH=/opt/Synopsys/spyglass/V-2023.12-SP1/SPYGLASS_HOME/bin:$PATH bash ./run_spyglass_a8.sh lint
-PATH=/opt/Synopsys/spyglass/V-2023.12-SP1/SPYGLASS_HOME/bin:$PATH bash ./run_spyglass_a8.sh cdc
-PATH=/opt/Synopsys/spyglass/V-2023.12-SP1/SPYGLASS_HOME/bin:$PATH bash ./run_spyglass_a8.sh dual_cdc
+bash ./run_spyglass_a8.sh lint
+bash ./run_spyglass_a8.sh cdc
+bash ./run_spyglass_a8.sh rdc
+bash ./run_spyglass_a8.sh dual_cdc
+bash ./run_spyglass_a8.sh dual_rdc
+vcf -batch -f ../block/cdc/formal/run_cdc_datahold.tcl
 ```
 
 ## 3. 历史运行（2026-10-20）

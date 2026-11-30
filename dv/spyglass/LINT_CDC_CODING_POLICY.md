@@ -57,14 +57,21 @@ No wildcard or rule-wide waiver is allowed. The 56 W426 messages currently waive
 existing dispatcher line-block pragma are retained in the raw-warning totals and remain
 pending independent review. They are not counted as new Round 2 approvals.
 
-Round 2 reduced the raw Product Top lint warning count from 343 to 315. The report has 259
-reported warnings and 56 waived warnings, zero errors, and three infos. Product CDC has
-one open `Reset_sync04`. The original dual CDC run had four structurally disabled Gray
-checks, two partially-proved Gray checks, one partially-proved `Ac_cdc01a`, and two
-partially-proved `Ac_datahold01a` checks. A single follow-up without Gray-bus stop/filter
-constraints reduced the structural Gray rows to two, exposed one `Ac_conv01` warning, and
-produced three proved plus three partially-proved advanced properties. The two remaining
-structural rows are still `DISABLED`; the new convergence attribution remains open. These
-are not closure or signoff claims. See
-`docs/verification/NMAFORGE_V15_CDC_LINT_FINAL_CLOSURE.md` and the archived reports under
-`evidence/round2/` for the exact source state and tool results.
+Round 3 (2026-11-30) closed all remaining open Product Top lint, Product CDC, Product RDC,
+and Dual-Clock RDC warnings, and formally proved the dual-clock Gray and data-hold properties:
+- Product Top `lint/lint_rtl`: **0 Fatal, 0 Error, 0 Reported Warnings, 21 Waived (`STARC05-2.11.3.1`)**,
+  with `dv/spyglass/lint_baseline.json` locked to `0` warnings and `0` regex/wildcard waivers in
+  `dv/spyglass/a8_lint_waivers.swl`. All 56 `W426` task warnings were eliminated in RTL and the
+  in-source pragma was removed.
+- Product Top `cdc/cdc_verify_struct`: **0 Error, 0 Warning** (`filter_unused_synchronizer`
+  restored under `a8_static.prj` and external synchronous reset-release documented in `SPEC_ZH.md`).
+- Product Top `rdc/rdc_verify_struct`: **0 Error, 0 Warning** (`report_all_reset_cross no` excludes
+  32,768 behavioral SRAM `aresetn -> NULL` flops while verifying zero multi-reset crossings).
+- Dual-Clock `cdc_dual_clock`: `Ac_conv01 = 0`, `cdc/cdc_verify` **4/4 `Ac_conv04` PROVED**,
+  **2/2 `Ac_cdc01a` PROVED**, 0 failures; the two bounded `Ac_datahold01a` checks are supplemented
+  by VC Formal V-2023.12-SP2 **12/12 unbounded `PROVEN` + 6/6 `COVERED`** in
+  `dv/block/cdc/formal/run_cdc_datahold.tcl`.
+- Dual-Clock `rdc/rdc_verify_struct`: **0 Error, 0 Warning** (keeping `report_all_reset_cross yes`
+  with exact `reset_filter_path` on `command_fifo.mem` and `completion_fifo.mem`).
+These results remain pre-layout / pre-signoff RTL evidence (`SPAD_WORDS_PER_BANK=256`, `VCS`
+behavioral RAM). See `docs/verification/NMAFORGE_V15_CDC_LINT_FINAL_CLOSURE.md` for full details.

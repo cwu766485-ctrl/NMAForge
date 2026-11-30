@@ -34,7 +34,7 @@ CPU -- 32-bit AXI4-Lite --> 寄存器/IRQ --> 命令处理器(CMDQ/CPLQ)
                 512 KiB、4-bank SRAM <--> 128-bit AXI4 DMA <--> DDR
 ```
 
-当前只有一个同步时钟域 `aclk`，低有效异步复位为 `aresetn`。控制接口是 32-bit AXI4-Lite；数据主接口为 128-bit AXI4、64-bit 地址、4-bit ID，AR/R 和 AW/W/B 独立，支持 burst、valid/ready 背压和窄传输兼容。`irq` 是由 `IRQ_ENABLE` 掩蔽的 sticky 完成/错误通知。
+当前只有一个同步时钟域 `aclk`，低有效异步复位为 `aresetn`。`aresetn` 采用外部同步释放契约：集成侧需在 `aclk` 稳定后保持复位有效，并以同步于 `aclk` 的方式释放（或满足接收寄存器的 recovery/removal 时序要求），且在首个有效 `aclk` 上升沿完成状态重初始化前不得发起功能事务；`ai_accel_top` 内部不额外插入复位同步器。控制接口是 32-bit AXI4-Lite；数据主接口为 128-bit AXI4、64-bit 地址、4-bit ID，AR/R 和 AW/W/B 独立，支持 burst、valid/ready 背压和窄传输兼容。`irq` 是由 `IRQ_ENABLE` 掩蔽的 sticky 完成/错误通知。
 
 下列职责是强制架构边界：
 

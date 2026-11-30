@@ -11,3 +11,11 @@ current_methodology "$SPYGLASS_HOME/GuideWare/2023.12/block/rtl_handoff"
 
 read_file -type sourcelist cdc_dual_clock_rtl.f
 read_file -type sgdc cdc_dual_clock_constraints.sgdc
+
+# Provide formal induction effort and per-run budget so cdc_verify can close
+# pointer Gray-encoding (Ac_conv04) and FIFO data-hold (Ac_datahold01a) proofs
+# across the 16-entry FIFO depth and command-processor control cone.
+current_goal cdc/cdc_verify
+set_parameter fa_atime 300
+set_parameter fa_ieffort 2
+set_parameter fa_multicore yes

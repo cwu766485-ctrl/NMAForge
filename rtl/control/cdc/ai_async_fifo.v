@@ -25,8 +25,19 @@ module ai_async_fifo #(
 );
     localparam integer PTR_WIDTH = ADDR_WIDTH + 1;
     reg [DATA_WIDTH-1:0] mem [0:DEPTH-1];
-    reg [PTR_WIDTH-1:0] wr_ptr_bin, wr_ptr_gray;
-    reg [PTR_WIDTH-1:0] rd_ptr_bin, rd_ptr_gray;
+    reg [PTR_WIDTH-1:0] wr_ptr_gray;
+    reg [PTR_WIDTH-1:0] rd_ptr_gray;
+    wire [PTR_WIDTH-1:0] wr_ptr_bin;
+    wire [PTR_WIDTH-1:0] rd_ptr_bin;
+    genvar g_idx;
+    generate
+        assign wr_ptr_bin[PTR_WIDTH-1] = wr_ptr_gray[PTR_WIDTH-1];
+        assign rd_ptr_bin[PTR_WIDTH-1] = rd_ptr_gray[PTR_WIDTH-1];
+        for (g_idx = PTR_WIDTH - 2; g_idx >= 0; g_idx = g_idx - 1) begin : gen_gray2bin
+            assign wr_ptr_bin[g_idx] = wr_ptr_bin[g_idx + 1] ^ wr_ptr_gray[g_idx];
+            assign rd_ptr_bin[g_idx] = rd_ptr_bin[g_idx + 1] ^ rd_ptr_gray[g_idx];
+        end
+    endgenerate
     // Preserve these two-stage synchronizers through implementation and keep
     // the flops colocated where the target flow honors ASYNC_REG.
     (* ASYNC_REG = "TRUE" *) reg [PTR_WIDTH-1:0] rd_gray_wr1, rd_gray_wr2;
@@ -53,7 +64,6 @@ module ai_async_fifo #(
 
     always @(posedge wr_clk or negedge wr_resetn) begin
         if (!wr_resetn) begin
-            wr_ptr_bin <= {PTR_WIDTH{1'b0}};
             wr_ptr_gray <= {PTR_WIDTH{1'b0}};
             rd_gray_wr1 <= {PTR_WIDTH{1'b0}};
             rd_gray_wr2 <= {PTR_WIDTH{1'b0}};
@@ -68,7 +78,6 @@ module ai_async_fifo #(
                 wr_overflow_r <= 1'b1;
             if (wr_fire) begin
                 mem[wr_ptr_bin[ADDR_WIDTH-1:0]] <= wr_data;
-                wr_ptr_bin <= wr_bin_next;
                 wr_ptr_gray <= wr_gray_next;
             end
         end
@@ -76,7 +85,6 @@ module ai_async_fifo #(
 
     always @(posedge rd_clk or negedge rd_resetn) begin
         if (!rd_resetn) begin
-            rd_ptr_bin <= {PTR_WIDTH{1'b0}};
             rd_ptr_gray <= {PTR_WIDTH{1'b0}};
             wr_gray_rd1 <= {PTR_WIDTH{1'b0}};
             wr_gray_rd2 <= {PTR_WIDTH{1'b0}};
@@ -89,7 +97,6 @@ module ai_async_fifo #(
             if (rd_ready && rd_empty)
                 rd_underflow_r <= 1'b1;
             if (rd_fire) begin
-                rd_ptr_bin <= rd_bin_next;
                 rd_ptr_gray <= rd_gray_next;
             end
         end

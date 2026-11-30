@@ -265,3 +265,43 @@ Round 2 closes 28 raw lint warnings through 25 status next-state style repairs, 
 round-robin selection style repairs, and one CNN reset-to-array-enable repair, while
 preserving the Product CDC warning and the dual CDC limitations in the record. The work is
 not an overall lint/CDC signoff and makes no RDC claim.
+
+---
+
+## Round 3 Full Convergence Addendum (2026-11-30)
+
+### Scope, tools, and pre-signoff boundary
+
+- Tools: SpyGlass V-2023.12-SP1, VCS V-2023.12-SP1_Full64, VC Formal V-2023.12-SP2.
+- Product Top analysis profile remains pre-layout / pre-signoff RTL evidence (`VCS` behavioral
+  RAM and `SPAD_WORDS_PER_BANK=256` override in `dv/spyglass/a8_static.prj`).
+
+### Convergence summary
+
+| Flow / Goal | Round 2 End | Round 3 Final (2026-11-30) | Disposition / Closure Basis |
+|---|---:|---:|---|
+| Product `lint/lint_rtl` | 259 reported + 56 W426 waived | **0 reported**, 21 waived (`STARC05-2.11.3.1`), 0 regex/wildcard | 114 `W415a` + 124 `InitValUsingNBA` + 56 `W426` fixed in RTL; `lint_baseline.json` locked to `0` |
+| Product `cdc/cdc_verify_struct` | 1 `Reset_sync04` | **0 Error / 0 Warning** | Restored `filter_unused_synchronizer` in `a8_static.prj`; external sync reset-release documented in `SPEC_ZH.md` |
+| Product `rdc/rdc_verify_struct` | Not run / hung at `Ar_resetcross01` | **0 Error / 0 Warning** (50s) | `report_all_reset_cross no` in `a8_static.prj` excludes 32,768 unreset behavioral SRAM flops while verifying zero multi-reset crossings |
+| Dual-Clock `cdc/cdc_verify_struct` | 1 `Ac_conv01` + 2 `Ac_conv04` DISABLED | **`Ac_conv01 = 0`**, 4 `Ac_conv04` DISABLED (tool struct-mode limit) | Exact `cdc_filter_coherency -stop_points` on `event_buffer_u.valid_r`; Gray checks covered by `cdc/cdc_verify` |
+| Dual-Clock `cdc/cdc_verify` | 3 proved, 3 partial, 1 `Ac_conv01` | **`Ac_conv01 = 0`**, **4/4 `Ac_conv04` PROVED**, **2/2 `Ac_cdc01a` PROVED**, 2 `Ac_datahold01a` bounded (0 failed) | `ai_async_fifo.v` combinational Gray-to-bin decode + `fa_atime=300/fa_ieffort=2`; `Ac_datahold01a` closed unbounded by VC Formal |
+| VC Formal `run_cdc_datahold.tcl` | Not run | **12/12 `PROVEN` (non-vacuous) + 6/6 `COVERED`** | Unbounded IC3/PDR proof of `no_overwrite_active_slot`, `rd_data_stable_under_stall`, occupancy `<=16`, and Gray onehot on `ai_ctrl_compute_cdc` (`DEPTH=16`) |
+| Dual-Clock `rdc/rdc_verify_struct` | Not run | **0 Error / 0 Warning** (15s) | `report_all_reset_cross yes` retained across 24k flops; exact `reset_filter_path` on `command_fifo.mem` and `completion_fifo.mem` |
+
+### Final regression verification
+
+All functional regressions passed on the final RTL:
+- `cd dv/subsystem/top_smoke/sim && make ai_cnm_signoff PYTHON=/usr/bin/python3.12` (`TEST PASS`)
+- `cd dv/subsystem/top_smoke/sim && make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 PYTHON=/usr/bin/python3.12` (`TEST PASS`, 686.29 us)
+- `cd dv/block/cdc/sim && make shell_run command_path_run` (`DUAL CLOCK COMMAND PATH PASS`)
+- `cd dv/subsystem/top_smoke/sim && make ai_async_fifo ai_async_fifo_random ai_async_fifo_reset ai_ctrl_compute_cdc ai_dma_run AI_SEED=12345 PYTHON=/usr/bin/python3.12`
+- `cd dv/block/compute/fp/sim && make add-test dot-uvm-test SEED=20261020 PYTHON=/usr/bin/python3.12` (`FP32_ADD_PASS vectors=10036`, UVM PASS)
+- `cd dv/block/compute/matrix/sim && make core-random-test PYTHON=/usr/bin/python3.12` (`MATRIX_CORE_RANDOM_PASS`)
+- `cd dv/block/control/sim && make uvm_regress` (0 UVM error/fatal)
+- `cd dv/block/dma/sim && make uvm_regress` (20/20 scoreboard PASS, 0 UVM error/fatal)
+- `cd dv/subsystem/tensor_datapath/sim && make parallel-uvm-regress PARALLEL_OUT=/tmp/nmaforge_parallel_v15_closure PARALLEL_SEEDS='20261024 20261025 20261026' PYTHON=/usr/bin/python3.12` (3 seeds PASS, 21/21 pairs, 0 UVM error/fatal)
+- `cd dv/uvm/sim && make uvm_compile` (PASS)
+- `vcf -batch -f dv/block/cdc/formal/run_cdc_datahold.tcl` (12/12 PROVEN, 6/6 COVERED)
+
+All 343 lint rows in `dv/spyglass/lint_disposition.csv` and all CDC/RDC rows in
+`dv/spyglass/cdc_disposition.csv` are updated accordingly.

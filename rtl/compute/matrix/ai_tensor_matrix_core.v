@@ -529,6 +529,31 @@ module ai_tensor_matrix_core #(
         .selected_overflow(array_selected_overflow)
     );
 
+    wire pf_abort_clear = abort || watchdog_expired || banked_request_fault ||
+                          banked_response_fault || banked_response_context_fault ||
+                          (state_r == ST_ERROR_DRAIN) || (state_r == ST_ERROR);
+    wire pf_kick_fire   = prefetch_kick && (prefetch_state_r == PF_IDLE);
+    wire pf_done_fire   = (prefetch_state_r == PF_B_DRAIN) &&
+                          (read_outstanding_next == 0);
+
+    wire banked_rsp_write_ok = read_fifo_pop && !bank_response_has_parity_error &&
+                               !banked_response_context_fault &&
+                               (state_r != ST_ERROR_DRAIN) && !abort &&
+                               !watchdog_expired;
+    wire b_rsp_write_fire    = banked_rsp_write_ok && response_operand_b;
+    wire a_rsp_write_fire    = banked_rsp_write_ok && !response_operand_b;
+    wire a_cache_write_fire  = a_rsp_write_fire && a_cache_tag_match &&
+                               (response_k_group < A_TILE_CACHE_K_WORDS);
+    wire [127:0] bank_rsp_pack = {bank3_data, bank2_data, bank1_data, bank0_data};
+
+    wire a_cache_invalidate_fire =
+        !((busy && abort) || watchdog_expired) &&
+        (((state_r == ST_IDLE) && start) ||
+         ((state_r == ST_NEXT) &&
+          !(({16'd0,col_tile_r} + 32'd1) < n_tile_count) &&
+          ((({16'd0,row_tile_r} + 32'd1) < m_tile_count) ||
+           ((instance_r + 1'b1) < instance_count_r))));
+
     // Background K-group fetch. It writes only the inactive operand buffer;
     // the response FIFO still provides the accepted-request ownership for
     // both initial reads and prefetch reads.
@@ -540,19 +565,30 @@ module ai_tensor_matrix_core #(
             prefetch_buffer_r <= 1'b0;
             prefetch_valid_r <= 2'b00;
         end else begin
-            if (prefetch_consume)
-                prefetch_valid_r[prefetch_consume_buffer] <= 1'b0;
+            if (pf_abort_clear)
+                prefetch_valid_r[0] <= 1'b0;
+            else if (pf_kick_fire && !prefetch_kick_buffer)
+                prefetch_valid_r[0] <= 1'b0;
+            else if (pf_done_fire && !prefetch_buffer_r)
+                prefetch_valid_r[0] <= 1'b1;
+            else if (prefetch_consume && !prefetch_consume_buffer)
+                prefetch_valid_r[0] <= 1'b0;
 
-            if (abort || watchdog_expired || banked_request_fault ||
-                banked_response_fault || banked_response_context_fault ||
-                (state_r == ST_ERROR_DRAIN) || (state_r == ST_ERROR)) begin
+            if (pf_abort_clear)
+                prefetch_valid_r[1] <= 1'b0;
+            else if (pf_kick_fire && prefetch_kick_buffer)
+                prefetch_valid_r[1] <= 1'b0;
+            else if (pf_done_fire && prefetch_buffer_r)
+                prefetch_valid_r[1] <= 1'b1;
+            else if (prefetch_consume && prefetch_consume_buffer)
+                prefetch_valid_r[1] <= 1'b0;
+
+            if (pf_abort_clear) begin
                 prefetch_state_r <= PF_IDLE;
-                prefetch_valid_r <= 2'b00;
             end else if (prefetch_kick && (prefetch_state_r == PF_IDLE)) begin
                 prefetch_group_r <= 3'd0;
                 prefetch_k_group_r <= prefetch_kick_k_group;
                 prefetch_buffer_r <= prefetch_kick_buffer;
-                prefetch_valid_r[prefetch_kick_buffer] <= 1'b0;
                 prefetch_state_r <= a_cache_prefetch_hit ? PF_B_REQ : PF_A_REQ;
             end else begin
                 case (prefetch_state_r)
@@ -580,7 +616,6 @@ module ai_tensor_matrix_core #(
                     end
                     PF_B_DRAIN: begin
                         if (read_outstanding_next == 0) begin
-                            prefetch_valid_r[prefetch_buffer_r] <= 1'b1;
                             prefetch_state_r <= PF_IDLE;
                         end
                     end
@@ -692,44 +727,57 @@ module ai_tensor_matrix_core #(
                 default: read_outstanding_count <= read_outstanding_count;
             endcase
 
-            if (read_fifo_pop && !bank_response_has_parity_error &&
-                !banked_response_context_fault &&
-                (state_r != ST_ERROR_DRAIN) && !abort &&
-                !watchdog_expired) begin
-                if (response_operand_b) begin
-                    b_tile_words_r[response_buffer][response_group*4+0] <= bank0_data;
-                    b_tile_words_r[response_buffer][response_group*4+1] <= bank1_data;
-                    b_tile_words_r[response_buffer][response_group*4+2] <= bank2_data;
-                    b_tile_words_r[response_buffer][response_group*4+3] <= bank3_data;
-                end else begin
-                    a_tile_words_r[response_buffer][response_group*4+0] <= bank0_data;
-                    a_tile_words_r[response_buffer][response_group*4+1] <= bank1_data;
-                    a_tile_words_r[response_buffer][response_group*4+2] <= bank2_data;
-                    a_tile_words_r[response_buffer][response_group*4+3] <= bank3_data;
-                    if (a_cache_tag_match &&
-                        (response_k_group < A_TILE_CACHE_K_WORDS)) begin
-                        a_tile_cache_words_r[response_k_group[3:0]][response_group*4+0] <= bank0_data;
-                        a_tile_cache_words_r[response_k_group[3:0]][response_group*4+1] <= bank1_data;
-                        a_tile_cache_words_r[response_k_group[3:0]][response_group*4+2] <= bank2_data;
-                        a_tile_cache_words_r[response_k_group[3:0]][response_group*4+3] <= bank3_data;
-                        a_cache_group_seen_r[response_k_group[3:0]][response_group] <= 1'b1;
-                        if (((a_cache_group_seen_r[response_k_group[3:0]] |
-                              a_cache_response_group_mask) ==
-                             a_cache_required_group_mask) &&
-                            (response_group + 1'b1 >= a_group_count))
-                            a_cache_valid_r[response_k_group[3:0]] <= 1'b1;
-                    end
+            for (reset_i = 0; reset_i < ARRAY_SIZE; reset_i = reset_i + 1) begin
+                if (b_rsp_write_fire && !response_buffer &&
+                    ({29'd0,response_group} == (reset_i / 4)))
+                    b_tile_words_r[0][reset_i] <= bank_rsp_pack[(reset_i % 4)*32 +: 32];
+                if (b_rsp_write_fire && response_buffer &&
+                    ({29'd0,response_group} == (reset_i / 4)))
+                    b_tile_words_r[1][reset_i] <= bank_rsp_pack[(reset_i % 4)*32 +: 32];
+
+                if (a_cache_prefetch_copy && !prefetch_kick_buffer)
+                    a_tile_words_r[0][reset_i] <=
+                        a_tile_cache_words_r[prefetch_kick_k_group[3:0]][reset_i];
+                else if (a_cache_initial_copy && !compute_buffer_r)
+                    a_tile_words_r[0][reset_i] <=
+                        a_tile_cache_words_r[k_group_r[3:0]][reset_i];
+                else if (a_rsp_write_fire && !response_buffer &&
+                         ({29'd0,response_group} == (reset_i / 4)))
+                    a_tile_words_r[0][reset_i] <= bank_rsp_pack[(reset_i % 4)*32 +: 32];
+
+                if (a_cache_prefetch_copy && prefetch_kick_buffer)
+                    a_tile_words_r[1][reset_i] <=
+                        a_tile_cache_words_r[prefetch_kick_k_group[3:0]][reset_i];
+                else if (a_cache_initial_copy && compute_buffer_r)
+                    a_tile_words_r[1][reset_i] <=
+                        a_tile_cache_words_r[k_group_r[3:0]][reset_i];
+                else if (a_rsp_write_fire && response_buffer &&
+                         ({29'd0,response_group} == (reset_i / 4)))
+                    a_tile_words_r[1][reset_i] <= bank_rsp_pack[(reset_i % 4)*32 +: 32];
+            end
+
+            for (cache_i = 0; cache_i < A_TILE_CACHE_K_WORDS; cache_i = cache_i + 1) begin
+                for (reset_i = 0; reset_i < ARRAY_SIZE; reset_i = reset_i + 1) begin
+                    if (a_cache_write_fire &&
+                        ({28'd0,response_k_group[3:0]} == cache_i) &&
+                        ({29'd0,response_group} == (reset_i / 4)))
+                        a_tile_cache_words_r[cache_i][reset_i] <=
+                            bank_rsp_pack[(reset_i % 4)*32 +: 32];
                 end
-            end
-            if (a_cache_initial_copy) begin
-                for (cache_i = 0; cache_i < ARRAY_SIZE; cache_i = cache_i + 1)
-                    a_tile_words_r[compute_buffer_r][cache_i] <=
-                        a_tile_cache_words_r[k_group_r[3:0]][cache_i];
-            end
-            if (a_cache_prefetch_copy) begin
-                for (cache_i = 0; cache_i < ARRAY_SIZE; cache_i = cache_i + 1)
-                    a_tile_words_r[prefetch_kick_buffer][cache_i] <=
-                        a_tile_cache_words_r[prefetch_kick_k_group[3:0]][cache_i];
+
+                if (a_cache_invalidate_fire) begin
+                    a_cache_valid_r[cache_i] <= 1'b0;
+                    a_cache_group_seen_r[cache_i] <= {ARRAY_GROUPS{1'b0}};
+                end else if (a_cache_write_fire &&
+                             ({28'd0,response_k_group[3:0]} == cache_i)) begin
+                    a_cache_group_seen_r[cache_i] <=
+                        a_cache_group_seen_r[cache_i] | a_cache_response_group_mask;
+                    if (((a_cache_group_seen_r[cache_i] |
+                          a_cache_response_group_mask) ==
+                         a_cache_required_group_mask) &&
+                        (({29'd0,response_group} + 32'd1) >= a_group_count))
+                        a_cache_valid_r[cache_i] <= 1'b1;
+                end
             end
 
             if ((state_r == ST_IDLE) && start)
@@ -849,9 +897,6 @@ module ai_tensor_matrix_core #(
                             dst_row_addr_r <= dst_base;
                             bias_tile_base_r <= bias_base;
                             a_cache_base_r <= src0_base;
-                            a_cache_valid_r <= {A_TILE_CACHE_K_WORDS{1'b0}};
-                            for (cache_i = 0; cache_i < A_TILE_CACHE_K_WORDS; cache_i = cache_i + 1)
-                                a_cache_group_seen_r[cache_i] <= {ARRAY_GROUPS{1'b0}};
                             src0_batch_stride_r <= (src0_batch_stride == 0) ?
                                 (({16'd0,m_size} >> 2) * {16'd0,k_words} * 32'd16) :
                                 src0_batch_stride;
@@ -1080,9 +1125,6 @@ module ai_tensor_matrix_core #(
                             col_tile_r <= 16'd0;
                             a_tile_base_r <= a_tile_base_r + matrix_tile_span_bytes;
                             a_cache_base_r <= a_tile_base_r + matrix_tile_span_bytes;
-                            a_cache_valid_r <= {A_TILE_CACHE_K_WORDS{1'b0}};
-                            for (cache_i = 0; cache_i < A_TILE_CACHE_K_WORDS; cache_i = cache_i + 1)
-                                a_cache_group_seen_r[cache_i] <= {ARRAY_GROUPS{1'b0}};
                             b_tile_base_r <= b_batch_base_r;
                             dst_row_tile_base_r <= dst_row_tile_base_r +
                                                    (dst_row_stride_r * ARRAY_SIZE);
@@ -1101,9 +1143,6 @@ module ai_tensor_matrix_core #(
                             dst_batch_base_r <= dst_batch_base_r + dst_batch_stride_r;
                             a_tile_base_r <= a_batch_base_r + src0_batch_stride_r;
                             a_cache_base_r <= a_batch_base_r + src0_batch_stride_r;
-                            a_cache_valid_r <= {A_TILE_CACHE_K_WORDS{1'b0}};
-                            for (cache_i = 0; cache_i < A_TILE_CACHE_K_WORDS; cache_i = cache_i + 1)
-                                a_cache_group_seen_r[cache_i] <= {ARRAY_GROUPS{1'b0}};
                             b_tile_base_r <= b_batch_base_r + src1_batch_stride_r;
                             dst_row_tile_base_r <= dst_batch_base_r + dst_batch_stride_r;
                             dst_tile_base_r <= dst_batch_base_r + dst_batch_stride_r;

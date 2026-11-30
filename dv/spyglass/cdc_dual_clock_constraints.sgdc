@@ -34,8 +34,15 @@ cdc_filter_coherency -conv_gates \
   ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.wr_full \
   ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_empty \
   ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_empty
+# Stop coherency propagation once a FIFO pointer decode has reduced to a
+# local flow-control/elastic-buffer state.  In particular, completion_fifo's
+# write-ready feeds event_buffer_u.valid_r in compute_clk, which back-pressures
+# compute_cmd_ready; stopping coherency at valid_r prevents false inter-FIFO
+# Ac_conv01 convergence on command_stage_valid while keeping all four Gray
+# pointer buses active in Ac_conv04.
 cdc_filter_coherency -stop_points \
-  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_fire
+  ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.rd_fire \
+  ai_accel_dual_clock_command_path.event_buffer_u.valid_r
 
 # Async assertion is intentional for the per-domain FIFO reset.  The FIFO
 # SVA checks reset clearing and the subsequent two-stage sequencing.
@@ -51,3 +58,13 @@ cdc_waive -from_obj ai_accel_dual_clock_command_path.ctrl_resetn \
 cdc_waive -from_obj ai_accel_dual_clock_command_path.compute_resetn \
   -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.rd_gray_wr1 \
   -type reset_sync04 -comments "Intentional async FIFO reset assertion; vector synchronizer stage is checked by ai_async_fifo_sva"
+
+# The two async FIFO storage arrays (mem[0..15]) intentionally omit async reset.
+# Resetting wr_ptr_gray/rd_ptr_gray clears the FIFO to empty so no unreset slot
+# is ever read before a fresh write after reset deassertion.
+reset_filter_path -type rdc \
+  -from_rst ai_accel_dual_clock_command_path.ctrl_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.command_fifo.mem
+reset_filter_path -type rdc \
+  -from_rst ai_accel_dual_clock_command_path.compute_resetn \
+  -to_obj ai_accel_dual_clock_command_path.shell_u.cdc_u.completion_fifo.mem

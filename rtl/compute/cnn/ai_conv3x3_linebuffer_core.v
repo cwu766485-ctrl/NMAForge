@@ -105,6 +105,7 @@ module ai_conv3x3_linebuffer_core #(
         NEXT: if(col_r+1>=w_r) begin col_r<=0; if(row_r+1>=h_r) state_r<=DONE; else begin row_r<=row_r+1; row_bank_r<=row_bank_r==2?0:row_bank_r+1; state_r<=P_REQ; end end else begin col_r<=col_r+1; state_r<=P_REQ; end
         DONE: begin busy<=0; done<=1; state_r<=IDLE; end
         ERROR: begin busy<=0; done<=1; state_r<=IDLE; end
+        default: state_r<=IDLE;
       endcase
     end
   end

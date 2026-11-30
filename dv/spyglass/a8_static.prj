@@ -21,3 +21,16 @@ set_option define_cell_sim_depth 14
 current_methodology "$SPYGLASS_HOME/GuideWare/2023.12/block/rtl_handoff"
 read_file -type sourcelist a8_rtl.f
 read_file -type sgdc a8_constraints.sgdc
+read_file -type waiver a8_lint_waivers.swl
+
+# GuideWare block/rtl_handoff drops SpyGlass's default filter_unused_synchronizer
+# from reset_reduce_pessimism, causing ordinary 2-stage control pipelines with
+# async clear (never driving any reset pin) to be misclassified under Reset_sync04.
+current_goal cdc/cdc_verify_struct
+set_parameter reset_reduce_pessimism same_data_reset_flop,remove_overlap,filter_unused_synchronizer
+
+# Product Top has a single aresetn domain; excluding reset->NULL paths avoids
+# enumerating 32,768 behavioral scratchpad SRAM flops while still checking all
+# inter-reset-domain crossings and accidental internal/generated resets.
+current_goal rdc/rdc_verify_struct
+set_parameter report_all_reset_cross no

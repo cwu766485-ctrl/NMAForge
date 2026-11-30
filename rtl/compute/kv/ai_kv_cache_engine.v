@@ -73,6 +73,7 @@ module ai_kv_cache_engine(
         end
         ST_DONE: begin busy<=0; done<=1; state_r<=ST_IDLE; end
         ST_ERROR: begin busy<=0; done<=1; state_r<=ST_IDLE; end
+        default: state_r<=ST_IDLE;
       endcase
     end
   end
