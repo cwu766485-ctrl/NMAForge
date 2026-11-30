@@ -372,9 +372,9 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
         if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_AXI_SLVERR, P1_ENG_DMA, P1_REC_W1C_CONTINUE);
 
-        // 3d: External descriptor final-beat DECERR -> W1C continue
+        // 3d: External descriptor early-beat (beat 0) DECERR -> RLAST drain & W1C continue
         cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0),
-                       .rd_err_word(DDR_CMDQ_WORD + 3*16 + 12), .rd_resp(2'b11), .allow_err(1'b1));
+                       .rd_err_word(DDR_CMDQ_WORD + 3*16 + 0), .rd_resp(2'b11), .allow_err(1'b1));
         p_sequencer.reg_model.CMD_TAIL.write(st, 32'd0);
         p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
         wait_cmdq_idle(err_seen);

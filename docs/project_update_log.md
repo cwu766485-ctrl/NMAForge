@@ -1,5 +1,42 @@
 # Project update log
 
+## Fix `axi_desc_fetch` early-beat `RLAST` drain defect (`A10-BUG-008`) — 2026-11-30
+
+Fixed the external descriptor fetch AXI4 read-burst drain defect previously
+caught by the P0 reactive test and recorded it as `A10-BUG-008` in
+`docs/verification/A10_BUG_REGISTER.md` (VCS/SpyGlass `V-2023.12-SP1`,
+pre-layout RTL):
+
+- **Root Cause & Pre-Fix Reproduction**:
+  - In `rtl/control/descriptor/axi_desc_fetch.v`, receiving a non-OKAY
+    `m_axi_rresp` on beat 0/1/2 caused `DATA -> DONE -> IDLE` immediately
+    without draining remaining beats of the 4-beat `ARID=0` burst through
+    `m_axi_rlast`, dropping `m_axi_rready` and wedging the AXI4 read channel.
+  - Reproduced on commit `a117c153` with `make -C dv/uvm/sim uvm_p0_vseq_reactive`
+    after sweeping `DECERR`/`SLVERR` across beats 0..3: failed with
+    `UVM_FATAL [P0_DMA_TIMEOUT]` at 142.68 µs during the subsequent DMA read.
+- **RTL & DV Fix**:
+  - Updated `rtl/control/descriptor/axi_desc_fetch.v` to latch sticky `error <= 1'b1`
+    on any beat/protocol error (`beat_err`) and keep `DATA` active (`m_axi_rready=1`
+    for `m_axi_rid==4'd0`, `busy=1`) until `m_axi_rlast` is consumed before entering
+    `DONE -> IDLE`; separated `beat_r` next-value logic into combinational wires
+    (`beat_advance`/`beat_next`) so SpyGlass lint stays at 0 reported warnings with
+    no new waiver.
+  - Updated `dv/uvm/tests/sequences/ai_p0_vseq_reactive_seq.svh` Phase 2 to sweep
+    beats 0..3 (`DECERR`/`SLVERR`) without reset and `dv/uvm/tests/sequences/ai_p1_system_stress_seq.svh`
+    Phase 3d to inject beat-0 `DECERR` followed immediately by a healthy external
+    descriptor fetch without reset.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_p0_vseq_reactive`: PASS (`UVM_WARNING/ERROR/FATAL = 0/0/0`,
+    `[P0_DECERR_IRQ_PASS]`, `[P0_VSEQ_REACTIVE_PASS]`).
+  - `make -C dv/uvm/sim uvm_p1_system_stress`: PASS (`UVM_WARNING/ERROR/FATAL = 0/0/0`,
+    `[P1_FAULT_CROSS_PASS]`, `[P1_SYSTEM_STRESS_PASS]`, `boundary_cov=100.0%`).
+  - `make -C dv/subsystem/top_smoke/sim ai_smoke`: `TEST PASS` (541.89 µs).
+  - `make -C dv/subsystem/top_smoke/sim ai_run AI_RANDOM_CASES=20 AI_SEED=12345`:
+    `TEST PASS` (686.29 µs).
+  - `cd dv/spyglass && ./run_spyglass_a8.sh lint`: PASS (`0 Fatals, 0 Errors,
+    0 Reported Warnings, 31 Waived Warnings, increases=0`).
+
 ## P1 system stress & P2 DUT-only coverage / VC Formal closure — 2026-11-30
 
 Completed P1 system-level stress/cross-coverage additions and P2 DUT-only URG

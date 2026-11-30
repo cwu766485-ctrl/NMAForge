@@ -135,40 +135,46 @@ class ai_p0_vseq_reactive_seq extends uvm_sequence;
             `uvm_info("P0_OOO_DMA_PASS", $sformatf("%0d-word OoO DMA load/store bit-exact (ooo_swaps=%0d)", WORDS_N, ooo_swaps), UVM_LOW)
 
         // ------------------------------------------------------------------
-        // Phase 2: External DDR descriptor fetch DECERR injection + IRQ W1C
-        // Inject DECERR on the final beat (word offset +12) of the 4-beat
-        // descriptor fetch at 0x0800 so the burst completes cleanly on RLAST.
+        // Phase 2: External DDR descriptor fetch early/late beat error drain
+        // Exercise beat 0 (DECERR), beat 1 (DECERR), beat 2 (SLVERR), and
+        // beat 3 (DECERR) across CMDQ slots 0..3 without reset to verify
+        // axi_desc_fetch drains every burst through RLAST before DONE/IDLE.
         // ------------------------------------------------------------------
-        cfg_axi4_slave(.ar_gap(1), .aw_gap(0), .r_gap(1), .w_gap(0),
-                       .jitter(1'b0), .ooo_rd(1'b0),
-                       .rd_err_word((32'h0000_0800 >> 2) + 12),
-                       .rd_resp(2'b11), .allow_err(1'b1));
-
         p_sequencer.reg_model.IRQ_ENABLE.write(st, 32'd1);
         p_sequencer.reg_model.CMD_BASE.write(st, 32'h0000_0800);
         p_sequencer.reg_model.CMD_HI.write(st, 32'd0);
         p_sequencer.reg_model.CMD_SIZE.write(st, 32'd4);
         p_sequencer.reg_model.CMD_HEAD.write(st, 32'd0);
-        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
         p_sequencer.reg_model.CMD_CTRL.write(st, 32'd1); // external DDR CMDQ
         p_sequencer.reg_model.CPL_SIZE.write(st, 32'd0);
-        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
 
-        p_sequencer.sys_vif.wait_irq(500, irq_seen);
-        if (!irq_seen)
-            `uvm_error("P0_DECERR_IRQ", "Expected IRQ assertion on external descriptor fetch DECERR")
+        for (i = 0; i < 4; i++) begin
+            int unsigned slot_word_base = (32'h0000_0800 >> 2) + i * 16;
+            bit [1:0]    err_resp       = (i == 2) ? 2'b10 : 2'b11; // SLVERR on beat 2, DECERR on beats 0/1/3
+            cfg_axi4_slave(.ar_gap(1), .aw_gap(0), .r_gap(1), .w_gap(0),
+                           .jitter(1'b0), .ooo_rd(1'b0),
+                           .rd_err_word(slot_word_base + i * 4),
+                           .rd_resp(err_resp), .allow_err(1'b1));
 
-        p_sequencer.reg_model.STATUS.read(st, val);
-        if (!val[2])
-            `uvm_error("P0_DECERR_STATUS", $sformatf("Expected STATUS.error=1 after DECERR, got 0x%08x", val))
+            p_sequencer.reg_model.CMD_TAIL.write(st, (i + 1) & 32'h3);
+            p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
 
-        // W1C clear IRQ_STATUS and STATUS
-        p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
-        p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        p_sequencer.sys_vif.wait_cycles(2);
-        if (p_sequencer.sys_vif.irq !== 1'b0)
-            `uvm_error("P0_IRQ_CLEAR", "Expected IRQ to deassert after RAL W1C clear")
-        `uvm_info("P0_DECERR_IRQ_PASS", "External descriptor ARID=0 DECERR injected, IRQ captured, and RAL W1C cleared", UVM_LOW)
+            p_sequencer.sys_vif.wait_irq(500, irq_seen);
+            if (!irq_seen)
+                `uvm_error("P0_DECERR_IRQ", $sformatf("Expected IRQ assertion on external descriptor fetch error beat=%0d", i))
+
+            p_sequencer.reg_model.STATUS.read(st, val);
+            if (!val[2])
+                `uvm_error("P0_DECERR_STATUS", $sformatf("Expected STATUS.error=1 after beat=%0d error, got 0x%08x", i, val))
+
+            // W1C clear IRQ_STATUS and STATUS
+            p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+            p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+            p_sequencer.sys_vif.wait_cycles(2);
+            if (p_sequencer.sys_vif.irq !== 1'b0)
+                `uvm_error("P0_IRQ_CLEAR", $sformatf("Expected IRQ to deassert after RAL W1C clear (beat=%0d)", i))
+        end
+        `uvm_info("P0_DECERR_IRQ_PASS", "External descriptor ARID=0 beats 0..3 SLVERR/DECERR drained through RLAST, IRQ captured, and RAL W1C cleared", UVM_LOW)
 
         // ------------------------------------------------------------------
         // Phase 3: Warm reset recovery via sys_vif (DDR preserved)
