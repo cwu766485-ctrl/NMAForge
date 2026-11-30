@@ -1,5 +1,90 @@
 # Project update log
 
+## P1 system stress & P2 DUT-only coverage / VC Formal closure — 2026-11-30
+
+Completed P1 system-level stress/cross-coverage additions and P2 DUT-only URG
+coverage filtering + VC Formal verification on the post-Lint/CDC/port-cleanup
+RTL (VCS `V-2023.12-SP1_Full64`, VC Formal `V-2023.12-SP2`, pre-layout RTL):
+
+- **P1 System Stress & Cross Coverage**:
+  - Added `dv/uvm/env/coverage/ai_system_stress_coverage.svh`,
+    `dv/uvm/tests/sequences/ai_p1_system_stress_seq.svh`, and
+    `dv/uvm/tests/e2e/ai_p1_system_stress_test.svh` (`make -C dv/uvm/sim uvm_p1_system_stress`).
+  - Covers external DDR CMDQ + multi-engine interleave + CMDQ/CPLQ ring wrap +
+    CPLQ full backpressure + partial host `WSTRB` + IRQ W1C, DMA 4 KiB crossing +
+    narrow 32-bit burst + 4-outstanding OoO `RID` return, fault × engine × recovery
+    cross (illegal opcode, SPAD write protection, DMA AXI `SLVERR`, external
+    descriptor `DECERR`, watchdog, SW abort, warm reset), plus seed-driven
+    randomized stress rounds (`boundary_cov=100.0%`).
+- **P2 DUT-Only URG Coverage Flow**:
+  - Added `dv/uvm/sim/dut_only_cov.hier` (filters strictly to `tb_ai_accel_uvm.dut`,
+    excluding TB, UVM, DDR model, Verdi helper module, and `u_whitebox_probe`) and
+    auditable `dv/uvm/sim/dut_cov_waivers.el`.
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_dut_only_cov_run2`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across 7 top-level UVM tests (`ral_sanity`,
+    `p0_reactive`, 2-seed `p1_stress`, `mixed_e2e`, `macro_e2e`, `cluster_e2e`),
+    all `UVM_WARNING/ERROR/FATAL = 0/0/0`.
+    DUT-only (`tb_ai_accel_uvm.dut`) metrics: Line `77.81%`, Cond `70.89%`,
+    Toggle `64.65%`, FSM `36.06%`, Branch `70.15%`, Assert `100.00%`, Group `84.32%`.
+- **P2 VC Formal Proofs (on current post-Lint RTL)**:
+  - Matrix FSM guards (`make -C dv/block/compute/matrix/formal`): **5/5 `PROVEN` + 2/2 `COVERED`** (exit 0).
+  - Parallel Compute Dispatcher (`make -C dv/subsystem/tensor_datapath/formal dispatcher-pairs TIMEOUT=600`):
+    **`PARALLEL_DISPATCHER_PAIRS_FORMAL_PASS`** (**5/5 `PROVEN` + 4/4 `non_vacuous` + 23/23 `COVERED`**).
+  - FP Core canonical (`make -C dv/block/compute/fp/formal run`): **12/12 `PROVEN` + 2/2 `COVERED`** (exit 0).
+
+## P0 system UVM platform upgrade — 2026-11-30
+
+Completed P0 system-level UVM architecture upgrades under `dv/uvm/` (VCS
+V-2023.12-SP1_Full64, pre-layout RTL):
+
+- **UVM RAL (`ai_accel_reg_block`)**: Added `dv/uvm/env/ral/ai_axil_reg_adapter.svh`
+  and `dv/uvm/env/ral/ai_accel_reg_block.svh` covering all 95 CSRs (`0x000`–`0x1B0`)
+  with explicit `uvm_reg_predictor` integration in `ai_accel_env`. Added
+  `make -C dv/uvm/sim uvm_ral_sanity` (`ai_ral_sanity_test`: standard
+  `uvm_reg_hw_reset_seq` across 95 CSRs, `uvm_reg_bit_bash_seq` across 59 RW CSRs,
+  RO write-protection SLVERR, unmapped address SLVERR, and partial WSTRB SLVERR).
+- **Reactive AXI4 Slave Agent & Virtual Sequencer**: Added `ai_axi4_slave_item`,
+  `ai_axi4_slave_sequencer`, `ai_axi4_slave_driver`, `ai_sys_ctrl_if`, and
+  `ai_accel_virtual_sequencer`, plus opt-in legal AXI4 OoO `RID` return and
+  `SLVERR`/`DECERR` injection in `dv/block/dma/env/axi_memory_model.sv`. Added
+  `make -C dv/uvm/sim uvm_p0_vseq_reactive` (`ai_p0_vseq_reactive_test`: 256-word
+  4-outstanding OoO DMA load/store with `ooo_swaps=2`, external descriptor
+  `DECERR` + `IRQ` + RAL W1C clear, and `sys_vif` warm-reset recovery).
+- **Standalone Whitebox `bind` Probe**: Extracted all `dut.*` internal probes and
+  SVAs from `dv/uvm/tb/tb_ai_accel_uvm.sv` into `dv/uvm/tb/ai_accel_whitebox_bind.sv`
+  (guarded by `` `ifndef GATE_SIM ``) so `tb_ai_accel_uvm` binds strictly to the
+  standard chip-IP port boundary.
+- **Verification**: All 6 top-level UVM tests passed with `UVM_WARNING/ERROR/FATAL = 0/0/0`:
+  `ai_version_smoke_test`, `ai_ral_sanity_test`, `ai_p0_vseq_reactive_test`,
+  `ai_mixed_precision_ddr_e2e_test`, `ai_external_macro_ddr_e2e_test`, and
+  `ai_compute_cluster_e2e_test` (seed `20261025`, `checked_words=5368`,
+  `mismatches=0`, `focused_compute_cg_applicable=100.0%`).
+- **RTL Finding Caught by P0 Reactive Test**: `rtl/control/descriptor/axi_desc_fetch.v:42`
+  exits `DATA -> DONE -> IDLE` immediately on a non-OKAY response on beat 0/1/2
+  without draining remaining beats through `m_axi_rlast`, which can stall an AXI4
+  slave on subsequent transactions. Tracked for dedicated RTL fix + regression.
+
+## Top-level IP boundary port cleanup — 2026-11-30
+
+Removed the 11 non-ABI debug/observability output ports from `rtl/top/ai_accel_top.v`
+(`cmdq_desc_base`, `doorbell_pulse`, `launch_task_id`, 6 `cnm_*` counters, and
+`dma_rd_outstanding_live` / `dma_rd_highwater_live`) so the chip-IP boundary exposes
+only standard `aclk`/`aresetn`, `S_AXI`, `M_AXI`, and `irq` ports.
+
+- Updated top-level instantiations and SVA taps in `dv/subsystem/top_smoke/tb/tb_ai_accel_smoke.sv`,
+  `dv/uvm/tb/tb_ai_accel_uvm.sv`, and `fpga/xilinx_a7_100t/rtl/fpga_ai_accel_smoke_top.v`
+  (SVA taps now connect directly to `dut.submit` and `dut.fetch_base[31:0]`).
+- Sub-block observability outputs remain intact for block/subsystem testbenches; the
+  10 intentional top-level unconnected instance outputs (`W287b`) are scoped with
+  exact file/DU/message waivers (0 regex/wildcard) in `dv/spyglass/a8_lint_waivers.swl`.
+- Verification (pre-layout RTL, SpyGlass/VCS V-2023.12-SP1):
+  - `cd dv/spyglass && ./run_spyglass_a8.sh all`: exit 0 (`lint/lint_rtl`,
+    `cdc/cdc_verify_struct`, `rdc/rdc_verify_struct` all 0 Error / 0 Reported Warning;
+    `lint_baseline.json` locked at 0 with `increases=0`).
+  - `cd dv/subsystem/top_smoke/sim && make ai_smoke`: `TEST PASS` (541.89 us).
+  - `cd dv/subsystem/top_smoke/sim && make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: `TEST PASS` (686.29 us).
+  - `cd dv/uvm/sim && make uvm_mixed_precision_ddr_e2e`: PASS (`UVM_WARNING/ERROR/FATAL = 0/0/0`).
+
 ## Lint, CDC, and RDC full convergence — 2026-11-30
 
 Completed full RTL Lint, CDC, and RDC convergence on branch

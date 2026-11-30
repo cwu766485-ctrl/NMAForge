@@ -54,11 +54,13 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     bit reset_active_previous;
     string mutation_kind;
     bit mutation_caught;
+    bit require_memory_traffic;
 
     function new(string name, uvm_component parent);
         int client;
         int lane;
         super.new(name, parent);
+        require_memory_traffic = 1'b1;
         analysis_export = new("analysis_export", this);
         for (client = 0; client < 6; client++) pending_reads[client] = 0;
         for (lane = 0; lane < 4; lane++) begin
@@ -469,7 +471,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (pending_cnm_lane_reads[lane].size() != 0)
                 `uvm_error("CLUSTER_MEMORY_DRAIN", $sformatf("CNM lane=%0d has %0d memory snapshots at test end", lane, pending_cnm_lane_reads[lane].size()))
         end
-        if (memory_data_checks == 0)
+        if (require_memory_traffic && memory_data_checks == 0)
             `uvm_error("CLUSTER_MEMORY_EMPTY", "memory scoreboard did not compare any returned words")
         if (memory_data_mismatches != 0 || memory_unknown_reads != 0)
             `uvm_error("CLUSTER_MEMORY_SUMMARY", $sformatf("mismatches=%0d unknown_reads=%0d", memory_data_mismatches, memory_unknown_reads))

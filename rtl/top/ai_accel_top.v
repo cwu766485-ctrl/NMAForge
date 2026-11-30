@@ -149,26 +149,7 @@ module ai_accel_top #(
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_AXI BVALID" *)
     input  wire        m_axi_bvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_AXI BREADY" *)
-    output wire        m_axi_bready,
-
-    // Debug/verification observability aliases. These remain outside the
-    // software ABI but are exposed as ports so top-level SVA and UVM can
-    // consume the same signals without leaving dead internal assignments.
-    output wire [31:0] cmdq_desc_base,
-    output wire        doorbell_pulse,
-    output wire [15:0] launch_task_id,
-    // Verification observability aliases for the CNM benchmark counters.
-    output wire [31:0] cnm_local_accumulate_events,
-    output wire [31:0] cnm_global_reduce_events,
-    output wire [31:0] cnm_banked_read_issue_events,
-    output wire [31:0] cnm_prefetch_events,
-    output wire [31:0] cnm_pipeline_compute_events,
-    output wire [31:0] cnm_response_wait_cycles,
-    // Live DMA read-window observability. These are the backend's current
-    // outstanding count and high-water mark, distinct from the software-
-    // clearable performance snapshot exposed through the register ABI.
-    output wire [2:0]  dma_rd_outstanding_live,
-    output wire [2:0]  dma_rd_highwater_live
+    output wire        m_axi_bready
 );
 
     // AXI-Lite 地址空间划分：
@@ -421,7 +402,6 @@ module ai_accel_top #(
     wire cp_fetch_start, cp_fetch_external, cp_launch_valid, cp_completion_start;
     wire [63:0] cp_fetch_base;
     wire [7:0] cp_launch_op;
-    wire [15:0] cp_launch_task_id;
     wire [31:0] cp_launch_src0, cp_launch_src1, cp_launch_dst;
     wire [15:0] cp_launch_length, cp_launch_m, cp_launch_n, cp_launch_k;
     wire [4:0] cp_launch_shift;
@@ -444,7 +424,6 @@ module ai_accel_top #(
     wire pd_fetch_start, pd_fetch_external, pd_launch_valid, pd_completion_start;
     wire [63:0] pd_fetch_base;
     wire [7:0] pd_launch_op;
-    wire [15:0] pd_launch_task_id;
     wire [31:0] pd_launch_src0, pd_launch_src1, pd_launch_dst;
     wire [15:0] pd_launch_length, pd_launch_m, pd_launch_n, pd_launch_k;
     wire [4:0] pd_launch_shift;
@@ -650,8 +629,6 @@ module ai_accel_top #(
         .dma_line_rsp_valid(dma_line_rsp_valid), .desc_rsp_error(desc_rsp_error),
         .core_rsp_error(core_rsp_error), .dma_rsp_error(dma_rsp_error)
     );
-    assign cmdq_desc_base = fetch_base[31:0];
-    assign doorbell_pulse = submit;
     // Keep all launch-path opcode classifications in one stateless decoder.
     // The individual outputs retain the original direct combinational cones.
     ai_accel_opcode_decode launch_opcode_decode_u(
@@ -1086,8 +1063,6 @@ module ai_accel_top #(
                           parallel_queue_mode_r ? pd_launch_valid : cp_launch_valid;
     assign launch_op = legacy_queue_active_r ? cp_launch_op :
                        parallel_queue_mode_r ? pd_launch_op : cp_launch_op;
-    assign launch_task_id = legacy_queue_active_r ? cp_launch_task_id :
-                            parallel_queue_mode_r ? pd_launch_task_id : cp_launch_task_id;
     assign launch_src0 = legacy_queue_active_r ? cp_launch_src0 :
                          parallel_queue_mode_r ? pd_launch_src0 : cp_launch_src0;
     assign launch_src1 = legacy_queue_active_r ? cp_launch_src1 :
@@ -1205,7 +1180,7 @@ module ai_accel_top #(
         .compute_result(core_result), .compute_cycles(core_cycle_count), .compute_elements(core_element_count),
         .dma_busy(dma_busy), .dma_done(dma_done), .dma_error(dma_error), .dma_error_code(dma_error_code),
         .completion_busy(cpl_busy), .completion_done(cpl_done), .fetch_start(cp_fetch_start), .fetch_base(cp_fetch_base), .fetch_external(cp_fetch_external),
-        .launch_valid(cp_launch_valid), .launch_op(cp_launch_op), .launch_task_id(cp_launch_task_id), .launch_src0(cp_launch_src0), .launch_src1(cp_launch_src1), .launch_dst(cp_launch_dst),
+        .launch_valid(cp_launch_valid), .launch_op(cp_launch_op), .launch_task_id(), .launch_src0(cp_launch_src0), .launch_src1(cp_launch_src1), .launch_dst(cp_launch_dst),
         .launch_length(cp_launch_length), .launch_m(cp_launch_m), .launch_n(cp_launch_n), .launch_k(cp_launch_k), .launch_shift(cp_launch_shift), .launch_activation(cp_launch_activation), .launch_bias_base(cp_launch_bias_base), .launch_bias_enable(cp_launch_bias_enable),
         .launch_flags(cp_launch_flags), .launch_aux0(cp_launch_aux0),
         .launch_src0_stride(cp_launch_src0_stride), .launch_src1_stride(cp_launch_src1_stride), .launch_dst_stride(cp_launch_dst_stride),
@@ -1246,7 +1221,7 @@ module ai_accel_top #(
         .completion_done(cpl_done), .fetch_start(pd_fetch_start),
         .fetch_base(pd_fetch_base), .fetch_external(pd_fetch_external),
         .launch_valid(pd_launch_valid), .launch_op(pd_launch_op),
-        .launch_task_id(pd_launch_task_id), .launch_src0(pd_launch_src0),
+        .launch_task_id(), .launch_src0(pd_launch_src0),
         .launch_src1(pd_launch_src1), .launch_dst(pd_launch_dst),
         .launch_length(pd_launch_length), .launch_m(pd_launch_m),
         .launch_n(pd_launch_n), .launch_k(pd_launch_k), .launch_shift(pd_launch_shift),
@@ -1324,7 +1299,7 @@ module ai_accel_top #(
         .m_axi_awid(dma_m_axi_awid), .m_axi_awvalid(dma_m_axi_awvalid), .m_axi_awaddr(dma_m_axi_awaddr), .m_axi_awlen(dma_m_axi_awlen), .m_axi_awsize(dma_m_axi_awsize), .m_axi_awburst(dma_m_axi_awburst), .m_axi_awready(m_axi_awready),
         .m_axi_wvalid(dma_m_axi_wvalid), .m_axi_wdata(dma_m_axi_wdata), .m_axi_wstrb(dma_m_axi_wstrb), .m_axi_wlast(dma_m_axi_wlast), .m_axi_wready(m_axi_wready),
         .m_axi_bid(m_axi_bid), .m_axi_bresp(m_axi_bresp), .m_axi_bvalid(m_axi_bvalid), .m_axi_bready(dma_m_axi_bready),
-        .rd_outstanding(dma_rd_outstanding_live), .rd_highwater(dma_rd_highwater_live),
+        .rd_outstanding(), .rd_highwater(),
         .r_beat_bytes(dma_r_beat_bytes), .w_beat_bytes(dma_w_beat_bytes)
     );
 
@@ -1490,12 +1465,12 @@ module ai_accel_top #(
         .engine_element_count(engine_element_count),
         .matrix_perf_mac_active(matrix_perf_mac_active),
         .matrix_perf_banked_wait(matrix_perf_banked_wait),
-        .cnm_local_accumulate_events(cnm_local_accumulate_events),
-        .cnm_global_reduce_events(cnm_global_reduce_events),
-        .cnm_banked_read_issue_events(cnm_banked_read_issue_events),
-        .cnm_prefetch_events(cnm_prefetch_events),
-        .cnm_pipeline_compute_events(cnm_pipeline_compute_events),
-        .cnm_response_wait_cycles(cnm_response_wait_cycles)
+        .cnm_local_accumulate_events(),
+        .cnm_global_reduce_events(),
+        .cnm_banked_read_issue_events(),
+        .cnm_prefetch_events(),
+        .cnm_pipeline_compute_events(),
+        .cnm_response_wait_cycles()
     );
 
     // The cluster uses the per-engine busy signals internally. Rebuild the

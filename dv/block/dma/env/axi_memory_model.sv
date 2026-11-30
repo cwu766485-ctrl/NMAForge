@@ -112,6 +112,13 @@ module axi_memory_model #(
     integer transaction_jitter_enable;
     integer inject_read_error_word;
     integer inject_write_error_word;
+    integer inject_read_error_id;
+    integer ooo_read_enable;
+    integer ooo_read_swaps;
+    reg [1:0] inject_read_resp_code;
+    reg [1:0] inject_write_resp_code;
+    reg [1:0] read_q_next_idx;
+    wire      ooo_can_swap;
 
     wire [31:0] read_word_addr;
     wire [31:0] write_word_addr;
@@ -200,10 +207,14 @@ module axi_memory_model #(
                                !(ALLOW_HIGH_ADDR_ALIAS &&
                                  ((write_addr_r >> 32) == HIGH_ADDR_ALIAS_TAG))) ||
                               (write_word_addr >= WORDS);
-    assign read_inject_error = (inject_read_error_word >= 0) &&
-                               (read_word_addr == inject_read_error_word[31:0]);
+    assign read_inject_error = ((inject_read_error_word >= 0) &&
+                                (read_word_addr == inject_read_error_word[31:0])) ||
+                               ((inject_read_error_id >= 0) &&
+                                (read_id_r == inject_read_error_id[3:0]));
     assign write_inject_error = (inject_write_error_word >= 0) &&
                                 (write_word_addr == inject_write_error_word[31:0]);
+    assign ooo_can_swap = (ooo_read_enable != 0) && (read_q_count_r >= 3'd2) &&
+                          (read_id_fifo[read_q_head_r] != read_id_fifo[read_q_head_r + 2'd1]);
 
     function [31:0] merge_wstrb;
         input [31:0] old_data;
@@ -277,6 +288,11 @@ module axi_memory_model #(
             transaction_jitter_enable <= 0;
             inject_read_error_word <= -1;
             inject_write_error_word <= -1;
+            inject_read_error_id <= -1;
+            ooo_read_enable <= 0;
+            ooo_read_swaps <= 0;
+            inject_read_resp_code <= AXI_RESP_SLVERR;
+            inject_write_resp_code <= AXI_RESP_SLVERR;
         end else begin
             arready_base_r <= read_q_count_r < 3'd4;
             awready_base_r <= !write_active_r && !bvalid;
@@ -383,14 +399,32 @@ module axi_memory_model #(
             end
 
             if (read_dequeue) begin
+                read_q_next_idx = read_q_head_r + 2'd1;
                 read_active_r <= 1'b1;
-                read_addr_r   <= read_addr_fifo[read_q_head_r];
-                read_len_r    <= read_len_fifo[read_q_head_r];
+                if (ooo_can_swap) begin
+                    // AXI4 legal OoO: issue second queued read first when RID differs,
+                    // keeping the original head entry in the next slot for subsequent dequeue.
+                    read_addr_r   <= read_addr_fifo[read_q_next_idx];
+                    read_len_r    <= read_len_fifo[read_q_next_idx];
+                    read_error_r  <= read_error_fifo[read_q_next_idx];
+                    read_size_r   <= read_size_fifo[read_q_next_idx];
+                    read_id_r     <= read_id_fifo[read_q_next_idx];
+                    rid           <= read_id_fifo[read_q_next_idx];
+                    read_addr_fifo[read_q_next_idx]  <= read_addr_fifo[read_q_head_r];
+                    read_len_fifo[read_q_next_idx]   <= read_len_fifo[read_q_head_r];
+                    read_size_fifo[read_q_next_idx]  <= read_size_fifo[read_q_head_r];
+                    read_id_fifo[read_q_next_idx]    <= read_id_fifo[read_q_head_r];
+                    read_error_fifo[read_q_next_idx] <= read_error_fifo[read_q_head_r];
+                    ooo_read_swaps <= ooo_read_swaps + 1;
+                end else begin
+                    read_addr_r   <= read_addr_fifo[read_q_head_r];
+                    read_len_r    <= read_len_fifo[read_q_head_r];
+                    read_error_r  <= read_error_fifo[read_q_head_r];
+                    read_size_r   <= read_size_fifo[read_q_head_r];
+                    read_id_r     <= read_id_fifo[read_q_head_r];
+                    rid           <= read_id_fifo[read_q_head_r];
+                end
                 read_idx_r    <= 8'd0;
-                read_error_r  <= read_error_fifo[read_q_head_r];
-                read_size_r   <= read_size_fifo[read_q_head_r];
-                read_id_r     <= read_id_fifo[read_q_head_r];
-                rid           <= read_id_fifo[read_q_head_r];
                 read_q_head_r <= read_q_head_r + 1'b1;
                 gap_pick = transaction_jitter_enable ? choose_gap(read_gap_cfg) : read_gap_cfg[1:0];
                 read_gap_r <= gap_pick;
@@ -420,8 +454,8 @@ module axi_memory_model #(
                           default: rdata <= {mem[read_word_addr],96'd0};
                         endcase
                     end
-                    rresp  <= (read_error_r || read_addr_error || read_inject_error) ?
-                              AXI_RESP_SLVERR : AXI_RESP_OKAY;
+                    rresp  <= read_inject_error ? inject_read_resp_code :
+                              (read_error_r || read_addr_error) ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
                     rlast  <= (read_idx_r == read_len_r);
                     rvalid <= 1'b1;
                 end
@@ -502,7 +536,8 @@ module axi_memory_model #(
                     write_data_gap_cg.sample(gap_pick);
 
                 if ((write_idx_r == write_len_r) || wlast) begin
-                    bresp <= (write_error_r || write_addr_error || write_inject_error ||
+                    bresp <= write_inject_error ? inject_write_resp_code :
+                             (write_error_r || write_addr_error ||
                               (write_idx_r != write_len_r) || !wlast) ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
                     bid <= write_id_r;
                     bvalid <= 1'b1;

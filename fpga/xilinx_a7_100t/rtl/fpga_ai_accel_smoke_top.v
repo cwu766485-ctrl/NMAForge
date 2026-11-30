@@ -116,8 +116,7 @@ module fpga_ai_accel_smoke_top(
         .m_axi_wready   (1'b0),
         .m_axi_bresp    (2'b00),
         .m_axi_bvalid   (1'b0),
-        .m_axi_bready   (),
-        .cmdq_desc_base(), .doorbell_pulse(), .launch_task_id()
+        .m_axi_bready   ()
     );
 
 endmodule

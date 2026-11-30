@@ -21,7 +21,7 @@ COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(shell date +
 COMPUTE_CLUSTER_UVM_SEEDS ?= 20261025 20261026 20261027
 COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(shell date +%Y%m%d_%H%M%S)
 
-.PHONY: uvm_compile uvm_run uvm_smoke uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
+.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
 	rm -rf simv_uvm simv_uvm.daidir csrc
 	$(VCS_UVM) -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm -l uvm_compile.log
@@ -32,6 +32,58 @@ uvm_run: uvm_compile
 	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' $(RUN_LOG) || { echo "ERROR: UVM warning/error/fatal count is nonzero in $(RUN_LOG)"; exit 1; }
 
 uvm_smoke: uvm_run
+
+uvm_ral_sanity:
+	$(MAKE) uvm_run UVM_TEST=ai_ral_sanity_test
+	@grep -q '\[RAL_HW_RESET_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL hw reset marker missing"; exit 1; }
+	@grep -q '\[RAL_BIT_BASH_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL bit-bash marker missing"; exit 1; }
+	@grep -q '\[RAL_SANITY_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL sanity marker missing"; exit 1; }
+
+uvm_p0_vseq_reactive:
+	$(MAKE) uvm_run UVM_TEST=ai_p0_vseq_reactive_test
+	@grep -q '\[P0_OOO_DMA_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 OoO reactive DMA marker missing"; exit 1; }
+	@grep -q '\[P0_DECERR_IRQ_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 DECERR+IRQ marker missing"; exit 1; }
+	@grep -q '\[P0_VSEQ_REACTIVE_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 virtual sequencer pass marker missing"; exit 1; }
+
+uvm_p1_system_stress:
+	$(MAKE) uvm_run UVM_TEST=ai_p1_system_stress_test
+	@grep -q '\[P1_EXT_CMDQ_WRAP_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 ext CMDQ wrap marker missing"; exit 1; }
+	@grep -q '\[P1_DMA_BOUNDARY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 DMA 4KiB/narrow/OoO marker missing"; exit 1; }
+	@grep -q '\[P1_FAULT_CROSS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 fault x recovery cross marker missing"; exit 1; }
+	@grep -q '\[P1_SYSTEM_STRESS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 system stress pass marker missing"; exit 1; }
+
+P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
+P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl
+
+# P2 DUT-only coverage closure flow: compiles with -cm_hier dut_only_cov.hier
+# (excluding TB, UVM, DDR model, and whitebox bind probes) and merges across
+# RAL, P0 reactive, P1 multi-seed system stress, mixed-precision E2E, external
+# macro E2E, and real-top 7-engine Compute Cluster E2E.
+uvm_p2_dut_cov_regress:
+	@set -e; out='$(P2_DUT_COV_OUT)'; mkdir -p "$$out/csrc"; \
+	$(VCS_UVM) -cm $(P2_DUT_COV_METRICS) -cm_hier dut_only_cov.hier \
+		-cm_dir "$$out/compile.vdb" -Mdir="$$out/csrc" \
+		-top tb_ai_accel_uvm -f ai_accel_uvm.f \
+		-o "$$out/simv_dut_cov" -l "$$out/compile.log"; \
+	cov_dbs=""; \
+	run_one() { \
+		name="$$1"; test="$$2"; extra="$$3"; \
+		log="$$out/$$name.log"; db="$$out/$$name.vdb"; cov_dbs="$$cov_dbs $$db"; \
+		"$$out/simv_dut_cov" +UVM_TESTNAME="$$test" $$extra \
+			-cm $(P2_DUT_COV_METRICS) -cm_dir "$$db" -l "$$log"; \
+		! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$$log" || { echo "ERROR: UVM failure in $$name ($$log)"; exit 1; }; \
+	}; \
+	run_one ral_sanity ai_ral_sanity_test ""; \
+	run_one p0_reactive ai_p0_vseq_reactive_test ""; \
+	run_one p1_stress_s1 ai_p1_system_stress_test "+ntb_random_seed=20261130 +P1_STRESS_ROUNDS=6"; \
+	run_one p1_stress_s2 ai_p1_system_stress_test "+ntb_random_seed=20261201 +P1_STRESS_ROUNDS=6"; \
+	run_one mixed_e2e ai_mixed_precision_ddr_e2e_test "+ntb_random_seed=20261014"; \
+	run_one macro_e2e ai_external_macro_ddr_e2e_test ""; \
+	run_one cluster_e2e ai_compute_cluster_e2e_test "+COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025"; \
+	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs -elfile dut_cov_waivers.el \
+		-format text -report "$$out/urg_dut_only" -log "$$out/urg_dut_only.log"; \
+	cat "$$out/urg_dut_only/dashboard.txt"; \
+	echo "P2_DUT_ONLY_COV_REGRESS_PASS: artifacts=$$out"
 
 uvm_mixed_precision_ddr_e2e:
 	$(MAKE) uvm_run UVM_TEST=ai_mixed_precision_ddr_e2e_test

@@ -486,8 +486,7 @@ module tb_ai_accel_smoke;
         .m_axi_bid     (m_axi_bid),
         .m_axi_bresp   (m_axi_bresp),
         .m_axi_bvalid  (m_axi_bvalid),
-        .m_axi_bready  (m_axi_bready),
-        .cmdq_desc_base(), .doorbell_pulse(), .launch_task_id()
+        .m_axi_bready  (m_axi_bready)
     );
 
     axi_memory_model axi_mem_u(
@@ -568,9 +567,9 @@ module tb_ai_accel_smoke;
         .m_axi_bready   (m_axi_bready),
         .dma_read_outstanding_cfg(dut.dma_read_outstanding_mux),
         .allow_m_axi_error (allow_m_axi_error),
-        .doorbell_pulse (dut.doorbell_pulse),
+        .doorbell_pulse (dut.submit),
         .desc_busy      (dut.spad_desc_busy),
-        .desc_base      (dut.cmdq_desc_base),
+        .desc_base      (dut.fetch_base[31:0]),
         .host_valid     (dut.spad_req_valid),
         .host_write     (dut.reg_req_write_raw),
         .host_addr      (dut.reg_req_addr_raw - dut.SPAD_BASE),
