@@ -172,6 +172,7 @@ module ai_tensor_sfu_core #(
     reg [31:0] pack_word_r;
     reg ln_small_fast_r;
     reg signed [31:0] ln_input_cache [0:15];
+    integer ln_cache_i;
     reg [15:0] rp_row_r, rp_feature_r;
     reg [1:0] rp_lane_r, rp_write_lane_r;
     reg [31:0] rp_words [0:3];
@@ -219,7 +220,8 @@ module ai_tensor_sfu_core #(
                             (packed_word_index << 2) :
                             ({16'd0,index_r} << 2));
     wire [31:0] tile_a_lane_shift = {27'd0,index_r[1:0],3'b000};
-    wire signed [7:0] tile_a_signed_byte = spad_rdata >> tile_a_lane_shift;
+    wire [31:0] tile_a_shifted = spad_rdata >> tile_a_lane_shift;
+    wire signed [7:0] tile_a_signed_byte = tile_a_shifted[7:0];
     // Tile-A unpacking applies only to the LayerNorm source-vector reads.
     // Gamma and beta remain full signed INT32 SPAD operands; applying the
     // byte extraction globally silently truncated their affine parameters.
@@ -463,33 +465,34 @@ module ai_tensor_sfu_core #(
 
     always @(*) begin
         spad_valid=1'b0; spad_write=1'b0; spad_addr=0; spad_wdata=output_word_r;
-        case (state_r)
-            ST_SM_MAX_REQ,ST_SM_SUM_REQ,ST_SM_OUT_REQ,ST_RMS_SUM_REQ,
-            ST_VEC_A_REQ,ST_LN_SUM_REQ:
-                begin spad_valid=1; spad_addr=src0_addr; end
-            ST_RMS_X_REQ: if (!(is_layernorm && ln_small_fast_r)) begin
-                spad_valid=1; spad_addr=src0_addr;
-            end
-            ST_LN_VAR_REQ: if (!ln_small_fast_r) begin
-                spad_valid=1; spad_addr=src0_addr;
-            end
-            ST_RMS_G_REQ,ST_VEC_B_REQ: begin spad_valid=1; spad_addr=src1_addr; end
-            ST_LN_B_REQ: begin spad_valid=1; spad_addr=beta_addr; end
-            ST_SM_WRITE,ST_VEC_WRITE: begin
-                spad_valid=1; spad_write=1; spad_addr=dst_addr; spad_wdata=output_word_r;
-            end
-            ST_RP_REQ: if (rp_source_row < length_r) begin
-                spad_valid=1; spad_addr=rp_source_addr;
-            end
-            ST_RP_WRITE: begin
-                spad_valid=1; spad_write=1; spad_addr=rp_dst_addr;
-                spad_wdata=(rp_mode == 2'd0) ? output_word_r : rp_transposed_word;
-            end
-            default: begin end
-        endcase
         if (s_busy) begin
             spad_valid=s_spad_valid; spad_write=s_spad_write;
             spad_addr=s_spad_addr; spad_wdata=s_spad_wdata;
+        end else begin
+            case (state_r)
+                ST_SM_MAX_REQ,ST_SM_SUM_REQ,ST_SM_OUT_REQ,ST_RMS_SUM_REQ,
+                ST_VEC_A_REQ,ST_LN_SUM_REQ:
+                    begin spad_valid=1; spad_addr=src0_addr; end
+                ST_RMS_X_REQ: if (!(is_layernorm && ln_small_fast_r)) begin
+                    spad_valid=1; spad_addr=src0_addr;
+                end
+                ST_LN_VAR_REQ: if (!ln_small_fast_r) begin
+                    spad_valid=1; spad_addr=src0_addr;
+                end
+                ST_RMS_G_REQ,ST_VEC_B_REQ: begin spad_valid=1; spad_addr=src1_addr; end
+                ST_LN_B_REQ: begin spad_valid=1; spad_addr=beta_addr; end
+                ST_SM_WRITE,ST_VEC_WRITE: begin
+                    spad_valid=1; spad_write=1; spad_addr=dst_addr; spad_wdata=output_word_r;
+                end
+                ST_RP_REQ: if (rp_source_row < length_r) begin
+                    spad_valid=1; spad_addr=rp_source_addr;
+                end
+                ST_RP_WRITE: begin
+                    spad_valid=1; spad_write=1; spad_addr=rp_dst_addr;
+                    spad_wdata=(rp_mode == 2'd0) ? output_word_r : rp_transposed_word;
+                end
+                default: begin end
+            endcase
         end
     end
 
@@ -506,6 +509,8 @@ module ai_tensor_sfu_core #(
             m_size_r<=0; n_size_r<=0; pack_row_r<=0; pack_k_group_r<=0;
             pack_tile_group_base_r<=0;
             ln_small_fast_r<=0;
+            for (ln_cache_i=0; ln_cache_i<16; ln_cache_i=ln_cache_i+1)
+                ln_input_cache[ln_cache_i]<=32'sd0;
             rp_row_r<=0; rp_feature_r<=0; rp_lane_r<=0; rp_write_lane_r<=0;
             rp_words[0]<=0; rp_words[1]<=0; rp_words[2]<=0; rp_words[3]<=0;
             div_start_r<=0; sqrt_start_r<=0; div_dividend_r<=0; div_divisor_r<=0;

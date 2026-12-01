@@ -20,8 +20,7 @@ Consolidated the two diverged mainlines on `integration/nmaforge-v1.7` (`499ea56
   - `make -C dv/block/dma/sim uvm_regress`: **PASS** (`0 WARNING / 0 ERROR / 0 FATAL`).
   - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_v17_final_cov`: **`P2_DUT_ONLY_COV_REGRESS_PASS`** (23/23 UVM tests `0/0/0`, 25/25 functional groups hit, `GROUP=93.95%`).
   - `make -C dv/uvm/sim uvm_xprop` (`-xprop=tmerge`): **PASS** (`0/0/0`, `xz_checks=7694`).
-  - `cd dv/spyglass && ./run_spyglass_a8.sh cdc && ./run_spyglass_a8.sh rdc`: **PASS** (`0 Fatals, 0 Errors, 0 Warnings`).
-  - `cd dv/spyglass && ./run_spyglass_a8.sh lint`: **0 Fatals, 0 Errors, 362 Reported Warnings** (delta vs v1.6's 0 warnings is confined to the 5 v1.4 modules predating v1.5 lint cleanup: `ai_tensor_matrix_core.v` 221, `ai_axi128_dma.v` 98, `ai_tensor_sfu_stream.v` 34, `ai_tensor_sfu_core.v` 5, `ai_dma_queue_engine.v` 3, plus 1 `g_cnm` waiver-path mismatch in `ai_bank_local_controller.v`; tracked for follow-up lint convergence).
+  - `cd dv/spyglass && ./run_spyglass_a8.sh all` (`lint/lint_rtl` + `cdc/cdc_verify_struct` + `rdc/rdc_verify_struct`): **PASS (`0 Fatals, 0 Errors, 0 Warnings`)** after converging all 362 v1.4 lint warnings across `ai_tensor_matrix_core.v`, `ai_axi128_dma.v`, `ai_tensor_sfu_stream.v`, `ai_tensor_sfu_core.v`, and `ai_dma_queue_engine.v` (40 scoped reviewed waivers in `dv/spyglass/a8_lint_waivers.swl`: single-process FSMs and shared-submodule unused output taps).
 
 ## UVM Platform Deepening Pass: Write Ownership, Auto-Fed Fault Oracle, SPAD Desc/DMA Data Pred, 14/27 Golden Ops, Cross Cov — 2026-12-01
 

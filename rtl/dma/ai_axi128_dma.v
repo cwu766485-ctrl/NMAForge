@@ -113,15 +113,15 @@ module ai_axi128_dma #(
     localparam [3:0] READ_ID_LAST   = 4'd4;
     localparam [3:0] WRITE_ID_FIRST = 4'd8;
     localparam [3:0] WRITE_ID_LAST  = 4'd11;
-    localparam [3:0] ERR_NONE=0, ERR_CONFIG=1, ERR_AXI_RD=2,
-                     ERR_AXI_WR=3, ERR_SPAD=4, ERR_ABORT=5;
-    localparam [3:0] ST_IDLE=0, ST_READ=1, ST_WRITE_PLAN=2,
-                     ST_WRITE_GATHER=3, ST_WRITE_AW=4, ST_WRITE_W=5,
-                     ST_WRITE_DRAIN=6, ST_DONE=7, ST_ERROR=8,
+    localparam [3:0] ERR_NONE=4'd0, ERR_CONFIG=4'd1, ERR_AXI_RD=4'd2,
+                     ERR_AXI_WR=4'd3, ERR_SPAD=4'd4, ERR_ABORT=4'd5;
+    localparam [3:0] ST_IDLE=4'd0, ST_READ=4'd1, ST_WRITE_PLAN=4'd2,
+                     ST_WRITE_GATHER=4'd3, ST_WRITE_AW=4'd4, ST_WRITE_W=4'd5,
+                     ST_WRITE_DRAIN=4'd6, ST_DONE=4'd7, ST_ERROR=4'd8,
                      // Abort is not allowed to discard an AXI read response.
                      // This state accepts every already-issued read through
                      // RLAST, without committing it to scratchpad.
-                     ST_ABORT_READ=9;
+                     ST_ABORT_READ=4'd9;
 
     reg [3:0] state_r;
     reg       expand_r;
@@ -144,7 +144,6 @@ module ai_axi128_dma #(
     // IDs; MAX_OUTSTANDING controls admission and is clamped to that range.
     reg [3:0]  rd_slot_valid_r;
     reg [3:0]  rd_slot_complete_r;
-    // Beat counters are sized from MAX_BURST_BEATS (5 bits at the default 16).
     localparam integer BEAT_W = $clog2(MAX_BURST_BEATS+1);
     reg [BEAT_W-1:0] rd_slot_expected_r [0:3];
     reg [BEAT_W-1:0] rd_slot_received_r [0:3];
@@ -193,6 +192,54 @@ module ai_axi128_dma #(
     wire b_fire = m_axi_bvalid && m_axi_bready;
     wire wlast_fire = w_fire && m_axi_wlast;
 
+    wire spad_fault_busy =
+        (spad_req_error || spad_rsp_error || spad_line_req_error ||
+         (spad_line_rsp_valid &&
+          (spad_line_rsp_error || |spad_line_parity_error))) && busy;
+    wire b_resp_fault = b_fire && (m_axi_bresp != AXI_RESP_OKAY);
+    wire start_config_invalid =
+        (((row_count == 16'd0) ? length_words : row_words) == 16'd0) ||
+        (spad_addr[1:0] != 2'b00) ||
+        (!gather_enable && (ext_addr[1:0] != 2'b00)) ||
+        ((row_count != 16'd0) &&
+         ((ext_stride[1:0] != 2'b00) || (spad_stride[1:0] != 2'b00))) ||
+        (gather_enable &&
+         (store || (row_count == 16'd0) || (gather_index_base[1:0] != 2'b00))) ||
+        (expand_i4 &&
+         (store || gather_enable || (row_count != 16'd0) ||
+          (ext_addr[7:0] != 8'd0) || (length_words[5:0] != 6'd0) ||
+          (spad_addr[3:0] != 4'd0) || ((MAX_BURST_BEATS % 16) != 0)));
+    wire gather_align_fault =
+        (state_r == ST_READ) && gather_wait_rsp_r && spad_rsp_valid &&
+        (spad_rdata[1:0] != 2'b00);
+    wire rd_axi_fault =
+        r_fire &&
+        ((m_axi_rresp != AXI_RESP_OKAY) ||
+         (m_axi_rlast !=
+          ((rd_slot_received_r[rd_rid_index_comb] + 1'b1) >=
+           rd_slot_expected_r[rd_rid_index_comb])));
+    wire [15:0] exp_half_idx = rd_slot_word_index_r[rd_drain_slot_comb];
+    wire [14:0] exp_beat_idx = exp_half_idx[15:1];
+    wire [3:0]  exp_pos = exp_beat_idx[3:0];
+    wire        exp_is_shift_beat = (exp_pos == 4'd0);
+    wire [4:0]  exp_line_in_sb = {exp_pos - 4'd1, 1'b0} + {4'd0, exp_half_idx[0]};
+    wire [15:0] exp_step_size = exp_is_shift_beat ? 16'd2 : 16'd1;
+    wire rd_drain_exp_hit   = expand_r && rd_drain_found_comb &&
+                              (exp_is_shift_beat || spad_line_ready);
+    wire rd_drain_exp_done  = rd_drain_exp_hit &&
+        ((exp_half_idx + exp_step_size) >= rd_slot_words_r[rd_drain_slot_comb]);
+    wire rd_drain_exp_step  = rd_drain_exp_hit && !rd_drain_exp_done;
+    wire rd_drain_line_hit  = !expand_r && rd_drain_line_comb && spad_line_ready;
+    wire rd_drain_line_done = rd_drain_line_hit &&
+        ((rd_slot_word_index_r[rd_drain_slot_comb] + 16'd4) >=
+         rd_slot_words_r[rd_drain_slot_comb]);
+    wire rd_drain_line_step = rd_drain_line_hit && !rd_drain_line_done;
+    wire rd_drain_word_hit  = !expand_r && rd_drain_found_comb && !rd_drain_line_comb && spad_ready;
+    wire rd_drain_word_done = rd_drain_word_hit &&
+        ((rd_slot_word_index_r[rd_drain_slot_comb] + 16'd1) >=
+         rd_slot_words_r[rd_drain_slot_comb]);
+    wire rd_drain_word_step = rd_drain_word_hit && !rd_drain_word_done;
+
     // Keep 4-KiB, narrow-beat and 128-bit burst planning separate from the
     // DMA lifecycle FSM.  This instance is purely combinational.
     ai_dma_burst_planner #(
@@ -226,14 +273,6 @@ module ai_axi128_dma #(
 
     // Scratchpad request selection is stateless.  It is kept out of the
     // lifecycle FSM so line/scalar transfer eligibility is locally visible.
-    // INT4 expansion drain: rd_slot_word_index_r counts half beats. The
-    // super-block exponent beat (position 0) is read in place from the slot
-    // buffer while its data beats drain; it is skipped without a SPAD write.
-    wire [15:0] exp_half_idx = rd_slot_word_index_r[rd_drain_slot_comb];
-    wire [14:0] exp_beat_idx = exp_half_idx[15:1];
-    wire [3:0]  exp_pos = exp_beat_idx[3:0];
-    wire        exp_is_shift_beat = (exp_pos == 4'd0);
-    wire [4:0]  exp_line_in_sb = {exp_pos - 4'd1, 1'b0} + {4'd0, exp_half_idx[0]};
     wire [127:0] exp_shift_beat = rd_data_r[(rd_drain_slot_comb * MAX_BURST_BEATS) +
                                             {exp_beat_idx[14:4], 4'd0}];
     wire [3:0]  exp_shift_raw = exp_shift_beat[{exp_line_in_sb, 2'b00} +: 4];
@@ -244,17 +283,17 @@ module ai_axi128_dma #(
         (rd_drain_slot_comb * MAX_BURST_BEATS) + rd_drain_beat_comb];
     wire [63:0] exp_src = exp_half_idx[0] ? rd_drain_data_comb[127:64] :
                                            rd_drain_data_comb[63:0];
-    reg  [127:0] exp_line_data;
-    integer exp_i;
-    reg signed [11:0] exp_wide;
-    always @(*) begin
-        exp_line_data = 128'd0;
-        for (exp_i = 0; exp_i < 16; exp_i = exp_i + 1) begin
-            exp_wide = $signed({{8{exp_src[exp_i*4+3]}}, exp_src[exp_i*4 +: 4]}) <<< exp_shift;
-            exp_line_data[exp_i*8 +: 8] = (exp_wide > 12'sd127) ? 8'h7f :
-                                          (exp_wide < -12'sd128) ? 8'h80 : exp_wide[7:0];
+    wire [127:0] exp_line_data;
+    genvar exp_gi;
+    generate
+        for (exp_gi = 0; exp_gi < 16; exp_gi = exp_gi + 1) begin : g_exp_i4
+            wire signed [11:0] exp_wide_lane =
+                $signed({{8{exp_src[exp_gi*4+3]}}, exp_src[exp_gi*4 +: 4]}) <<< exp_shift;
+            assign exp_line_data[exp_gi*8 +: 8] =
+                (exp_wide_lane > 12'sd127) ? 8'h7f :
+                (exp_wide_lane < -12'sd128) ? 8'h80 : exp_wide_lane[7:0];
         end
-    end
+    endgenerate
     wire [31:0] exp_line_addr = rd_slot_spad_r[rd_drain_slot_comb] +
         (({17'd0, exp_beat_idx[14:4]} * 32'd480) + ({27'd0, exp_line_in_sb} << 4));
     wire exp_line_valid = expand_r && rd_drain_found_comb && !exp_is_shift_beat;
@@ -304,17 +343,27 @@ module ai_axi128_dma #(
     assign rd_outstanding = rd_count_comb;
     assign rd_highwater = rd_highwater_r;
 
+    // Read payload storage is intentionally unreset.  A slot is consumed only
+    // after its valid/complete metadata is set, so reset values are irrelevant.
+    // Keep this write outside the control-register reset block to avoid
+    // classifying the asynchronous reset as a data-path enable/reset use.
+    always @(posedge clk) begin
+        if (r_fire)
+            rd_data_r[(rd_rid_index_comb * MAX_BURST_BEATS) +
+                      rd_slot_received_r[rd_rid_index_comb]] <= m_axi_rdata;
+    end
+
     always @(*) begin
         r_beat_bytes = 5'd16;
         if (rid_is_dma_comb &&
             (rd_slot_received_r[rd_rid_index_comb] + 1'b1 >=
              rd_slot_expected_r[rd_rid_index_comb]) &&
-            rd_slot_words_r[rd_rid_index_comb][1:0] != 0)
+            rd_slot_words_r[rd_rid_index_comb][1:0] != 2'b00)
             r_beat_bytes =
                 {1'b0, rd_slot_words_r[rd_rid_index_comb][1:0], 2'b00};
 
         w_beat_bytes = 5'd16;
-        if (m_axi_wlast && wr_burst_words_r[1:0] != 0)
+        if (m_axi_wlast && wr_burst_words_r[1:0] != 2'b00)
             w_beat_bytes = {1'b0, wr_burst_words_r[1:0], 2'b00};
     end
 
@@ -322,164 +371,215 @@ module ai_axi128_dma #(
       if (!resetn) begin
         state_r <= ST_IDLE;
         expand_r <= 1'b0;
-        busy <= 0;
-        done <= 0;
-        error <= 0;
+        busy <= 1'b0;
+        done <= 1'b0;
+        error <= 1'b0;
         error_code <= ERR_NONE;
         read_limit_r <= 3'd4;
-        rd_highwater_r <= 0;
+        rd_highwater_r <= 3'd0;
         abort_pending_r <= 1'b0;
-        plan_ext_r <= 0;
-        plan_spad_r <= 0;
-        plan_row_ext_r <= 0;
-        plan_row_spad_r <= 0;
-        plan_remaining_r <= 0;
-        plan_rows_remaining_r <= 0;
-        row_words_r <= 0;
-        ext_stride_r <= 0;
-        spad_stride_r <= 0;
-        planner_done_r <= 0;
-        gather_enable_r <= 0;
-        gather_need_index_r <= 0;
-        gather_wait_rsp_r <= 0;
-        gather_index_base_r <= 0;
-        gather_row_index_r <= 0;
-        rd_slot_valid_r <= 0;
-        rd_slot_complete_r <= 0;
-        rd_slot_wide_r <= 0;
-        wr_burst_words_r <= 0;
-        wr_burst_beats_r <= 0;
-        wr_word_index_r <= 0;
-        wr_beat_index_r <= 0;
-        wr_read_pending_r <= 0;
-        wr_read_line_r <= 0;
-        wr_pending_b_r <= 0;
-        wr_pending_count_r <= 0;
-        wr_active_tag_r <= 0;
-        m_axi_arid <= 0;
-        m_axi_arvalid <= 0;
-        m_axi_araddr <= 0;
-        m_axi_arlen <= 0;
+        plan_ext_r <= {AXI_ADDR_WIDTH{1'b0}};
+        plan_spad_r <= 32'd0;
+        plan_row_ext_r <= {AXI_ADDR_WIDTH{1'b0}};
+        plan_row_spad_r <= 32'd0;
+        plan_remaining_r <= 16'd0;
+        plan_rows_remaining_r <= 16'd0;
+        row_words_r <= 16'd0;
+        ext_stride_r <= 32'd0;
+        spad_stride_r <= 32'd0;
+        planner_done_r <= 1'b0;
+        gather_enable_r <= 1'b0;
+        gather_need_index_r <= 1'b0;
+        gather_wait_rsp_r <= 1'b0;
+        gather_index_base_r <= 32'd0;
+        gather_row_index_r <= 16'd0;
+        rd_slot_valid_r <= 4'd0;
+        rd_slot_complete_r <= 4'd0;
+        rd_slot_wide_r <= 4'd0;
+        wr_burst_words_r <= 16'd0;
+        wr_burst_beats_r <= 5'd0;
+        wr_word_index_r <= 16'd0;
+        wr_beat_index_r <= 5'd0;
+        wr_read_pending_r <= 1'b0;
+        wr_read_line_r <= 1'b0;
+        wr_pending_b_r <= 4'd0;
+        wr_pending_count_r <= 3'd0;
+        wr_active_tag_r <= 2'd0;
+        m_axi_arid <= 4'd0;
+        m_axi_arvalid <= 1'b0;
+        m_axi_araddr <= {AXI_ADDR_WIDTH{1'b0}};
+        m_axi_arlen <= 8'd0;
         m_axi_arsize <= AXI_SIZE_128;
-        m_axi_awid <= 0;
-        m_axi_awvalid <= 0;
-        m_axi_awaddr <= 0;
-        m_axi_awlen <= 0;
+        m_axi_awid <= 4'd0;
+        m_axi_awvalid <= 1'b0;
+        m_axi_awaddr <= {AXI_ADDR_WIDTH{1'b0}};
+        m_axi_awlen <= 8'd0;
         m_axi_awsize <= AXI_SIZE_128;
-        m_axi_wvalid <= 0;
-        m_axi_wdata <= 0;
-        m_axi_wstrb <= 0;
+        m_axi_wvalid <= 1'b0;
+        m_axi_wdata <= 128'd0;
+        m_axi_wstrb <= 16'd0;
+        for (i = 0; i < MAX_BURST_BEATS; i = i + 1)
+          wr_data_r[i] <= 128'd0;
         for (i=0; i<4; i=i+1) begin
-          rd_slot_expected_r[i] <= 0;
-          rd_slot_received_r[i] <= 0;
-          rd_slot_words_r[i] <= 0;
-          rd_slot_word_index_r[i] <= 0;
-          rd_slot_spad_r[i] <= 0;
-          rd_slot_narrow_lane_r[i] <= 0;
+          rd_slot_expected_r[i] <= 5'd0;
+          rd_slot_received_r[i] <= 5'd0;
+          rd_slot_words_r[i] <= 16'd0;
+          rd_slot_word_index_r[i] <= 16'd0;
+          rd_slot_spad_r[i] <= 32'd0;
+          rd_slot_narrow_lane_r[i] <= 2'd0;
         end
         end else begin
-        done <= 1'b0;
+        if (spad_fault_busy)
+          done <= 1'b0;
+        else
+          done <= (state_r == ST_DONE) || (state_r == ST_ERROR);
 
-        // Abort is sticky until an accepted write burst has been drained.
-        // A read transfer has its own drain state below.  No new transaction
-        // may be planned after this point.
-        if (abort && busy) begin
+        // Explicit priority consolidation for sticky error / error_code:
+        // preserves exact final-NBA precedence across SPAD fault, read-side
+        // abort/RRESP/gather faults, OoO BRESP faults, and write-side abort.
+        if (spad_fault_busy) begin
+          error <= 1'b1;
+          error_code <= ERR_SPAD;
+        end else if (state_r == ST_IDLE) begin
+          error <= start && start_config_invalid;
+          error_code <= (start && start_config_invalid) ? ERR_CONFIG : ERR_NONE;
+        end else if ((state_r == ST_READ) && abort) begin
           error <= 1'b1;
           error_code <= ERR_ABORT;
-          if ((state_r == ST_WRITE_W) || (state_r == ST_WRITE_DRAIN) ||
-              ((state_r == ST_WRITE_AW) && aw_fire))
-            abort_pending_r <= 1'b1;
+        end else if ((state_r == ST_READ) && rd_axi_fault) begin
+          error <= 1'b1;
+          error_code <= ERR_AXI_RD;
+        end else if (gather_align_fault) begin
+          error <= 1'b1;
+          error_code <= ERR_CONFIG;
+        end else if (b_resp_fault) begin
+          error <= 1'b1;
+          error_code <= ERR_AXI_WR;
+        end else if (abort && busy) begin
+          error <= 1'b1;
+          error_code <= ERR_ABORT;
+        end
+
+        // Abort is sticky until an accepted write burst has been drained.
+        if (!spad_fault_busy && (state_r == ST_IDLE)) begin
+          abort_pending_r <= 1'b0;
+        end else if (abort && busy &&
+                     ((state_r == ST_WRITE_W) || (state_r == ST_WRITE_DRAIN) ||
+                      ((state_r == ST_WRITE_AW) && aw_fire))) begin
+          abort_pending_r <= 1'b1;
         end
 
         // B responses are independent of write-data issue and may be OoO.
-        if (b_fire) begin
-          wr_pending_b_r[wr_bid_index_comb] <= 1'b0;
-          if (m_axi_bresp != AXI_RESP_OKAY) begin
-            error <= 1'b1;
-            error_code <= ERR_AXI_WR;
-            state_r <= ST_ERROR;
+        if (!spad_fault_busy && (state_r == ST_IDLE) &&
+            start && !start_config_invalid) begin
+          wr_pending_b_r <= 4'd0;
+          wr_pending_count_r <= 3'd0;
+        end else begin
+          for (i = 0; i < 4; i = i + 1) begin
+            if (wlast_fire && ({30'd0, wr_active_tag_r} == i))
+              wr_pending_b_r[i] <= 1'b1;
+            else if (b_fire && ({30'd0, wr_bid_index_comb} == i))
+              wr_pending_b_r[i] <= 1'b0;
+          end
+          case ({wlast_fire, b_fire})
+            2'b10: wr_pending_count_r <= wr_pending_count_r + 1'b1;
+            2'b01: wr_pending_count_r <= wr_pending_count_r - 1'b1;
+            default: wr_pending_count_r <= wr_pending_count_r;
+          endcase
+        end
+
+        // Read-slot metadata ownership across SPAD fault, start init, read, and drain.
+        if (spad_fault_busy) begin
+          if (state_r == ST_READ) begin
+            for (i = 0; i < 4; i = i + 1) begin
+              if (rd_slot_complete_r[i] ||
+                  (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i)))
+                rd_slot_valid_r[i] <= 1'b0;
+              rd_slot_complete_r[i] <= 1'b0;
+            end
+          end
+        end else if ((state_r == ST_IDLE) && start && !start_config_invalid) begin
+          rd_slot_valid_r <= 4'd0;
+          rd_slot_complete_r <= 4'd0;
+        end else if (state_r == ST_READ) begin
+          for (i = 0; i < 4; i = i + 1) begin
+            if ((abort || rd_axi_fault) &&
+                (rd_slot_complete_r[i] ||
+                 (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i))))
+              rd_slot_valid_r[i] <= 1'b0;
+            else if ((rd_drain_exp_done || rd_drain_line_done || rd_drain_word_done) &&
+                     ({30'd0, rd_drain_slot_comb} == i))
+              rd_slot_valid_r[i] <= 1'b0;
+            else if (ar_fire && ({28'd0, (m_axi_arid - READ_ID_FIRST)} == i))
+              rd_slot_valid_r[i] <= 1'b1;
+
+            if (abort || rd_axi_fault ||
+                ((rd_drain_exp_done || rd_drain_line_done || rd_drain_word_done) &&
+                 ({30'd0, rd_drain_slot_comb} == i)) ||
+                (ar_fire && ({28'd0, (m_axi_arid - READ_ID_FIRST)} == i)))
+              rd_slot_complete_r[i] <= 1'b0;
+            else if (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i))
+              rd_slot_complete_r[i] <= 1'b1;
+
+            if (ar_fire && ({28'd0, (m_axi_arid - READ_ID_FIRST)} == i)) begin
+              rd_slot_expected_r[i] <= m_axi_arlen + 1'b1;
+              rd_slot_received_r[i] <= {BEAT_W{1'b0}};
+              rd_slot_words_r[i] <= expand_r ? (plan_words_comb >> 1) : plan_words_comb;
+              rd_slot_word_index_r[i] <= 16'd0;
+              rd_slot_spad_r[i] <= plan_spad_r;
+              rd_slot_wide_r[i] <= (m_axi_arsize == AXI_SIZE_128);
+              rd_slot_narrow_lane_r[i] <= m_axi_araddr[3:2];
+            end else begin
+              if (r_fire && !rd_axi_fault && !m_axi_rlast &&
+                  ({30'd0, rd_rid_index_comb} == i))
+                rd_slot_received_r[i] <= rd_slot_received_r[i] + 1'b1;
+              if (rd_drain_exp_step && ({30'd0, rd_drain_slot_comb} == i))
+                rd_slot_word_index_r[i] <= rd_slot_word_index_r[i] + exp_step_size;
+              else if (rd_drain_line_step && ({30'd0, rd_drain_slot_comb} == i))
+                rd_slot_word_index_r[i] <= rd_slot_word_index_r[i] + 16'd4;
+              else if (rd_drain_word_step && ({30'd0, rd_drain_slot_comb} == i))
+                rd_slot_word_index_r[i] <= rd_slot_word_index_r[i] + 16'd1;
+            end
+          end
+        end else if (state_r == ST_ABORT_READ) begin
+          for (i = 0; i < 4; i = i + 1) begin
+            if (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i))
+              rd_slot_valid_r[i] <= 1'b0;
           end
         end
-        if (wlast_fire)
-          wr_pending_b_r[wr_active_tag_r] <= 1'b1;
-        case ({wlast_fire, b_fire})
-          2'b10: wr_pending_count_r <= wr_pending_count_r + 1'b1;
-          2'b01: wr_pending_count_r <= wr_pending_count_r - 1'b1;
-          default: wr_pending_count_r <= wr_pending_count_r;
-        endcase
 
-        if ((spad_req_error || spad_rsp_error || spad_line_req_error ||
-             (spad_line_rsp_valid &&
-              (spad_line_rsp_error || |spad_line_parity_error))) && busy) begin
-          error <= 1'b1;
-          error_code <= ERR_SPAD;
+        if (spad_fault_busy) begin
           m_axi_arvalid <= 1'b0;
           m_axi_awvalid <= 1'b0;
           m_axi_wvalid <= 1'b0;
-          if ((state_r == ST_READ) || (state_r == ST_ABORT_READ)) begin
-            // A scratchpad-side failure must not abandon AXI reads that have
-            // already been accepted. Discard completed slots and drain every
-            // remaining response through RLAST before reporting done.
-            if (state_r == ST_READ) begin
-              for (i=0; i<4; i=i+1) begin
-                if (rd_slot_complete_r[i])
-                  rd_slot_valid_r[i] <= 1'b0;
-                rd_slot_complete_r[i] <= 1'b0;
-              end
-              if (r_fire && m_axi_rlast)
-                rd_slot_valid_r[rd_rid_index_comb] <= 1'b0;
-            end
+          if ((state_r == ST_READ) || (state_r == ST_ABORT_READ))
             state_r <= ST_ABORT_READ;
-          end else begin
-            // A later store gather may fail while an earlier accepted
-            // write burst still awaits B. Preserve ERR_SPAD and drain its
-            // response before publishing terminal done.
-            state_r <= (wr_pending_count_r != 0) ? ST_WRITE_DRAIN : ST_ERROR;
-          end
+          else
+            state_r <= ST_ERROR;
         end else begin
           case (state_r)
             ST_IDLE: begin
-              busy <= 1'b0;
-              error <= 1'b0;
-              error_code <= ERR_NONE;
-              abort_pending_r <= 1'b0;
               m_axi_arvalid <= 1'b0;
               m_axi_awvalid <= 1'b0;
               m_axi_wvalid <= 1'b0;
               if (start) begin
-                if (((row_count == 0) ? length_words : row_words) == 0 ||
-                    spad_addr[1:0] != 0 ||
-                    (!gather_enable && ext_addr[1:0] != 0) ||
-                    (row_count != 0 &&
-                     (ext_stride[1:0] != 0 || spad_stride[1:0] != 0)) ||
-                    (gather_enable &&
-                     (store || row_count == 0 ||
-                      gather_index_base[1:0] != 0)) ||
-                    (expand_i4 &&
-                     (store || gather_enable || row_count != 0 ||
-                      ext_addr[7:0] != 0 || length_words[5:0] != 0 ||
-                      spad_addr[3:0] != 0 || (MAX_BURST_BEATS % 16) != 0))) begin
-                  error <= 1'b1;
-                  error_code <= ERR_CONFIG;
+                if (start_config_invalid) begin
+                  busy <= 1'b0;
                   state_r <= ST_ERROR;
                 end else begin
                   busy <= 1'b1;
                   expand_r <= expand_i4;
-                  rd_highwater_r <= 0;
-                  rd_slot_valid_r <= 0;
-                  rd_slot_complete_r <= 0;
-                  wr_pending_b_r <= 0;
-                  wr_pending_count_r <= 0;
-                  read_limit_r <= (read_outstanding == 0) ? 3'd1 :
+                  rd_highwater_r <= 3'd0;
+                  read_limit_r <= (read_outstanding == 3'd0) ? 3'd1 :
                                   (read_outstanding > MAX_OUTSTANDING ?
                                    MAX_OUTSTANDING[2:0] : read_outstanding);
                   plan_ext_r <= ext_addr;
                   plan_spad_r <= spad_addr;
                   plan_row_ext_r <= ext_addr;
                   plan_row_spad_r <= spad_addr;
-                  plan_remaining_r <= (row_count == 0) ?
+                  plan_remaining_r <= (row_count == 16'd0) ?
                                       length_words : row_words;
-                  plan_rows_remaining_r <= (row_count == 0) ?
+                  plan_rows_remaining_r <= (row_count == 16'd0) ?
                                            16'd1 : row_count;
                   row_words_r <= row_words;
                   ext_stride_r <= ext_stride;
@@ -489,34 +589,27 @@ module ai_axi128_dma #(
                   gather_need_index_r <= gather_enable;
                   gather_wait_rsp_r <= 1'b0;
                   gather_index_base_r <= gather_index_base;
-                  gather_row_index_r <= 0;
+                  gather_row_index_r <= 16'd0;
                   state_r <= store ? ST_WRITE_PLAN : ST_READ;
                 end
+              end else begin
+                busy <= 1'b0;
               end
             end
 
             ST_READ: begin
-              if (gather_need_index_r && !gather_wait_rsp_r &&
-                  !rd_drain_found_comb && spad_ready)
+              if (gather_wait_rsp_r) begin
+                if (spad_rsp_valid)
+                  gather_wait_rsp_r <= 1'b0;
+              end else if (gather_need_index_r && !rd_drain_found_comb && spad_ready) begin
                 gather_wait_rsp_r <= 1'b1;
-
-              if (gather_wait_rsp_r && spad_rsp_valid) begin
-                gather_wait_rsp_r <= 1'b0;
-                if (spad_rdata[1:0] != 0) begin
-                  error <= 1'b1;
-                  error_code <= ERR_CONFIG;
-                  state_r <= ST_ERROR;
-                end else begin
-                  plan_ext_r <= spad_rdata;
-                  plan_row_ext_r <= spad_rdata;
-                  plan_remaining_r <= row_words_r;
-                  gather_need_index_r <= 1'b0;
-                end
               end
 
-              if (!m_axi_arvalid && !planner_done_r &&
-                  !gather_need_index_r && !gather_wait_rsp_r &&
-                  rd_free_found_comb && rd_count_comb < read_limit_r) begin
+              if (abort || rd_axi_fault || ar_fire) begin
+                m_axi_arvalid <= 1'b0;
+              end else if (!m_axi_arvalid && !planner_done_r &&
+                           !gather_need_index_r && !gather_wait_rsp_r &&
+                           rd_free_found_comb && rd_count_comb < read_limit_r) begin
                 m_axi_arid <= READ_ID_FIRST + {2'd0, rd_free_slot_comb};
                 m_axi_araddr <= plan_ext_r;
                 m_axi_arlen <= plan_beats_comb - 1'b1;
@@ -526,19 +619,6 @@ module ai_axi128_dma #(
               end
 
               if (ar_fire) begin
-                rd_slot_valid_r[m_axi_arid-READ_ID_FIRST] <= 1'b1;
-                rd_slot_complete_r[m_axi_arid-READ_ID_FIRST] <= 1'b0;
-                rd_slot_expected_r[m_axi_arid-READ_ID_FIRST] <= m_axi_arlen + 1'b1;
-                rd_slot_received_r[m_axi_arid-READ_ID_FIRST] <= 0;
-                rd_slot_words_r[m_axi_arid-READ_ID_FIRST] <=
-                    expand_r ? (plan_words_comb >> 1) : plan_words_comb;
-                rd_slot_word_index_r[m_axi_arid-READ_ID_FIRST] <= 0;
-                rd_slot_spad_r[m_axi_arid-READ_ID_FIRST] <= plan_spad_r;
-                rd_slot_wide_r[m_axi_arid-READ_ID_FIRST] <=
-                    (m_axi_arsize == AXI_SIZE_128);
-                rd_slot_narrow_lane_r[m_axi_arid-READ_ID_FIRST] <=
-                    m_axi_araddr[3:2];
-                m_axi_arvalid <= 1'b0;
                 if (rd_count_comb + 1'b1 > rd_highwater_r)
                   rd_highwater_r <= rd_count_comb + 1'b1;
 
@@ -565,101 +645,28 @@ module ai_axi128_dma #(
                                  ({22'd0, plan_words_comb[15:6]} * 32'd480) :
                                  ({16'd0, plan_words_comb} << 2));
                 end
+              end else if (gather_wait_rsp_r && spad_rsp_valid &&
+                           (spad_rdata[1:0] == 2'b00)) begin
+                plan_ext_r <= spad_rdata;
+                plan_row_ext_r <= spad_rdata;
+                plan_remaining_r <= row_words_r;
+                gather_need_index_r <= 1'b0;
               end
 
-              if (r_fire) begin
-                rd_data_r[(rd_rid_index_comb * MAX_BURST_BEATS) +
-                          rd_slot_received_r[rd_rid_index_comb]]
-                    <= m_axi_rdata;
-                if (m_axi_rresp != AXI_RESP_OKAY ||
-                    m_axi_rlast !=
-                    (rd_slot_received_r[rd_rid_index_comb] + 1'b1 >=
-                     rd_slot_expected_r[rd_rid_index_comb])) begin
-                  error <= 1'b1;
-                  error_code <= ERR_AXI_RD;
-                  state_r <= ST_ABORT_READ;
-                  m_axi_arvalid <= 1'b0;
-                  // A failed response invalidates any completed-but-not-yet-
-                  // committed read data. The failing burst and all other
-                  // accepted bursts remain live until their RLAST is drained.
-                  for (i=0; i<4; i=i+1) begin
-                    if (rd_slot_complete_r[i])
-                      rd_slot_valid_r[i] <= 1'b0;
-                    rd_slot_complete_r[i] <= 1'b0;
-                  end
-                  if (m_axi_rlast)
-                    rd_slot_valid_r[rd_rid_index_comb] <= 1'b0;
-                end else if (m_axi_rlast) begin
-                  rd_slot_complete_r[rd_rid_index_comb] <= 1'b1;
-                end else begin
-                  rd_slot_received_r[rd_rid_index_comb] <=
-                      rd_slot_received_r[rd_rid_index_comb] + 1'b1;
-                end
-              end
-
-              if (expand_r) begin
-                if (rd_drain_found_comb && (exp_is_shift_beat || spad_line_ready)) begin
-                  if (exp_half_idx + (exp_is_shift_beat ? 16'd2 : 16'd1) >=
-                      rd_slot_words_r[rd_drain_slot_comb]) begin
-                    rd_slot_complete_r[rd_drain_slot_comb] <= 1'b0;
-                    rd_slot_valid_r[rd_drain_slot_comb] <= 1'b0;
-                  end else begin
-                    rd_slot_word_index_r[rd_drain_slot_comb] <=
-                        exp_half_idx + (exp_is_shift_beat ? 16'd2 : 16'd1);
-                  end
-                end
-              end else if (rd_drain_line_comb && spad_line_ready) begin
-                if (rd_slot_word_index_r[rd_drain_slot_comb] + 4 >=
-                    rd_slot_words_r[rd_drain_slot_comb]) begin
-                  rd_slot_complete_r[rd_drain_slot_comb] <= 1'b0;
-                  rd_slot_valid_r[rd_drain_slot_comb] <= 1'b0;
-                end else begin
-                  rd_slot_word_index_r[rd_drain_slot_comb] <=
-                      rd_slot_word_index_r[rd_drain_slot_comb] + 4;
-                end
-              end else if (rd_drain_found_comb && !rd_drain_line_comb &&
-                           spad_ready) begin
-                if (rd_slot_word_index_r[rd_drain_slot_comb] + 1'b1 >=
-                    rd_slot_words_r[rd_drain_slot_comb]) begin
-                  rd_slot_complete_r[rd_drain_slot_comb] <= 1'b0;
-                  rd_slot_valid_r[rd_drain_slot_comb] <= 1'b0;
-                end else begin
-                  rd_slot_word_index_r[rd_drain_slot_comb] <=
-                      rd_slot_word_index_r[rd_drain_slot_comb] + 1'b1;
-                end
-              end
-
-              if (planner_done_r && rd_count_comb == 0 &&
-                  !m_axi_arvalid && !gather_wait_rsp_r)
-                state_r <= ST_DONE;
-
-              if (abort) begin
-                // If AR or R handshakes on this same edge, the ordinary
-                // bookkeeping above records the issued transaction; the
-                // abort state drains it rather than losing the response.
-                // Abort is the software-visible cause even if a response
-                // error arrives on this final active cycle.
-                error <= 1'b1;
-                error_code <= ERR_ABORT;
-                for (i=0; i<4; i=i+1) begin
-                  if (rd_slot_complete_r[i])
-                    rd_slot_valid_r[i] <= 1'b0;
-                  rd_slot_complete_r[i] <= 1'b0;
-                end
-                if (r_fire && m_axi_rlast)
-                  rd_slot_valid_r[rd_rid_index_comb] <= 1'b0;
-                m_axi_arvalid <= 1'b0;
+              if (abort)
                 state_r <= ST_ABORT_READ;
-              end
+              else if (planner_done_r && rd_count_comb == 4'd0 &&
+                       !m_axi_arvalid && !gather_wait_rsp_r)
+                state_r <= ST_DONE;
+              else if (rd_axi_fault)
+                state_r <= ST_ABORT_READ;
+              else if (gather_align_fault || b_resp_fault)
+                state_r <= ST_ERROR;
             end
 
             ST_ABORT_READ: begin
               m_axi_arvalid <= 1'b0;
-              // Responses are deliberately discarded after abort; only
-              // their AXI completion (RLAST) matters to the DMA lifecycle.
-              if (r_fire && m_axi_rlast)
-                rd_slot_valid_r[rd_rid_index_comb] <= 1'b0;
-              if (rd_count_comb == 0 && !m_axi_arvalid)
+              if ((rd_count_comb == 4'd0 && !m_axi_arvalid) || b_resp_fault)
                 state_r <= ST_ERROR;
             end
 
@@ -671,7 +678,7 @@ module ai_axi128_dma #(
               end else begin
                 wr_burst_words_r <= plan_words_comb;
                 wr_burst_beats_r <= plan_beats_comb;
-                wr_word_index_r <= 0;
+                wr_word_index_r <= 16'd0;
                 wr_read_pending_r <= 1'b0;
                 wr_read_line_r <= 1'b0;
                 m_axi_awlen <= plan_beats_comb - 1'b1;
@@ -687,34 +694,42 @@ module ai_axi128_dma #(
                 m_axi_wvalid <= 1'b0;
                 state_r <= ST_ERROR;
               end else begin
-              if (!wr_read_pending_r &&
-                  ((wr_gather_line_comb && spad_line_ready) ||
-                   (!wr_gather_line_comb && spad_ready))) begin
-                wr_read_pending_r <= 1'b1;
-                wr_read_line_r <= wr_gather_line_comb;
-              end
-              if (spad_line_rsp_valid && wr_read_pending_r &&
-                  wr_read_line_r) begin
-                wr_read_pending_r <= 1'b0;
-                wr_data_r[wr_word_index_r[15:2]] <= spad_line_rdata;
-                if (wr_word_index_r + 4 >= wr_burst_words_r)
-                  state_r <= ST_WRITE_AW;
-                else
-                  wr_word_index_r <= wr_word_index_r + 4;
-              end else if (spad_rsp_valid && wr_read_pending_r &&
-                           !wr_read_line_r) begin
-                wr_read_pending_r <= 1'b0;
-                case (wr_word_index_r[1:0])
-                  2'd0: wr_data_r[wr_word_index_r[15:2]][31:0] <= spad_rdata;
-                  2'd1: wr_data_r[wr_word_index_r[15:2]][63:32] <= spad_rdata;
-                  2'd2: wr_data_r[wr_word_index_r[15:2]][95:64] <= spad_rdata;
-                  default: wr_data_r[wr_word_index_r[15:2]][127:96] <= spad_rdata;
-                endcase
-                if (wr_word_index_r + 1'b1 >= wr_burst_words_r)
-                  state_r <= ST_WRITE_AW;
-                else
-                  wr_word_index_r <= wr_word_index_r + 1'b1;
-              end
+                if (!wr_read_pending_r) begin
+                  if ((wr_gather_line_comb && spad_line_ready) ||
+                      (!wr_gather_line_comb && spad_ready)) begin
+                    wr_read_pending_r <= 1'b1;
+                    wr_read_line_r <= wr_gather_line_comb;
+                  end
+                  if (b_resp_fault)
+                    state_r <= ST_ERROR;
+                end else if (spad_line_rsp_valid && wr_read_line_r) begin
+                  wr_read_pending_r <= 1'b0;
+                  wr_data_r[wr_word_index_r[15:2]] <= spad_line_rdata;
+                  if (wr_word_index_r + 4 >= wr_burst_words_r)
+                    state_r <= ST_WRITE_AW;
+                  else begin
+                    wr_word_index_r <= wr_word_index_r + 4;
+                    if (b_resp_fault)
+                      state_r <= ST_ERROR;
+                  end
+                end else if (spad_rsp_valid && !wr_read_line_r) begin
+                  wr_read_pending_r <= 1'b0;
+                  case (wr_word_index_r[1:0])
+                    2'd0: wr_data_r[wr_word_index_r[15:2]][31:0] <= spad_rdata;
+                    2'd1: wr_data_r[wr_word_index_r[15:2]][63:32] <= spad_rdata;
+                    2'd2: wr_data_r[wr_word_index_r[15:2]][95:64] <= spad_rdata;
+                    default: wr_data_r[wr_word_index_r[15:2]][127:96] <= spad_rdata;
+                  endcase
+                  if (wr_word_index_r + 1'b1 >= wr_burst_words_r)
+                    state_r <= ST_WRITE_AW;
+                  else begin
+                    wr_word_index_r <= wr_word_index_r + 1'b1;
+                    if (b_resp_fault)
+                      state_r <= ST_ERROR;
+                  end
+                end else if (b_resp_fault) begin
+                  state_r <= ST_ERROR;
+                end
               end
             end
 
@@ -724,16 +739,10 @@ module ai_axi128_dma #(
                 m_axi_awvalid <= 1'b0;
                 m_axi_wvalid <= 1'b0;
                 state_r <= ST_ERROR;
-              end else begin
-              if (!m_axi_awvalid && wr_free_found_comb) begin
-                m_axi_awid <= WRITE_ID_FIRST + {2'd0, wr_free_tag_comb};
-                m_axi_awaddr <= plan_ext_r;
-                m_axi_awvalid <= 1'b1;
-              end
-              if (aw_fire) begin
+              end else if (aw_fire) begin
                 wr_active_tag_r <= m_axi_awid - WRITE_ID_FIRST;
                 m_axi_awvalid <= 1'b0;
-                wr_beat_index_r <= 0;
+                wr_beat_index_r <= 5'd0;
                 if (m_axi_awsize == AXI_SIZE_32) begin
                   case (m_axi_awaddr[3:2])
                     2'd0: begin
@@ -760,7 +769,14 @@ module ai_axi128_dma #(
                 end
                 m_axi_wvalid <= 1'b1;
                 state_r <= ST_WRITE_W;
-              end
+              end else begin
+                if (!m_axi_awvalid && wr_free_found_comb) begin
+                  m_axi_awid <= WRITE_ID_FIRST + {2'd0, wr_free_tag_comb};
+                  m_axi_awaddr <= plan_ext_r;
+                  m_axi_awvalid <= 1'b1;
+                end
+                if (b_resp_fault)
+                  state_r <= ST_ERROR;
               end
             end
 
@@ -791,7 +807,7 @@ module ai_axi128_dma #(
                         plan_remaining_r - wr_burst_words_r;
                     plan_ext_r <= plan_ext_r +
                                   ((m_axi_awsize == AXI_SIZE_128) ?
-                                   ({{(32-BEAT_W){1'b0}}, wr_burst_beats_r} << 4) :
+                                   ({27'd0, wr_burst_beats_r} << 4) :
                                    ({16'd0, wr_burst_words_r} << 2));
                     plan_spad_r <= plan_spad_r +
                                    ({16'd0, wr_burst_words_r} << 2);
@@ -804,24 +820,28 @@ module ai_axi128_dma #(
                     m_axi_wstrb <= final_write_strobe_comb;
                   else
                     m_axi_wstrb <= 16'hffff;
+                  if (b_resp_fault)
+                    state_r <= ST_ERROR;
                 end
+              end else if (b_resp_fault) begin
+                state_r <= ST_ERROR;
               end
             end
 
             ST_WRITE_DRAIN: begin
-              if (wr_pending_count_r == 0)
-                state_r <= (error || abort || abort_pending_r) ? ST_ERROR : ST_DONE;
+              if (wr_pending_count_r == 3'd0)
+                state_r <= (abort || abort_pending_r) ? ST_ERROR : ST_DONE;
+              else if (b_resp_fault)
+                state_r <= ST_ERROR;
             end
 
             ST_DONE: begin
               busy <= 1'b0;
-              done <= 1'b1;
               state_r <= ST_IDLE;
             end
 
             ST_ERROR: begin
               busy <= 1'b0;
-              done <= 1'b1;
               state_r <= ST_IDLE;
             end
 

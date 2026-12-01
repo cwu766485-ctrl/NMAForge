@@ -142,7 +142,6 @@ module ai_tensor_sfu_stream #(
 
     wire is_residual = (op_r == OP_RESIDUAL_I32);
     wire is_gelu     = (op_r == OP_GELU_Q8_8);
-    wire is_requant  = (op_r == OP_REQUANT_I8);
     wire is_ln       = (op_r == OP_LAYERNORM_Q15);
     wire is_softmax  = (op_r == OP_SOFTMAX_Q15) || (op_r == OP_CAUSAL_SOFTMAX_Q15);
     wire is_rowop    = is_ln || is_softmax;
@@ -217,7 +216,7 @@ module ai_tensor_sfu_stream #(
     reg [63:0] sa_qest_r, sa_a_r;
 
     // Shared combinational fixed-point arithmetic (identical to legacy).
-    wire [31:0] m_exp_q15, m_requant, m_residual, m_gamma_scaled, m_norm, m_gelu, m_silu;
+    wire [31:0] m_exp_q15, m_requant, m_residual, m_gamma_scaled, m_norm, m_gelu;
     reg  signed [31:0] m_softmax_delta, m_gamma_x, m_gamma, m_norm_x;
     reg  signed [31:0] m_res_x, m_res_y;
     reg  signed [63:0] m_gelu_product;
@@ -230,7 +229,7 @@ module ai_tensor_sfu_stream #(
         .silu_product(64'sd0), .softmax_exp_q15(m_exp_q15),
         .requant_i8_value(m_requant), .residual_value(m_residual),
         .gamma_scaled_value(m_gamma_scaled), .normalization_value(m_norm),
-        .gelu_q8_8_value(m_gelu), .silu_q8_8_value(m_silu)
+        .gelu_q8_8_value(m_gelu), .silu_q8_8_value()
     );
     wire [31:0] gelu_piecewise = (fifo_x <= -32'sd512) ? 32'd0 :
                                  (fifo_x >= 32'sd512) ? fifo_x : m_gelu;
@@ -313,6 +312,28 @@ module ai_tensor_sfu_stream #(
     wire watchdog_expired = busy && (watchdog_r != 0) && (cycle_count >= watchdog_r);
 
     integer i;
+    // Unreset payload buffers (LUT, FIFO, row caches): written before valid
+    // metadata/counts advance. Kept outside async-reset block to avoid
+    // STARC05-1.3.1.3 on aresetn.
+    always @(posedge clk) begin
+        if (phase_r != P_IDLE && spad_rsp_valid && outstanding_r != 0) begin
+            if (rsp_is_lut) begin
+                lut_r[{rsp_count_r[5:0], 2'd0}] <= spad_rdata[7:0];
+                lut_r[{rsp_count_r[5:0], 2'd1}] <= spad_rdata[15:8];
+                lut_r[{rsp_count_r[5:0], 2'd2}] <= spad_rdata[23:16];
+                lut_r[{rsp_count_r[5:0], 2'd3}] <= spad_rdata[31:24];
+            end else if (!is_rowop) begin
+                fifo_r[fifo_tail_r] <= spad_rdata;
+            end else begin
+                case (rsp_seg)
+                    2'd0: x_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
+                    2'd1: g_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
+                    default: b_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
+                endcase
+            end
+        end
+    end
+
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             phase_r <= P_IDLE; busy <= 1'b0; done <= 1'b0; error <= 1'b0;
@@ -386,40 +407,18 @@ module ai_tensor_sfu_stream #(
                 // ---------------- read issue / response bookkeeping
                 if (rd_fire) begin
                     rd_issued_r <= rd_issued_r + 18'd1;
-                    if (spad_protection_error && !error_pending_r) begin
-                        error_pending_r <= 1'b1; pending_error_r <= ERR_PROTECTION;
-                    end
-                end
-                if (wr_fire && spad_protection_error && !error_pending_r) begin
-                    error_pending_r <= 1'b1; pending_error_r <= ERR_PROTECTION;
                 end
                 outstanding_r <= outstanding_r + (rd_fire ? 5'd1 : 5'd0) -
                                  (spad_rsp_valid && outstanding_r != 0 ? 5'd1 : 5'd0);
                 if (spad_rsp_valid && outstanding_r != 0) begin
                     rsp_count_r <= rsp_count_r + 18'd1;
-                    if (spad_parity_error && !error_pending_r) begin
-                        error_pending_r <= 1'b1; pending_error_r <= ERR_PARITY;
-                    end
-                    if (rsp_is_lut) begin
-                        lut_r[{rsp_count_r[5:0], 2'd0}] <= spad_rdata[7:0];
-                        lut_r[{rsp_count_r[5:0], 2'd1}] <= spad_rdata[15:8];
-                        lut_r[{rsp_count_r[5:0], 2'd2}] <= spad_rdata[23:16];
-                        lut_r[{rsp_count_r[5:0], 2'd3}] <= spad_rdata[31:24];
-                    end else if (!is_rowop) begin
-                        fifo_r[fifo_tail_r] <= spad_rdata;
+                    if (!rsp_is_lut && !is_rowop) begin
                         fifo_tail_r <= fifo_tail_r + 3'd1;
-                    end else begin
-                        case (rsp_seg)
-                            2'd0: begin
-                                x_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                                if (is_ln)
-                                    sum_x_r <= sum_x_r + {{32{spad_rdata[31]}}, spad_rdata};
-                                else if (!rsp_masked && $signed(spad_rdata) > max_r)
-                                    max_r <= spad_rdata;
-                            end
-                            2'd1: g_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                            default: b_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                        endcase
+                    end else if (!rsp_is_lut && is_rowop && (rsp_seg == 2'd0)) begin
+                        if (is_ln)
+                            sum_x_r <= sum_x_r + {{32{spad_rdata[31]}}, spad_rdata};
+                        else if (!rsp_masked && $signed(spad_rdata) > max_r)
+                            max_r <= spad_rdata;
                     end
                 end
 
@@ -429,12 +428,36 @@ module ai_tensor_sfu_stream #(
                     element_count <= element_count + {29'd0, wr_elems_r};
                 end
 
+                // ---------------- unified error / pending-error latch
+                if (phase_r != P_DRAIN && phase_r != P_FINISH &&
+                    (abort || watchdog_expired || error_pending_r)) begin
+                    error_pending_r <= 1'b1;
+                    pending_error_r <= abort ? ERR_ABORT :
+                                       watchdog_expired ? ERR_WATCHDOG : pending_error_r;
+                end else if (phase_r != P_DRAIN && phase_r != P_FINISH &&
+                             ((phase_r == P_LN_MEAN && div_wait_r && div_done &&
+                               (div_error || div_quotient > 64'h0000_0000_8000_0000)) ||
+                              (phase_r == P_LN_MSQ && div_wait_r && div_done && div_error) ||
+                              (phase_r == P_LN_SQRT && sqrt_wait_r && sqrt_done && sqrt_root == 32'd0) ||
+                              (phase_r == P_LN_INV && div_wait_r && div_done && div_error) ||
+                              (phase_r == P_SM_RECIP && !div_wait_r && sum_exp_r == 64'd0) ||
+                              (phase_r == P_SM_RECIP && div_wait_r && div_done && div_error))) begin
+                    error_pending_r <= 1'b1;
+                    pending_error_r <= ERR_NUMERIC;
+                end else if (!error_pending_r &&
+                             ((rd_fire && spad_protection_error) ||
+                              (wr_fire && spad_protection_error))) begin
+                    error_pending_r <= 1'b1;
+                    pending_error_r <= ERR_PROTECTION;
+                end else if (!error_pending_r &&
+                             (spad_rsp_valid && outstanding_r != 0 && spad_parity_error)) begin
+                    error_pending_r <= 1'b1;
+                    pending_error_r <= ERR_PARITY;
+                end
+
                 // ---------------- error / abort handling
                 if (phase_r != P_DRAIN && phase_r != P_FINISH &&
                     (abort || watchdog_expired || error_pending_r)) begin
-                    pending_error_r <= abort ? ERR_ABORT :
-                                       watchdog_expired ? ERR_WATCHDOG : pending_error_r;
-                    error_pending_r <= 1'b1;
                     wr_valid_r <= 1'b0;
                     drain_timer_r <= 5'd0;
                     phase_r <= P_DRAIN;
@@ -444,43 +467,43 @@ module ai_tensor_sfu_stream #(
                         if (wr_fire && wr_last_r) begin
                             wr_valid_r <= 1'b0;
                             phase_r <= P_FINISH;
-                        end else begin
-                            if (wr_fire) wr_valid_r <= 1'b0;
-                            if (wr_free && ew_operands_ready && ew_elem_r < len18) begin
-                                fifo_head_r <= fifo_head_r + {1'b0, operands};
-                                fifo_count_r <= fifo_count_r - {2'd0, operands} +
-                                    (rsp_to_fifo ? 4'd1 : 4'd0);
-                                ew_elem_r <= ew_elem_r + 18'd1;
-                                if (pack_r) begin
-                                    pack_word_r <= pack_word_next;
-                                    if (ew_elem_r[1:0] == 2'd3 || ew_last) begin
-                                        wr_valid_r <= 1'b1;
-                                        wr_addr_r <= dst_r + (pack_word_index << 2);
-                                        wr_data_r <= pack_word_next;
-                                        wr_elems_r <= {1'b0, ew_elem_r[1:0]} + 3'd1;
-                                        wr_last_r <= ew_last;
-                                        pack_word_r <= 32'd0;
-                                        if (tile_a_r) begin
-                                            if (pack_k_group_r == (n_size_r[15:2] - 16'd1)) begin
-                                                pack_k_group_r <= 16'd0;
-                                                pack_row_r <= pack_row_r + 16'd1;
-                                                if (pack_row_r[1:0] == 2'd3)
-                                                    pack_group_base_r <= pack_group_base_r +
-                                                                         {16'd0, n_size_r};
-                                            end else pack_k_group_r <= pack_k_group_r + 16'd1;
-                                        end
+                        end else if (wr_free && ew_operands_ready && ew_elem_r < len18) begin
+                            fifo_head_r <= fifo_head_r + {1'b0, operands};
+                            fifo_count_r <= fifo_count_r - {2'd0, operands} +
+                                (rsp_to_fifo ? 4'd1 : 4'd0);
+                            ew_elem_r <= ew_elem_r + 18'd1;
+                            if (pack_r) begin
+                                if (ew_elem_r[1:0] == 2'd3 || ew_last) begin
+                                    wr_valid_r <= 1'b1;
+                                    wr_addr_r <= dst_r + (pack_word_index << 2);
+                                    wr_data_r <= pack_word_next;
+                                    wr_elems_r <= {1'b0, ew_elem_r[1:0]} + 3'd1;
+                                    wr_last_r <= ew_last;
+                                    pack_word_r <= 32'd0;
+                                    if (tile_a_r) begin
+                                        if (pack_k_group_r == (n_size_r[15:2] - 16'd1)) begin
+                                            pack_k_group_r <= 16'd0;
+                                            pack_row_r <= pack_row_r + 16'd1;
+                                            if (pack_row_r[1:0] == 2'd3)
+                                                pack_group_base_r <= pack_group_base_r +
+                                                                     {16'd0, n_size_r};
+                                        end else pack_k_group_r <= pack_k_group_r + 16'd1;
                                     end
                                 end else begin
-                                    wr_valid_r <= 1'b1;
-                                    wr_addr_r <= dst_r + {12'd0, ew_elem_r, 2'b00};
-                                    wr_data_r <= ew_value;
-                                    wr_elems_r <= 3'd1;
-                                    wr_last_r <= ew_last;
+                                    pack_word_r <= pack_word_next;
+                                    if (wr_fire) wr_valid_r <= 1'b0;
                                 end
                             end else begin
-                                fifo_count_r <= fifo_count_r +
-                                    (rsp_to_fifo ? 4'd1 : 4'd0);
+                                wr_valid_r <= 1'b1;
+                                wr_addr_r <= dst_r + {12'd0, ew_elem_r, 2'b00};
+                                wr_data_r <= ew_value;
+                                wr_elems_r <= 3'd1;
+                                wr_last_r <= ew_last;
                             end
+                        end else begin
+                            if (wr_fire) wr_valid_r <= 1'b0;
+                            fifo_count_r <= fifo_count_r +
+                                (rsp_to_fifo ? 4'd1 : 4'd0);
                         end
                     end
 
@@ -502,9 +525,7 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b1;
                         end else if (div_done) begin
                             div_wait_r <= 1'b0;
-                            if (div_error || div_quotient > 64'h0000_0000_8000_0000) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (!(div_error || div_quotient > 64'h0000_0000_8000_0000)) begin
                                 mean_r <= sum_x_r[63] ? -$signed(div_quotient[31:0]) :
                                                         $signed(div_quotient[31:0]);
                                 sum_sq_r <= 64'd0; row_idx_r <= 18'd0;
@@ -524,9 +545,7 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b1;
                         end else if (div_done) begin
                             div_wait_r <= 1'b0;
-                            if (div_error) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (!div_error) begin
                                 mean_sq_r <= div_quotient;
                                 phase_r <= P_LN_SQRT;
                             end
@@ -539,9 +558,7 @@ module ai_tensor_sfu_stream #(
                             sqrt_wait_r <= 1'b1;
                         end else if (sqrt_done) begin
                             sqrt_wait_r <= 1'b0;
-                            if (sqrt_root == 32'd0) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (sqrt_root != 32'd0) begin
                                 div_divisor <= {32'd0, sqrt_root};
                                 phase_r <= P_LN_INV;
                             end
@@ -554,9 +571,7 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b1;
                         end else if (div_done) begin
                             div_wait_r <= 1'b0;
-                            if (div_error) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (!div_error) begin
                                 inv_r <= div_quotient[31:0];
                                 out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
                                 phase_r <= P_OUT;
@@ -572,9 +587,7 @@ module ai_tensor_sfu_stream #(
                     end
                     P_SM_RECIP: begin
                         if (!div_wait_r) begin
-                            if (sum_exp_r == 64'd0) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (sum_exp_r != 64'd0) begin
                                 div_start <= 1'b1; div_accelerate <= 1'b1;
                                 div_dividend <= 64'd1 << SM_SHIFT;
                                 div_divisor <= sum_exp_r;
@@ -582,9 +595,7 @@ module ai_tensor_sfu_stream #(
                             end
                         end else if (div_done) begin
                             div_wait_r <= 1'b0;
-                            if (div_error) begin
-                                error_pending_r <= 1'b1; pending_error_r <= ERR_NUMERIC;
-                            end else begin
+                            if (!div_error) begin
                                 recip_r <= div_quotient;
                                 out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
                                 phase_r <= P_OUT;

@@ -96,6 +96,8 @@ module ai_dma_queue_engine (
             done <= 1'b0;
             if (state_r != ST_IDLE)
                 cycles <= cycles + 32'd1;
+            else if (launch)
+                cycles <= 32'd0;
             case (state_r)
                 ST_IDLE: begin
                     if (launch) begin
@@ -111,7 +113,6 @@ module ai_dma_queue_engine (
                         dma_spad_stride <= (m_size == 16'd0) ? 32'd0 : dst_stride;
                         words_r <= (m_size == 16'd0) ? {16'd0, length} :
                                    ({16'd0, length} * {16'd0, m_size});
-                        cycles <= 32'd0;
                         error <= 1'b0;
                         error_code <= 4'd0;
                         result <= 32'd0;
