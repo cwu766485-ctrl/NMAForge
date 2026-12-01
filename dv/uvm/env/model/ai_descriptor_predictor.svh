@@ -24,6 +24,8 @@ class ai_expected_launch extends uvm_object;
     bit [31:0]   src0_stride;
     bit [31:0]   src1_stride;
     bit [31:0]   dst_stride;
+    bit [15:0]   batch_count;
+    bit [15:0]   head_count;
     bit [15:0]   wait_mask;
     bit [15:0]   signal_mask;
     bit [15:0]   clear_mask;
@@ -63,6 +65,7 @@ class ai_descriptor_predictor extends uvm_component;
     int unsigned spad_descriptors_decoded;
     int unsigned legal_descriptors;
     int unsigned illegal_descriptors;
+    int unsigned macro_parents_decoded;
     int unsigned launch_allfield_checks;
     int unsigned launch_field_mismatches;
 
@@ -78,7 +81,8 @@ class ai_descriptor_predictor extends uvm_component;
             8'h20, 8'h21,
             8'h30, 8'h31, 8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39,
             8'h40, 8'h41, 8'h42, 8'h43, 8'h44,
-            8'h50, 8'h51
+            8'h50, 8'h51, 8'h52, 8'h53,
+            8'h60
         });
     endfunction
 
@@ -87,7 +91,7 @@ class ai_descriptor_predictor extends uvm_component;
         exp = ai_expected_launch::type_id::create("exp_launch");
         exp.valid       = 1'b1;
         exp.opcode      = w[0][7:0];
-        exp.flags       = w[0][15:8];
+        exp.flags       = w[7][7:0];
         exp.task_id     = w[0][31:16];
         exp.src0        = w[1];
         exp.src1        = w[2];
@@ -103,6 +107,8 @@ class ai_descriptor_predictor extends uvm_component;
         exp.src0_stride = w[10];
         exp.src1_stride = w[11];
         exp.dst_stride  = w[12];
+        exp.batch_count = w[13][15:0];
+        exp.head_count  = w[13][31:16];
         exp.wait_mask   = w[14][15:0];
         exp.signal_mask = w[14][31:16];
         exp.version     = w[15][7:0];
@@ -124,7 +130,7 @@ class ai_descriptor_predictor extends uvm_component;
             exp.legal               = 1'b0;
             exp.expected_error_code = 4'd7; // ERR_DESC alignment
             exp.illegal_reason      = "UNALIGNED_SRC0_OR_DST";
-        end else if (exp.k_or_len == 16'd0 && !exp.is_macro) begin
+        end else if (exp.k_or_len == 16'd0 && !exp.is_macro && !(exp.opcode inside {8'h16, 8'h17})) begin
             exp.legal               = 1'b0;
             exp.expected_error_code = 4'd7; // ERR_DESC zero length
             exp.illegal_reason      = "ZERO_K_OR_LEN";
@@ -135,7 +141,9 @@ class ai_descriptor_predictor extends uvm_component;
     protected function void enqueue_decoded(ai_expected_launch exp);
         if (exp.legal) begin
             legal_descriptors++;
-            if (!exp.is_macro)
+            if (exp.is_macro)
+                macro_parents_decoded++;
+            else
                 pending_q.push_back(exp);
         end else begin
             illegal_descriptors++;
@@ -220,7 +228,7 @@ class ai_descriptor_predictor extends uvm_component;
                 pending_q.delete(idx);
                 launch_allfield_checks++;
 
-                actual_k_or_len = (obs.launch_op inside {8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h30, 8'h31}) ?
+                actual_k_or_len = (obs.launch_op inside {8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h30, 8'h31, 8'h52, 8'h53}) ?
                                   obs.launch_k : obs.launch_length;
 
                 if (exp.src0 !== obs.launch_src0 ||
@@ -258,9 +266,9 @@ class ai_descriptor_predictor extends uvm_component;
         super.report_phase(phase);
         if ((ddr_descriptors_decoded + spad_descriptors_decoded) > 0) begin
             `uvm_info("DESC_PREDICTOR_SUMMARY", $sformatf(
-                "ddr=%0d spad=%0d legal=%0d illegal=%0d launch_allfield_checks=%0d mismatches=%0d",
+                "ddr=%0d spad=%0d legal=%0d illegal=%0d macro_parents=%0d launch_allfield_checks=%0d mismatches=%0d",
                 ddr_descriptors_decoded, spad_descriptors_decoded,
-                legal_descriptors, illegal_descriptors,
+                legal_descriptors, illegal_descriptors, macro_parents_decoded,
                 launch_allfield_checks, launch_field_mismatches), UVM_LOW)
         end
     endfunction

@@ -62,9 +62,10 @@ class ai_platform_coverage extends uvm_subscriber #(ai_semantic_event);
         cp_launch_op: coverpoint op {
             bins scalar = {8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15};
             bins cnm    = {8'h20, 8'h21};
-            bins matrix = {8'h30, 8'h31};
+            bins matrix = {8'h30, 8'h31, 8'h52, 8'h53};
             bins fp     = {8'h50, 8'h51};
             bins kv     = {8'h43, 8'h44};
+            bins qdma   = {8'h60};
             bins other  = default;
         }
         cx_op_x_parallel: cross cp_launch_op, cp_engine_busy_cnt {

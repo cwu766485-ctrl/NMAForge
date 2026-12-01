@@ -108,6 +108,7 @@ uvm_p2_dut_cov_regress:
 	done; \
 	run_one macro_e2e ai_external_macro_ddr_e2e_test ""; \
 	run_one cluster_e2e ai_compute_cluster_e2e_test "+COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025"; \
+	run_one v17_matrix_sfu_qdma ai_v17_matrix_sfu_qdma_e2e_test "+ntb_random_seed=20261201"; \
 	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs \
 		-hier dut_only_cov.hier -elfile dut_cov_waivers.el -excl_strict \
 		-format text -report "$$out/urg_dut_only" -log "$$out/urg_dut_only.log"; \

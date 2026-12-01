@@ -84,6 +84,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned golden_result_checks;
     int unsigned golden_tensor_word_checks;
     int unsigned golden_skips;
+    int unsigned macro_children_verified;
     bit          strict_golden_mode;
     ai_accel_reference_model ref_model;
     ai_golden_model_registry model_registry;
@@ -149,7 +150,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15: return 0; // scalar
             8'h50, 8'h51:                             return 1; // fp
             8'h20, 8'h21:                             return 2; // cnm
-            8'h30, 8'h31:                             return 3; // matrix
+            8'h30, 8'h31, 8'h52, 8'h53:               return 3; // matrix
             8'h32, 8'h33, 8'h34, 8'h35,
             8'h36, 8'h37, 8'h38, 8'h39:               return 4; // sfu
             8'h16, 8'h17:                             return 5; // cnn
@@ -244,6 +245,13 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 if (eng_i >= 0 && eng_i < 7)
                     engine_owner_seq[eng_i] = task_queue[index].issue_sequence;
                 task_queue[index].launch_seen = 1'b1;
+                if (obs.launch_op == 8'h60) begin
+                    // Queue DMA (0x60) writes SPAD/DDR via DMA client (client 4) and is
+                    // verified end-to-end by ai_dma_predictor (Load, Store, and expand_i4).
+                    task_launches_seen++;
+                    task_identity_launches_matched++;
+                    return;
+                end
                 if (desc_exp != null && desc_exp.legal) begin
                     // Feed INDEPENDENTLY decoded descriptor parameters to Modular Golden Registry
                     exp = model_registry.predict(
@@ -252,7 +260,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                         desc_exp.k_or_len, desc_exp.m_size, desc_exp.n_size, desc_exp.k_or_len,
                         desc_exp.shift, desc_exp.activation,
                         desc_exp.bias_base, desc_exp.bias_enable, desc_exp.flags,
-                        desc_exp.aux0, desc_exp.src0_stride, desc_exp.src1_stride);
+                        desc_exp.aux0, desc_exp.src0_stride, desc_exp.src1_stride,
+                        desc_exp.dst_stride,
+                        32'(desc_exp.batch_count) * 32'(desc_exp.head_count));
                 end else begin
                     exp = model_registry.predict(
                         expected_mem_byte, obs.launch_task_id, obs.launch_op,
@@ -286,6 +296,59 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_queue[index].opcode == obs.launch_op &&
                 !task_queue[index].task_id_valid) begin
                 task_queue[index].launch_seen = 1'b1;
+                task_launches_seen++;
+                return;
+            end
+        end
+        // Macro Orchestration Predictor (0x40/0x41/0x42):
+        // Macro children execute sequentially under the active parent macro task.
+        // Verify and commit the previous child's full-tensor output before predicting
+        // the next child so chained macro pipelines see exact intermediate SPAD state,
+        // and accumulate parent completion result (last child) & elements (sum).
+        foreach (task_queue[index]) begin
+            if (opcode_is_macro(task_queue[index].opcode)) begin
+                int eng_i = engine_index_for_opcode(obs.launch_op);
+                if (expected_by_seq.exists(task_queue[index].issue_sequence)) begin
+                    verify_and_commit_full_tensor(
+                        task_queue[index].issue_sequence,
+                        task_queue[index].task_id,
+                        task_queue[index].opcode);
+                end
+                if (eng_i >= 0 && eng_i < 7)
+                    engine_owner_seq[eng_i] = task_queue[index].issue_sequence;
+                if (desc_exp != null && desc_exp.legal) begin
+                    exp = model_registry.predict(
+                        expected_mem_byte, desc_exp.task_id, desc_exp.opcode,
+                        desc_exp.src0, desc_exp.src1, desc_exp.dst,
+                        desc_exp.k_or_len, desc_exp.m_size, desc_exp.n_size, desc_exp.k_or_len,
+                        desc_exp.shift, desc_exp.activation,
+                        desc_exp.bias_base, desc_exp.bias_enable, desc_exp.flags,
+                        desc_exp.aux0, desc_exp.src0_stride, desc_exp.src1_stride,
+                        desc_exp.dst_stride,
+                        32'(desc_exp.batch_count) * 32'(desc_exp.head_count));
+                end else begin
+                    exp = model_registry.predict(
+                        expected_mem_byte, obs.launch_task_id, obs.launch_op,
+                        obs.launch_src0, obs.launch_src1, obs.launch_dst,
+                        obs.launch_length, obs.launch_m, obs.launch_n, obs.launch_k,
+                        obs.launch_shift, obs.launch_activation,
+                        obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags,
+                        obs.launch_aux0, obs.launch_src0_stride, obs.launch_src1_stride);
+                end
+                if (exp.supported) begin
+                    task_queue[index].pred_valid     = 1'b1;
+                    task_queue[index].pred_result    = exp.completion_result;
+                    task_queue[index].pred_elements += exp.element_count;
+                    expected_by_seq[task_queue[index].issue_sequence] = exp;
+                    macro_children_verified++;
+                end else begin
+                    golden_skips++;
+                    if (strict_golden_mode) begin
+                        `uvm_error("GOLDEN_STRICT_SKIP", $sformatf(
+                            "Strict CRV mode forbids skipped macro child prediction: parent=0x%04h child_tid=0x%04h op=0x%02h reason=%s",
+                            task_queue[index].task_id, obs.launch_task_id, obs.launch_op, exp.skip_reason))
+                    end
+                end
                 task_launches_seen++;
                 return;
             end
@@ -964,10 +1027,10 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             pending_reads[0], pending_reads[1], pending_reads[2],
             pending_reads[3], pending_reads[4], pending_reads[5]), UVM_LOW)
         `uvm_info("CLUSTER_TASK_LIFECYCLE", $sformatf(
-            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d golden_checks=%0d tensor_words=%0d golden_skips=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
+            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d golden_checks=%0d tensor_words=%0d golden_skips=%0d macro_children=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
             task_epoch, task_descriptors_seen, task_launches_seen,
             task_identity_launches_matched, golden_result_checks,
-            golden_tensor_word_checks, golden_skips,
+            golden_tensor_word_checks, golden_skips, macro_children_verified,
             task_completions_started, task_completions_retired,
             task_no_cpl_retired,
             task_completion_word_writes, task_resets_abandoned,

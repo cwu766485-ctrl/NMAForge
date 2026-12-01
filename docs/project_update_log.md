@@ -1,5 +1,28 @@
 # Project update log
 
+## UVM Platform v1.7 Full 30/30 Closure: Matrix (`0x30/0x31/0x52/0x53`), Queued DMA (`0x60` + `expand_i4` + Store WDATA), SFU (`0x32..0x39`), CNN (`0x16/0x17`) & Macro Orchestration (`0x40..0x42`) — 2026-12-01
+
+Expanded the unified top-level UVM verification platform on `integration/nmaforge-v1.7` (VCS `V-2023.12-SP1_Full64`, pre-layout RTL) to achieve **30/30 (100%) opcode Golden/Orchestration verification coverage** in `strict_golden_mode=1`:
+
+- **Golden Model Registry + Macro Orchestration Expanded from 14/27 to 30/30 Opcodes** (`dv/uvm/env/model/ai_golden_model_registry.svh`, `dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh`):
+  - **Matrix (`4/4`)**: Added bit-exact full-tensor predictors for GEMM (`0x30`), Batch GEMM (`0x31`, `batch_count * head_count`), GEMV K-fold (`0x52`), and Fused GEMM Requant Tile-A (`0x53`, both 4×4 tile-packed and linearized `aux0[7]=1` modes).
+  - **SFU (`8/8`)**: Added bit-exact full-tensor predictors for Softmax Q15 (`0x32`), Causal Softmax Q15 (`0x39`), RMSNorm Q15 (`0x33`), LayerNorm Q15 (`0x38`), GELU Q8.8 (`0x35`), and SiLU Q8.8 (`0x37`), joining Residual (`0x34`) and Requant (`0x36`).
+  - **CNN (`2/2`)**: Added bit-exact full-tensor 3×3 linebuffer predictor for Conv3x3 (`0x16`) and DWConv3x3 (`0x17`).
+  - **Macro Orchestration (`3/3`)**: Added sequential child-list orchestration predictor for `0x40` (Transformer Block), `0x41` (MHA), and `0x42` (FFN) in `ai_compute_cluster_scoreboard.svh` — verifies and commits each child's full-tensor output to `expected_mem_byte` before predicting the next child (supporting chained macro pipelines such as `0x32 Softmax -> 0x34 Residual` and `0x35 GELU -> 0x36 Requant`) and checks parent completion `result` (last child) & `elements` (cumulative sum).
+- **Queued DMA (`0x60`) + `expand_i4` + Store WDATA Verification** (`dv/uvm/env/model/ai_dma_predictor.svh`, `dv/uvm/env/model/ai_descriptor_predictor.svh`, `dv/uvm/env/coverage/ai_platform_coverage.svh`):
+  - Tracked Queued DMA (`0x60`) launches directly from `obs.launch_valid && obs.launch_op == 8'h60` alongside CSR DMA.
+  - Implemented bit-exact INT4 block-exponent unpacking (`expand_i4`, 256B super-block -> 480B / 120 SPAD words) and verified all 120 unpacked SPAD word addresses & data values.
+  - Added DMA Store AXI4 `W` beat data checking (`DMA_PRED_STORE_DATA`) by capturing SPAD client-4 read responses and comparing every active 32-bit lane on `W` beats.
+  - Fixed descriptor `flags` decoding in `ai_descriptor_predictor.svh` (`w[7][7:0]` per RTL `ai_desc_fetch.v` / `axi_desc_fetch.v`), added `batch_count`/`head_count` (`w[13]`) and `macro_parents` tracking, and allowed `k_or_len == 0` for CNN (`0x16/0x17`).
+  - Added `0x52`/`0x53` (matrix) and `0x60` (`qdma`) bins to `ai_platform_coverage.svh`.
+- **New Top-Level Strict-Golden E2E Test** (`dv/uvm/tests/sequences/ai_v17_matrix_sfu_qdma_e2e_seq.svh`, `dv/uvm/tests/e2e/ai_v17_matrix_sfu_qdma_e2e_test.svh`, `dv/uvm/tests/ai_accel_tests_pkg.sv`, `dv/uvm/sim/Makefile`):
+  - Exercises `0x60` (Load / Store + DDR loopback / `expand_i4`), `0x30/0x31/0x52/0x53` (tile-packed & linearized), `0x32/0x39/0x33/0x38/0x35/0x37`, 3-engine parallel dispatch (`0x30 + 0x35 + 0x60`), CNN `0x16/0x17`, and Macro `0x40/0x41/0x42` (9 chained external-DDR children), wired into `uvm_p2_dut_cov_regress` (24 tests total).
+- **Verification Evidence (VCS `V-2023.12-SP1_Full64`, pre-layout RTL)**:
+  - `make -C dv/uvm/sim uvm_run UVM_TEST=ai_v17_matrix_sfu_qdma_e2e_test`: **PASS** (`0/0/0`, 20/20 steps, `DESC_PREDICTOR 34/34 macro_parents=6 launch_allfield_checks=28(0 mismatch)`, `DMA_PREDICTOR loads=3 stores=1 qdma=4 expand_i4=1 spad_addr=152(err=0) load_data=152(err=0) store_data=16(err=0)`, `golden_checks=18 tensor_words=1029 macro_children=9 golden_skips=0`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_v17_full30_cov`: **`P2_DUT_ONLY_COV_REGRESS_PASS`** (24/24 tests `0/0/0`, 25/25 functional groups hit, 17/25 at 100%, `GROUP=94.02%`; **DUT-only code coverage jump**: `LINE 67.64% -> 78.36% (+10.72%)`, `COND 60.02% -> 69.91% (+9.89%)`, `TOGGLE 61.16% -> 68.88% (+7.72%)`, `FSM 28.06% -> 37.89% (+9.83%)`, `BRANCH 58.28% -> 73.44% (+15.16%)`).
+  - `make -C dv/uvm/sim uvm_xprop` (`-xprop=tmerge`): **PASS** (`0/0/0`, `store_data_checks=44(err=0)`, `xz_checks=7694`).
+  - `make -C dv/subsystem/top_smoke/sim ai_smoke`: **PASS** (`TEST PASS`, 840.32 µs).
+
 ## Integration Branch `integration/nmaforge-v1.7` (v1.4 GPT-2/DeiT + v1.6 UVM/Lint/CDC + Port Missing Fixes) — 2026-12-01
 
 Consolidated the two diverged mainlines on `integration/nmaforge-v1.7` (`499ea56f` merge + `0e3946bf` post-merge reconciliation + 7 cherry-picked commits `c100fe98`..`1bfa3e2a` from `integration/port-missing-fixes-20261121`):
