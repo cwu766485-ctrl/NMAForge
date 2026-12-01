@@ -7,6 +7,7 @@ module ai_accel_spad_subsystem #(
     parameter integer SPAD_BYTES = BANKS * WORDS_PER_BANK * 4
 )(
     input  wire         clk,
+    input  wire         resetn,
 
     input  wire [31:0]  region0_base,
     input  wire [31:0]  region0_limit,

@@ -578,7 +578,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
                                  32'd0, 32'd0, 32'd0, 32'd0);
         write_contract_vdot_desc(CLUSTER_CONTRACT_CMDQ + 32'h40, 16'h0681,
                                  SCALAR_A_LOCAL, SCALAR_B_LOCAL,
-                                 CONTRACT_Y1_LOCAL, 16'd1, 8'h76,
+                                 CONTRACT_Y1_LOCAL, 16'd1, 8'hb6,
                                  32'hcafe_f00d, 32'd16, 32'd32, 32'd64);
 
         launch_before = compute_vif.launch_sample_count;
@@ -603,7 +603,7 @@ class ai_compute_cluster_e2e_seq extends uvm_sequence #(ai_axil_item);
             compute_vif.launch_snapshot_src1[0] !== SCALAR_B_LOCAL ||
             compute_vif.launch_snapshot_dst[0] !== CONTRACT_Y1_LOCAL ||
             compute_vif.launch_snapshot_length[0] !== 16'd1 ||
-            compute_vif.launch_snapshot_flags[0] !== 8'h76 ||
+            compute_vif.launch_snapshot_flags[0] !== 8'hb6 ||
             compute_vif.launch_snapshot_aux0[0] !== 32'hcafe_f00d ||
             compute_vif.launch_snapshot_src0_stride[0] !== 32'd16 ||
             compute_vif.launch_snapshot_src1_stride[0] !== 32'd32 ||

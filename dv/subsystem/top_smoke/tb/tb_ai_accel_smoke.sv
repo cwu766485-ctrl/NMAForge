@@ -284,13 +284,13 @@ module tb_ai_accel_smoke;
                 if (dut.launch_valid)
                     $fdisplay(dams_trace_fd,
                         "%0d,ISSUE,%0d,%02x,,,,,,,,%04x,%04x",
-                        dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                        dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                         dut.desc_wait_mask, dut.desc_signal_mask);
                 if (dut.compute_spad_mux_u.spad_valid) begin
                     if (dut.arb_core_ready)
                         $fdisplay(dams_trace_fd,
                             "%0d,SPAD_ACCEPT,%0d,%02x,%0d,%08x,%0d,0000,1,,%0d,%04x,%04x",
-                            dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                            dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                             dut.compute_spad_mux_u.selected_owner,
                             dut.compute_spad_mux_u.spad_addr,
                             dut.compute_spad_mux_u.spad_write,
@@ -299,7 +299,7 @@ module tb_ai_accel_smoke;
                     else
                         $fdisplay(dams_trace_fd,
                             "%0d,RESOURCE_STALL,%0d,%02x,%0d,%08x,%0d,0000,0,,,%04x,%04x",
-                            dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                            dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                             dut.compute_spad_mux_u.selected_owner,
                             dut.compute_spad_mux_u.spad_addr,
                             dut.compute_spad_mux_u.spad_write,
@@ -309,7 +309,7 @@ module tb_ai_accel_smoke;
                     if (dut.arb_core_line_ready)
                         $fdisplay(dams_trace_fd,
                             "%0d,LINE_ACCEPT,%0d,%02x,3,%08x,%0d,%04x,1,,%0d,%04x,%04x",
-                            dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                            dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                             dut.matrix_line_addr, dut.matrix_line_write,
                             dut.matrix_line_wstrb,
                             dut.line_prot_error, dut.desc_wait_mask,
@@ -317,7 +317,7 @@ module tb_ai_accel_smoke;
                     else
                         $fdisplay(dams_trace_fd,
                             "%0d,RESOURCE_STALL,%0d,%02x,3,%08x,%0d,%04x,0,,,%04x,%04x",
-                            dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                            dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                             dut.matrix_line_addr, dut.matrix_line_write,
                             dut.matrix_line_wstrb, dut.desc_wait_mask,
                             dut.desc_signal_mask);
@@ -325,7 +325,7 @@ module tb_ai_accel_smoke;
                 if (dut.arb_rsp_valid)
                     $fdisplay(dams_trace_fd,
                         "%0d,SPAD_RESPONSE,%0d,%02x,,,,,,%0d,%0d,%04x,%04x",
-                        dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                        dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                         dut.arb_rsp_client, dut.arb_rsp_error, dut.desc_wait_mask,
                         dut.desc_signal_mask);
                 if (|dut.arb_cnm_valid) begin
@@ -335,7 +335,7 @@ module tb_ai_accel_smoke;
                             dut.arb_cnm_ready[dams_trace_lane])
                             $fdisplay(dams_trace_fd,
                                 "%0d,CNM_ACCEPT,%0d,%02x,2,%08x,0,0000,1,5,0,%04x,%04x",
-                                dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                                dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                                 (dams_trace_lane == 0) ? dut.arb_cnm_addr0 :
                                 (dams_trace_lane == 1) ? dut.arb_cnm_addr1 :
                                 (dams_trace_lane == 2) ? dut.arb_cnm_addr2 : dut.arb_cnm_addr3,
@@ -344,7 +344,7 @@ module tb_ai_accel_smoke;
                 if (dut.arb_dma_ready && dut.dma_spad_valid)
                     $fdisplay(dams_trace_fd,
                         "%0d,DMA_ACCEPT,%0d,%02x,4,%08x,%0d,0000,1,4,0,%04x,%04x",
-                        dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                        dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                         dut.dma_spad_addr_o, dut.dma_spad_write,
                         dut.desc_wait_mask, dut.desc_signal_mask);
                 if (dut.cpl_done)
@@ -354,12 +354,12 @@ module tb_ai_accel_smoke;
                         dut.cpl_error_code, dut.desc_wait_mask, dut.desc_signal_mask);
                 if (dut.core_abort)
                     $fdisplay(dams_trace_fd, "%0d,ABORT,%0d,%02x,,,,,,,,,",
-                              dams_trace_cycle, dut.launch_task_id, dut.launch_op);
+                              dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op);
                 if (dut.engine_error != dams_event_prev_engine_error &&
                     (|dut.engine_error))
                     $fdisplay(dams_trace_fd,
                               "%0d,FAULT,%0d,%02x,,,,,,%02x,%04x,%04x",
-                              dams_trace_cycle, dut.launch_task_id, dut.launch_op,
+                              dams_trace_cycle, (dut.parallel_queue_mode_r ? dut.parallel_compute_dispatcher_u.launch_task_id : dut.command_processor_u.launch_task_id), dut.launch_op,
                               dut.engine_error, dut.desc_wait_mask,
                               dut.desc_signal_mask);
                 dams_event_prev_engine_error = dut.engine_error;

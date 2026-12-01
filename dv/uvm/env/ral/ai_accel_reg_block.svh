@@ -234,7 +234,7 @@ class ai_accel_reg_block extends uvm_reg_block;
         DOORBELL     = make_reg("DOORBELL",     'h0a0,  1, "WO", 32'd0, 1'b1, 1'b1);
         ABORT        = make_reg("ABORT",        'h0a4,  1, "WO", 32'd0, 1'b1, 1'b1);
         WATCHDOG     = make_reg("WATCHDOG",     'h0a8, 32, "RW");
-        CMD_CTRL     = make_reg("CMD_CTRL",     'h0ac,  1, "RW");
+        CMD_CTRL     = make_reg("CMD_CTRL",     'h0ac,  2, "RW");
 
         DMA_CTRL = ai_dma_ctrl_reg::type_id::create("DMA_CTRL");
         DMA_CTRL.configure(this, null, "");
@@ -316,7 +316,7 @@ class ai_accel_reg_block extends uvm_reg_block;
         DMA_EXT_HI               = make_reg("DMA_EXT_HI",               'h19c, 32, "RW");
         ABI_INFO                 = make_reg("ABI_INFO",                 'h1a0, 32, "RO", 32'h1040_0407, 1'b0);
         ERROR_INFO               = make_reg("ERROR_INFO",               'h1a4,  8, "RO", 32'd0, 1'b1);
-        CAP2                     = make_reg("CAP2",                     'h1a8, 32, "RO", 32'h0000_00ff, 1'b0);
+        CAP2                     = make_reg("CAP2",                     'h1a8, 32, "RO", 32'h0000_0fff, 1'b0);
         TILE_EXT_IN_HI           = make_reg("TILE_EXT_IN_HI",           'h1ac, 32, "RW");
         TILE_EXT_OUT_HI          = make_reg("TILE_EXT_OUT_HI",          'h1b0, 32, "RW");
 

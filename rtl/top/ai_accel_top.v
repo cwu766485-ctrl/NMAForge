@@ -728,7 +728,7 @@ module ai_accel_top #(
         .ROW_BITS       (SPAD_ROW_BITS),
         .SPAD_BYTES     (SPAD_BYTES)
     ) spad_subsystem_u (
-        .clk(aclk),
+        .clk(aclk), .resetn(aresetn),
         .region0_base(region0_base), .region0_limit(region0_limit), .region0_perm(region0_perm),
         .region1_base(region1_base), .region1_limit(region1_limit), .region1_perm(region1_perm),
         .region2_base(region2_base), .region2_limit(region2_limit), .region2_perm(region2_perm),

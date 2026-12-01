@@ -56,12 +56,12 @@ module ai_accel_whitebox_probe(
     assign compute_obs.cnm_request_valid = ai_accel_top.cnm_read_valid;
     assign compute_obs.cnm_request_ready = ai_accel_top.arb_cnm_ready;
     assign compute_obs.matrix_request_valid = ai_accel_top.banked_read_valid;
-    assign compute_obs.cnm_core_state = ai_accel_top.compute_cluster_u.banked_core_u.state_r;
+    assign compute_obs.cnm_core_state = ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.state_r;
     assign compute_obs.cnm_lane_state = {
-        ai_accel_top.compute_cluster_u.banked_core_u.lc3.state_r,
-        ai_accel_top.compute_cluster_u.banked_core_u.lc2.state_r,
-        ai_accel_top.compute_cluster_u.banked_core_u.lc1.state_r,
-        ai_accel_top.compute_cluster_u.banked_core_u.lc0.state_r
+        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc3.state_r,
+        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc2.state_r,
+        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc1.state_r,
+        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc0.state_r
     };
     assign compute_obs.matrix_banked_req_addr = ai_accel_top.banked_read_addr;
     assign compute_obs.cnm_req_addr[0] = ai_accel_top.cnm_read_addr0;
@@ -193,6 +193,7 @@ module ai_accel_whitebox_probe(
         .m_axi_araddr(ai_accel_top.m_axi_araddr), .m_axi_arlen(ai_accel_top.m_axi_arlen), .m_axi_arsize(ai_accel_top.m_axi_arsize), .m_axi_arburst(ai_accel_top.m_axi_arburst),
         .m_axi_arvalid(ai_accel_top.m_axi_arvalid), .m_axi_arready(ai_accel_top.m_axi_arready), .m_axi_rresp(ai_accel_top.m_axi_rresp),
         .m_axi_rvalid(ai_accel_top.m_axi_rvalid), .m_axi_rlast(ai_accel_top.m_axi_rlast), .m_axi_rready(ai_accel_top.m_axi_rready),
+        .m_axi_arid(ai_accel_top.m_axi_arid), .m_axi_rid(ai_accel_top.m_axi_rid),
         .m_axi_awaddr(ai_accel_top.m_axi_awaddr), .m_axi_awlen(ai_accel_top.m_axi_awlen), .m_axi_awvalid(ai_accel_top.m_axi_awvalid), .m_axi_awready(ai_accel_top.m_axi_awready),
         .m_axi_wdata(ai_accel_top.m_axi_wdata), .m_axi_wstrb(ai_accel_top.m_axi_wstrb), .m_axi_wlast(ai_accel_top.m_axi_wlast),
         .m_axi_wvalid(ai_accel_top.m_axi_wvalid), .m_axi_wready(ai_accel_top.m_axi_wready), .m_axi_bresp(ai_accel_top.m_axi_bresp),
@@ -219,11 +220,11 @@ module ai_accel_whitebox_probe(
 
     ai_compute_activity_sva banked_cnm_activity_sva (
         .clk(aclk), .resetn(aresetn), .wake(ai_accel_top.core_start && ai_accel_top.banked_op),
-        .busy(ai_accel_top.banked_busy), .done(ai_accel_top.compute_cluster_u.banked_core_u.done),
-        .error(ai_accel_top.compute_cluster_u.banked_core_u.error),
+        .busy(ai_accel_top.banked_busy), .done(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.done),
+        .error(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.error),
         .spad_valid(ai_accel_top.banked_spad_valid || (|ai_accel_top.cnm_read_valid)),
-        .cycle_count(ai_accel_top.compute_cluster_u.banked_core_u.cycle_count),
-        .element_count(ai_accel_top.compute_cluster_u.banked_core_u.element_count)
+        .cycle_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.cycle_count),
+        .element_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.element_count)
     );
 
     ai_compute_activity_sva matrix_activity_sva (

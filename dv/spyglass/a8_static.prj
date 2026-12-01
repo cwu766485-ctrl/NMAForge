@@ -11,10 +11,11 @@ set_option allow_module_override yes
 # Lint-only depth scaling: preserve the scratchpad ports, addressing, arbitration
 # and registered-read control while keeping each behavioural bank below the
 # structural-memory threshold (256x32=8192 bits).  mthresh must also exceed the
-# 16x16x64=16384-bit matrix-array accumulator flops so it is not black-boxed.
+# 32768-bit matrix/SFU stream tile caches (gemm_b_tile_cache_words_r, x_cache)
+# and 16x16x64=16384-bit matrix-array accumulator flops so they are not black-boxed.
 # Product RTL retains its 32768-word default.
 set_option param ai_accel_top.SPAD_WORDS_PER_BANK=256
-set_option mthresh 16385
+set_option mthresh 65536
 # Evaluate the 16384-bit matrix mux completely (FLAT_504).
 set_option define_cell_sim_depth 14
 # Select the installed GuideWare methodology for batch and GUI project runs.

@@ -411,13 +411,13 @@ module ai_tensor_sfu_core #(
                     (is_layernorm && state_r == ST_RMS_INV_WAIT)),
         .dividend(s_busy ? s_div_dividend : div_dividend_r),
         .divisor(s_busy ? s_div_divisor : div_divisor_r),
-        .busy(div_busy), .done(div_done), .error(div_error),
-        .quotient(div_quotient), .remainder(div_remainder)
+        .done(div_done), .error(div_error),
+        .quotient(div_quotient)
     );
 
     ai_integer_sqrt sqrt_u(
         .clk(clk), .resetn(resetn), .start(sqrt_start_r || s_sqrt_start),
-        .radicand(s_busy ? s_sqrt_radicand : mean_sq_r+epsilon_r), .busy(sqrt_busy),
+        .radicand(s_busy ? s_sqrt_radicand : mean_sq_r+epsilon_r),
         .done(sqrt_done), .root(sqrt_root)
     );
 
