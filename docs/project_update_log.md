@@ -1,5 +1,62 @@
 # Project update log
 
+## Full 13-Component UVM Platform Upgrade (P0 Core Predictors + Agent Hardening + P1 Infrastructure) & A10-BUG-009 Fix — 2026-12-01
+
+Completed the full 13-component UVM verification platform architecture upgrade on
+`integration/nmaforge-v1.6_uvm_platform` (VCS `V-2023.12-SP1_Full64`, pre-layout RTL):
+
+- **P0 Core Components (Items 1–5)**:
+  1. **Independent Descriptor Predictor** (`dv/uvm/env/model/ai_descriptor_predictor.svh`):
+     captures raw 64-byte ABI v7.4 descriptors directly off AXI4 `R` (`rid==0`), validates
+     opcode/version/alignment/length independently, performs all-field comparison against
+     DUT actual launch (`DESC_PRED_LAUNCH_MISMATCH`), and feeds Expected Launch to Golden Model.
+  2. **Modular Full-Opcode Golden Model Registry** (`dv/uvm/env/model/ai_golden_model_registry.svh`):
+     modularized opcode dispatch by family, adding full-tensor Scalar INT8 GEMM (`0x12`) and
+     CNM Banked GEMV (`0x21`) alongside INT8 VDOT/GEMV (`0x10`/`0x11`), CNM VDOT (`0x20`),
+     KV Write/Read (`0x43`/`0x44`), and bit-exact IEEE-754 BF16/FP16 Dot (`0x50`/`0x51`).
+  3. **Independent DMA Predictor** (`dv/uvm/env/model/ai_dma_predictor.svh`):
+     shadows DMA CSRs (`DMA_EXT/HI`, `DMA_SPAD`, `DMA_LEN`, 2D/stride/CFG), predicts 4 KiB
+     splits and expected SPAD write address sets (supporting multi-ID OoO AXI4 read completions),
+     and verifies every accepted scalar/128-bit DMA SPAD write (`DMA_PRED_SPAD_ADDR`).
+  4. **Transaction-Level Write Ledger** (`dv/uvm/env/scoreboard/ai_write_ledger.svh`):
+     records every accepted SPAD write by `(epoch, task_seq, client, addr, wdata, wstrb)` so
+     missing writes are caught (`WRITE_LEDGER_MISSING_WRITE`) even if stale memory held the same value.
+  5. **Independent Error / Fault Oracle** (`dv/uvm/env/scoreboard/ai_fault_oracle.svh`):
+     decoupled `ai_expected_fault` prediction and error-code/phase checking from coverage collection.
+- **Agent & Protocol Checker Hardening (Items 6–8)**:
+  6. **AXI4 Ledger** (`dv/uvm/env/scoreboard/ai_axi4_ledger.svh`): froze per-transaction fault
+     policy snapshots at AR/AW acceptance time, added full Fault Token Lifecycle tracking
+     (`issued`/`consumed`/`cancelled`), and enforced `Accepted == Completed + Reset-cancelled`.
+  7. **AXI4-Lite Monitor** (`dv/uvm/agent/axil/ai_axil_monitor.svh`): enforced single-outstanding
+     overflow detection (`AXIL_MON_{AW,W,AR}_OVERFLOW`), orphan B/R checks, and `$isunknown()` X/Z checks.
+  8. **Reset/Fault Agent** (`dv/uvm/env/ai_reset_fault_agent.svh`): added `strict_trigger=1` mode
+     that aborts injection and raises `RF_STRICT_TRIGGER_MISS` on timeout instead of falling back.
+- **P1 System-Level Infrastructure (Items 9–13)**:
+  9. **Passive IRQ Monitor & RAL Reset Sync** (`dv/uvm/env/scoreboard/ai_irq_monitor_scoreboard.svh`):
+     checks masked-IRQ invariant, `$isunknown(irq)`, W1C clears, and auto-syncs `reg_model.reset()`.
+  10. **Unified Semantic Event Layer** (`dv/uvm/env/monitor/ai_semantic_event_translator.svh`):
+      translates AXI-Lite/AXI4/Compute/IRQ signals into `(task_uid, epoch, cycle, owner)` semantic events.
+  11. **4-Layer Workload Graph Generator** (`dv/uvm/tests/sequences/workload/ai_workload_graph_gen.svh`):
+      modular `ai_op_generator`, `ai_tensor_allocator`, and `ai_dep_graph_generator` feeding
+      `ai_crv_workload_seq` (with `telemetry_poll_and_dma` accurately named per busy-gate contract).
+  12. **12-Covergroup Platform Coverage** (`dv/uvm/env/coverage/ai_platform_coverage.svh`):
+      added `descriptor_cg`, `numeric_cg`, `tensor_shape_cg`, `dispatch_cg`, `spad_cg`, `dma_cg`,
+      `axi_protocol_cg`, `queue_cg`, `fault_cg`, `reset_cg`, `csr_irq_cg`, `performance_cg`.
+  13. **X/Z Checking & `uvm_xprop` Target** (`dv/uvm/sim/Makefile`):
+      added `$isunknown()` checks in AXI-Lite, AXI4, and IRQ monitors plus `-xprop=tmerge` target.
+- **Real RTL Bug Found & Fixed (`A10-BUG-009`)**:
+  - New `[AXIL_XZ_B]` checker caught `s_axi_bresp = 2'bxx` on Host writes to uninitialized SRAM
+    in `rtl/top/fabric/control/ai_accel_control_fabric.v` (`spad_parity_error` was not gated by
+    `!reg_req_write`). Fixed and recorded in `docs/verification/A10_BUG_REGISTER.md`.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_crv_system`: PASS (`0/0/0`, `DESC_PREDICTOR` 14/14 all-field checks 0 mismatch,
+    `DMA_PREDICTOR` 84/84 SPAD addr checks 0 mismatch, `IRQ_MONITOR` 11,692 X/Z checks clean).
+  - `make -C dv/uvm/sim uvm_xprop` (`-xprop=tmerge`): PASS (`0/0/0`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_13comp_cov`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across all 23 UVM tests (`0/0/0`; 25 functional groups,
+    `GROUP=95.24%`, 10/12 new `ai_platform_coverage` groups at `100.00%`, 0 unhit groups).
+  - `make -C dv/subsystem/top_smoke/sim ai_smoke`: `TEST PASS`.
+
 ## UVM Platform Deep Audit Remediation (7 Issues: P0-1..P0-5 & P1-1..P1-2) — 2026-12-01
 
 Resolved all 7 verification-platform audit findings on `integration/nmaforge-v1.6_uvm_platform`

@@ -86,6 +86,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned golden_skips;
     bit          strict_golden_mode;
     ai_accel_reference_model ref_model;
+    ai_golden_model_registry model_registry;
+    ai_write_ledger          write_ledger;
+    ai_descriptor_predictor  desc_predictor;
     task_lifecycle_t task_queue[$];
     bit completion_record_active;
     bit completion_tail_check_pending;
@@ -108,7 +111,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         int lane;
         super.new(name, parent);
         require_memory_traffic = 1'b1;
-        ref_model = ai_accel_reference_model::type_id::create("ref_model");
+        ref_model      = ai_accel_reference_model::type_id::create("ref_model");
+        model_registry = ai_golden_model_registry::type_id::create("model_registry");
+        write_ledger   = ai_write_ledger::type_id::create("write_ledger");
         analysis_export = new("analysis_export", this);
         for (client = 0; client < 6; client++) pending_reads[client] = 0;
         for (lane = 0; lane < 4; lane++) begin
@@ -208,7 +213,10 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     function void match_task_launch(ai_compute_cluster_obs obs);
         int index;
         ai_expected_result exp;
+        ai_expected_launch desc_exp;
         if (!obs.launch_valid) return;
+        // P0-1: First cross-check against Independent 64B Descriptor Predictor (all-field comparison)
+        desc_exp = (desc_predictor != null) ? desc_predictor.match_and_verify_launch(obs) : null;
         // Prefer exact (task_id + opcode) identity matching for concurrent
         // same-opcode tasks; fall back to opcode matching only when task_id is invalid.
         foreach (task_queue[index]) begin
@@ -218,13 +226,24 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_queue[index].task_id_valid &&
                 task_queue[index].task_id == obs.launch_task_id) begin
                 task_queue[index].launch_seen = 1'b1;
-                exp = ref_model.predict_full_tensor(
-                    expected_mem_byte, obs.launch_task_id, obs.launch_op,
-                    obs.launch_src0, obs.launch_src1, obs.launch_dst,
-                    obs.launch_length, obs.launch_m, obs.launch_n, obs.launch_k,
-                    obs.launch_shift, obs.launch_activation,
-                    obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags,
-                    obs.launch_aux0, obs.launch_src0_stride, obs.launch_src1_stride);
+                if (desc_exp != null && desc_exp.legal) begin
+                    // Feed INDEPENDENTLY decoded descriptor parameters to Modular Golden Registry
+                    exp = model_registry.predict(
+                        expected_mem_byte, desc_exp.task_id, desc_exp.opcode,
+                        desc_exp.src0, desc_exp.src1, desc_exp.dst,
+                        desc_exp.k_or_len, desc_exp.m_size, desc_exp.n_size, desc_exp.k_or_len,
+                        desc_exp.shift, desc_exp.activation,
+                        desc_exp.bias_base, desc_exp.bias_enable, desc_exp.flags,
+                        desc_exp.aux0, desc_exp.src0_stride, desc_exp.src1_stride);
+                end else begin
+                    exp = model_registry.predict(
+                        expected_mem_byte, obs.launch_task_id, obs.launch_op,
+                        obs.launch_src0, obs.launch_src1, obs.launch_dst,
+                        obs.launch_length, obs.launch_m, obs.launch_n, obs.launch_k,
+                        obs.launch_shift, obs.launch_activation,
+                        obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags,
+                        obs.launch_aux0, obs.launch_src0_stride, obs.launch_src1_stride);
+                end
                 if (exp.supported) begin
                     task_queue[index].pred_valid    = 1'b1;
                     task_queue[index].pred_result   = exp.completion_result;
@@ -262,6 +281,8 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         if (!expected_by_seq.exists(seq_id)) return;
         exp = expected_by_seq[seq_id];
         if (exp != null && exp.supported) begin
+            // P0-4: Transaction-level Write Ledger check (catches missing writes even if stale memory matches!)
+            write_ledger.verify_task_writes(task_epoch, seq_id, tid, op, 3'd2, exp.expected_writes);
             foreach (exp.expected_writes[w]) begin
                 wr = exp.expected_writes[w];
                 golden_tensor_word_checks++;
@@ -601,6 +622,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_tail_checks_reset++;
             task_queue.delete();
             expected_by_seq.delete();
+            write_ledger.on_reset(task_epoch);
             completion_record_active = 1'b0;
             completion_tail_check_pending = 1'b0;
             for (client = 0; client < 6; client++) begin
@@ -754,6 +776,8 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (obs.request_client == 3'd4)
                 write_expected_word(obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
             if (obs.request_client == 3'd2) begin
+                write_ledger.record_write(task_epoch, task_issue_sequence, obs.request_client,
+                                          obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
                 accepted_engine_mask = obs.engine_req_valid & obs.engine_req_ready;
                 if ($countones(accepted_engine_mask) != 1)
                     `uvm_error("CLUSTER_MEMORY_OWNER", $sformatf(
@@ -784,6 +808,11 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 write_model_word(obs.selected_line_addr + (lane * 4),
                                  obs.selected_line_wdata[lane*32 +: 32],
                                  obs.selected_line_wstrb[lane*4 +: 4]);
+                if (obs.request_client == 3'd2)
+                    write_ledger.record_write(task_epoch, task_issue_sequence, obs.request_client,
+                                              obs.selected_line_addr + (lane * 4),
+                                              obs.selected_line_wdata[lane*32 +: 32],
+                                              obs.selected_line_wstrb[lane*4 +: 4]);
                 if (obs.request_client == 3'd4)
                     write_expected_word(obs.selected_line_addr + (lane * 4),
                                         obs.selected_line_wdata[lane*32 +: 32],

@@ -10,6 +10,7 @@ package ai_accel_tests_pkg;
     `include "sequences/ai_ral_sanity_seq.svh"
     `include "sequences/ai_p0_vseq_reactive_seq.svh"
     `include "sequences/ai_p1_system_stress_seq.svh"
+    `include "sequences/workload/ai_workload_graph_gen.svh"
     `include "sequences/ai_crv_workload_seq.svh"
     `include "sequences/ai_fp16_ddr_e2e_seq.svh"
     `include "sequences/ai_external_macro_ddr_e2e_seq.svh"

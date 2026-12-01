@@ -72,7 +72,7 @@ class ai_crv_round_cfg extends uvm_object;
     rand bit       jitter;
     rand bit       ooo_rd;
     rand bit       use_dep_chain;
-    rand bit       concurrent_dma;
+    rand bit       telemetry_poll_and_dma;
     rand bit [2:0] dma_words_idx;
     rand int unsigned batch_size;
 
@@ -290,12 +290,14 @@ class ai_crv_workload_seq extends uvm_sequence;
         bit            dma_err_seen;
         bit [31:0]     rd_val;
         int unsigned   r, t, i, slot, next_ptr;
-        int unsigned   tasks_submitted     = 0;
-        int unsigned   concurrent_dma_runs = 0;
-        int unsigned   event_warm_resets   = 0;
-        bit [15:0]     tid_seq             = 16'hC001;
-        ai_crv_round_cfg rcfg;
-        ai_crv_task_cfg  tcfg;
+        int unsigned   tasks_submitted        = 0;
+        int unsigned   telemetry_dma_rounds   = 0;
+        int unsigned   event_warm_resets      = 0;
+        bit [15:0]     tid_seq                = 16'hC001;
+        ai_crv_round_cfg      rcfg;
+        ai_op_generator       tcfg;
+        ai_tensor_allocator   talloc;
+        ai_dep_graph_generator depgen;
         bit [31:0] src0_a, src1_a, bias_a, dst_a;
         bit [15:0] wmask, smask, cmask;
         bit [7:0]  ver;
@@ -313,6 +315,10 @@ class ai_crv_workload_seq extends uvm_sequence;
         localparam int unsigned DDR_DMA_SRC_W  = 1024; // 0x1000
         localparam int unsigned DDR_DMA_DST_W  = 1280; // 0x1400
         localparam bit [31:0]   SPAD_DMA_ADDR  = 32'h0000_4000;
+
+        talloc = ai_tensor_allocator::type_id::create("talloc");
+        talloc.configure(32'h0000_3000, 32'h0000_3F00);
+        depgen = ai_dep_graph_generator::type_id::create("depgen");
 
         void'($value$plusargs("CRV_ROUNDS=%d", num_rounds));
         p_sequencer.sys_vif.wait_cycles(12);
@@ -348,10 +354,11 @@ class ai_crv_workload_seq extends uvm_sequence;
 
             bsz = (r == 2) ? 3 : ((r == 6) ? 1 : rcfg.batch_size);
 
+            talloc.reset_arena();
             for (t = 0; t < bsz; t++) begin
-                tcfg = ai_crv_task_cfg::type_id::create($sformatf("tcfg_%0d_%0d", r, t));
+                tcfg = ai_op_generator::type_id::create($sformatf("tcfg_%0d_%0d", r, t));
                 if (!tcfg.randomize())
-                    `uvm_fatal("CRV_RAND_FAIL", "Failed to randomize ai_crv_task_cfg")
+                    `uvm_fatal("CRV_RAND_FAIL", "Failed to randomize ai_op_generator")
 
                 case (tcfg.opcode)
                     8'h51: begin
@@ -379,18 +386,16 @@ class ai_crv_workload_seq extends uvm_sequence;
                         ver    = 8'd7;
                     end
                 endcase
-                dst_a = 32'h3000 + t * 64;
+                // Layer 2: Non-overlapping aligned SPAD output allocation
+                dst_a = talloc.alloc_bytes(64, 16);
 
-                wmask = 16'd0; smask = 16'd0; cmask = 16'd0;
-                if (rcfg.use_dep_chain && bsz >= 2) begin
-                    if (t == 0) smask = 16'h0001;
-                    if (t == 1) begin wmask = 16'h0001; cmask = 16'h0001; end
-                end
+                // Layer 3: Dependency Graph Generator
+                depgen.assign_chain_masks(rcfg.use_dep_chain, t, bsz, wmask, smask, cmask);
 
                 write_ddr_desc(
                     DDR_CMDQ_WORD, slot, tcfg.opcode, tid_seq,
                     src0_a, src1_a, bias_a, dst_a,
-                    tcfg.m_size, 16'd1, tcfg.k_words,
+                    tcfg.m_size, tcfg.n_size, tcfg.k_words,
                     tcfg.bias_enable, tcfg.shift, tcfg.activation,
                     wmask, smask, cmask, ver);
                 tid_seq++;
@@ -416,7 +421,7 @@ class ai_crv_workload_seq extends uvm_sequence;
                 seed_spad_operands();
                 init_queues(DDR_CMDQ_ADDR, SPAD_CPLQ_ADDR);
                 slot = 0;
-            end else if (rcfg.concurrent_dma) begin
+            end else if (rcfg.telemetry_poll_and_dma) begin
                 // P0-4: True concurrent AXI-Lite telemetry polling + Multi-Engine Compute (fork...join)
                 // (DMA_CTRL/DOORBELL are mutually exclusive per ai_accel_regs.v, and Host SPAD
                 //  writes bank-conflict with compute; register polling runs concurrently with
@@ -465,7 +470,7 @@ class ai_crv_workload_seq extends uvm_sequence;
                     if (rd_val !== (32'hD000_0000 + (r << 8) + i))
                         `uvm_error("CRV_DMA_DATA", $sformatf("Round %0d word %0d mismatch got=0x%08h", r, i, rd_val))
                 end
-                concurrent_dma_runs++;
+                telemetry_dma_rounds++;
             end else begin
                 p_sequencer.reg_model.CMD_TAIL.write(st, next_ptr);
                 p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
@@ -479,7 +484,7 @@ class ai_crv_workload_seq extends uvm_sequence;
         end
 
         `uvm_info("CRV_WORKLOAD_PASS", $sformatf(
-            "rounds=%0d tasks=%0d concurrent_dma=%0d event_warm_resets=%0d (strict Full-Tensor Golden + Dual-Mem + AXI4 Ledger)",
-            num_rounds, tasks_submitted, concurrent_dma_runs, event_warm_resets), UVM_LOW)
+            "rounds=%0d tasks=%0d telemetry_dma_rounds=%0d event_resets=%0d allocs=%0d (4-Layer Workload Gen + Independent Desc/DMA Pred + Write Ledger + Golden Registry)",
+            num_rounds, tasks_submitted, telemetry_dma_rounds, event_warm_resets, talloc.alloc_count), UVM_LOW)
     endtask
 endclass

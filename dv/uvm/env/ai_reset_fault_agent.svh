@@ -26,8 +26,10 @@ class ai_reset_fault_item extends uvm_sequence_item;
     rand int unsigned    reset_cycles;
     rand bit             clear_ddr;
     int unsigned         timeout_cycles;
+    bit                  strict_trigger;
     bit                  triggered_by_event;
     bit                  timed_out;
+    bit                  aborted_on_miss;
 
     constraint c_reasonable {
         trig_count inside {[1:4]};
@@ -55,8 +57,10 @@ class ai_reset_fault_item extends uvm_sequence_item;
         reset_cycles       = 8;
         clear_ddr          = 1'b0;
         timeout_cycles     = 20000;
+        strict_trigger     = 1'b1;
         triggered_by_event = 1'b0;
         timed_out          = 1'b0;
+        aborted_on_miss    = 1'b0;
     endfunction
 endclass
 
@@ -144,31 +148,40 @@ class ai_reset_fault_driver extends uvm_driver #(ai_reset_fault_item);
                     disable fork;
                     armed = 1'b0;
                     if (req.timed_out) begin
-                        `uvm_warning("RF_TRIGGER_TIMEOUT", $sformatf(
-                            "Event trigger %s (count=%0d) timed out after %0d cycles",
-                            req.trig_kind.name(), armed_target_count, req.timeout_cycles))
+                        if (req.strict_trigger) begin
+                            req.aborted_on_miss = 1'b1;
+                            `uvm_error("RF_STRICT_TRIGGER_MISS", $sformatf(
+                                "Strict event trigger %s (count=%0d) timed out after %0d cycles; aborting %s injection (no arbitrary-time fallback)",
+                                req.trig_kind.name(), armed_target_count, req.timeout_cycles, req.cmd.name()))
+                        end else begin
+                            `uvm_warning("RF_TRIGGER_TIMEOUT", $sformatf(
+                                "Non-strict event trigger %s (count=%0d) timed out after %0d cycles",
+                                req.trig_kind.name(), armed_target_count, req.timeout_cycles))
+                        end
                     end else begin
                         `uvm_info("RF_EVENT_TRIGGER", $sformatf(
                             "Event trigger %s fired (hit=%0d), executing %s after %0d cycles",
                             req.trig_kind.name(), armed_hit_count, req.cmd.name(), req.delay_cycles), UVM_LOW)
                     end
                 end
-                case (req.cmd)
-                    RF_WAIT_CYCLES: if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
-                    RF_WARM_RESET: begin
-                        if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
-                        sys_vif.pulse_dut_reset(req.reset_cycles, 1'b0);
-                        resets_driven++;
-                        if (req.triggered_by_event) event_triggered_resets++;
-                    end
-                    RF_COLD_RESET: begin
-                        if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
-                        sys_vif.pulse_dut_reset(req.reset_cycles, 1'b1);
-                        resets_driven++;
-                        if (req.triggered_by_event) event_triggered_resets++;
-                    end
-                    default: begin end
-                endcase
+                if (!req.aborted_on_miss) begin
+                    case (req.cmd)
+                        RF_WAIT_CYCLES: if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
+                        RF_WARM_RESET: begin
+                            if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
+                            sys_vif.pulse_dut_reset(req.reset_cycles, 1'b0);
+                            resets_driven++;
+                            if (req.triggered_by_event) event_triggered_resets++;
+                        end
+                        RF_COLD_RESET: begin
+                            if (req.delay_cycles > 0) sys_vif.wait_cycles(req.delay_cycles);
+                            sys_vif.pulse_dut_reset(req.reset_cycles, 1'b1);
+                            resets_driven++;
+                            if (req.triggered_by_event) event_triggered_resets++;
+                        end
+                        default: begin end
+                    endcase
+                end
             end
             $cast(cloned, req.clone());
             ap.write(cloned);

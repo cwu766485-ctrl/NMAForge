@@ -1,16 +1,22 @@
 class ai_accel_env extends uvm_env;
     `uvm_component_utils(ai_accel_env)
-    ai_axil_agent                axil_agent;
-    ai_axi4_agent                axi4_agent;
-    ai_reset_fault_agent         reset_fault_agent;
-    ai_accel_scoreboard          scoreboard;
-    ai_axi4_ledger               axi4_ledger;
-    ai_axil_coverage             axil_cov;
-    ai_axi4_coverage             axi4_cov;
-    ai_compute_cluster_monitor   compute_monitor;
-    ai_compute_cluster_scoreboard compute_scoreboard;
-    ai_compute_cluster_coverage  compute_coverage;
-    ai_system_stress_coverage    stress_cov;
+    ai_axil_agent                   axil_agent;
+    ai_axi4_agent                   axi4_agent;
+    ai_reset_fault_agent            reset_fault_agent;
+    ai_accel_scoreboard             scoreboard;
+    ai_axi4_ledger                  axi4_ledger;
+    ai_descriptor_predictor         desc_predictor;
+    ai_dma_predictor                dma_predictor;
+    ai_fault_oracle                 fault_oracle;
+    ai_irq_monitor_scoreboard       irq_monitor_sb;
+    ai_semantic_event_translator    semantic_translator;
+    ai_axil_coverage                axil_cov;
+    ai_axi4_coverage                axi4_cov;
+    ai_compute_cluster_monitor      compute_monitor;
+    ai_compute_cluster_scoreboard   compute_scoreboard;
+    ai_compute_cluster_coverage     compute_coverage;
+    ai_system_stress_coverage       stress_cov;
+    ai_platform_coverage            platform_cov;
 
     // P0: UVM RAL + Virtual Sequencer
     ai_accel_reg_block                reg_model;
@@ -26,17 +32,23 @@ class ai_accel_env extends uvm_env;
     function void build_phase(uvm_phase phase);
         int unsigned spad_words_per_bank;
         super.build_phase(phase);
-        axil_agent         = ai_axil_agent::type_id::create("axil_agent", this);
-        axi4_agent         = ai_axi4_agent::type_id::create("axi4_agent", this);
-        reset_fault_agent  = ai_reset_fault_agent::type_id::create("reset_fault_agent", this);
-        scoreboard         = ai_accel_scoreboard::type_id::create("scoreboard", this);
-        axi4_ledger        = ai_axi4_ledger::type_id::create("axi4_ledger", this);
-        axil_cov           = ai_axil_coverage::type_id::create("axil_cov", this);
-        axi4_cov           = ai_axi4_coverage::type_id::create("axi4_cov", this);
-        compute_monitor    = ai_compute_cluster_monitor::type_id::create("compute_monitor", this);
-        compute_scoreboard = ai_compute_cluster_scoreboard::type_id::create("compute_scoreboard", this);
-        compute_coverage   = ai_compute_cluster_coverage::type_id::create("compute_coverage", this);
-        stress_cov         = ai_system_stress_coverage::type_id::create("stress_cov", this);
+        axil_agent          = ai_axil_agent::type_id::create("axil_agent", this);
+        axi4_agent          = ai_axi4_agent::type_id::create("axi4_agent", this);
+        reset_fault_agent   = ai_reset_fault_agent::type_id::create("reset_fault_agent", this);
+        scoreboard          = ai_accel_scoreboard::type_id::create("scoreboard", this);
+        axi4_ledger         = ai_axi4_ledger::type_id::create("axi4_ledger", this);
+        desc_predictor      = ai_descriptor_predictor::type_id::create("desc_predictor", this);
+        dma_predictor       = ai_dma_predictor::type_id::create("dma_predictor", this);
+        fault_oracle        = ai_fault_oracle::type_id::create("fault_oracle", this);
+        irq_monitor_sb      = ai_irq_monitor_scoreboard::type_id::create("irq_monitor_sb", this);
+        semantic_translator = ai_semantic_event_translator::type_id::create("semantic_translator", this);
+        axil_cov            = ai_axil_coverage::type_id::create("axil_cov", this);
+        axi4_cov            = ai_axi4_coverage::type_id::create("axi4_cov", this);
+        compute_monitor     = ai_compute_cluster_monitor::type_id::create("compute_monitor", this);
+        compute_scoreboard  = ai_compute_cluster_scoreboard::type_id::create("compute_scoreboard", this);
+        compute_coverage    = ai_compute_cluster_coverage::type_id::create("compute_coverage", this);
+        stress_cov          = ai_system_stress_coverage::type_id::create("stress_cov", this);
+        platform_cov        = ai_platform_coverage::type_id::create("platform_cov", this);
 
         reg_model     = ai_accel_reg_block::type_id::create("reg_model");
         spad_words_per_bank = 32768;
@@ -52,13 +64,34 @@ class ai_accel_env extends uvm_env;
     function void connect_phase(uvm_phase phase);
         axil_agent.monitor.ap.connect(scoreboard.axil_imp);
         axil_agent.monitor.ap.connect(axil_cov.analysis_export);
+        axil_agent.monitor.ap.connect(dma_predictor.axil_imp);
+        axil_agent.monitor.ap.connect(irq_monitor_sb.axil_imp);
+        axil_agent.monitor.ap.connect(semantic_translator.axil_imp);
+
         axi4_agent.monitor.ap.connect(scoreboard.axi4_imp);
         axi4_agent.monitor.ap.connect(axi4_ledger.axi4_imp);
+        axi4_agent.monitor.ap.connect(desc_predictor.axi4_imp);
+        axi4_agent.monitor.ap.connect(dma_predictor.axi4_imp);
+        axi4_agent.monitor.ap.connect(semantic_translator.axi4_imp);
         axi4_agent.monitor.ap.connect(axi4_cov.analysis_export);
+
         compute_monitor.ap.connect(compute_scoreboard.analysis_export);
         compute_monitor.ap.connect(axi4_ledger.compute_imp);
+        compute_monitor.ap.connect(desc_predictor.compute_imp);
+        compute_monitor.ap.connect(dma_predictor.compute_imp);
+        compute_monitor.ap.connect(fault_oracle.compute_imp);
+        compute_monitor.ap.connect(semantic_translator.compute_imp);
         compute_monitor.ap.connect(compute_coverage.analysis_export);
         compute_monitor.ap.connect(reset_fault_agent.driver.compute_imp);
+
+        // Wire Independent Descriptor Predictor into Compute Scoreboard
+        compute_scoreboard.desc_predictor = desc_predictor;
+        // Wire RAL handle into Passive IRQ Monitor / Reset Synchronizer
+        irq_monitor_sb.reg_model          = reg_model;
+
+        // Wire Semantic Event Layer -> 12-Covergroup Platform Coverage
+        semantic_translator.ap.connect(platform_cov.analysis_export);
+
         axi4_ledger.legacy_expect_dma_read_error = scoreboard.expect_dma_read_error;
         axil_agent.monitor.ap.connect(stress_cov.axil_imp);
         axi4_agent.monitor.ap.connect(stress_cov.axi4_imp);

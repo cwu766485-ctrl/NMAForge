@@ -21,7 +21,7 @@ COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(shell date +
 COMPUTE_CLUSTER_UVM_SEEDS ?= 20261025 20261026 20261027
 COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(shell date +%Y%m%d_%H%M%S)
 
-.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
+.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_xprop uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
 	rm -rf simv_uvm simv_uvm.daidir csrc
 	$(VCS_UVM) -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm -l uvm_compile.log
@@ -59,7 +59,16 @@ uvm_crv_system:
 	$(MAKE) uvm_run UVM_TEST=ai_crv_system_test
 	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_ai_crv_system_test.log || { echo "ERROR: CRV workload pass marker missing"; exit 1; }
 	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*golden_checks=[1-9][0-9]*' uvm_run_ai_crv_system_test.log || { echo "ERROR: Unified Golden Model did not check CRV results"; exit 1; }
+	@grep -Eq '\[DESC_PREDICTOR_SUMMARY\].*mismatches=0' uvm_run_ai_crv_system_test.log || { echo "ERROR: Independent Descriptor Predictor reported mismatches"; exit 1; }
 	@grep -Eq '\[AXI_LEDGER_SUMMARY\].*errors=0' uvm_run_ai_crv_system_test.log || { echo "ERROR: AXI4 Ledger reported errors"; exit 1; }
+
+# Item 13: X-propagation simulation target (-xprop=tmerge) with monitor X/Z checks
+uvm_xprop:
+	rm -rf simv_uvm_xprop simv_uvm_xprop.daidir csrc_xprop
+	$(VCS_UVM) -xprop=tmerge -Mdir=csrc_xprop -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm_xprop -l uvm_xprop_compile.log
+	./simv_uvm_xprop +UVM_TESTNAME=ai_crv_system_test +CRV_ROUNDS=6 -l uvm_run_xprop.log
+	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_xprop.log || { echo "ERROR: X-prop CRV pass marker missing"; exit 1; }
+	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' uvm_run_xprop.log || { echo "ERROR: UVM warning/error/fatal count is nonzero in uvm_run_xprop.log"; exit 1; }
 
 P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
 P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl

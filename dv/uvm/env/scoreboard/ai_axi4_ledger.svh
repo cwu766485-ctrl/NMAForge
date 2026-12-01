@@ -15,12 +15,19 @@ class ai_axi4_ledger extends uvm_component;
     `uvm_component_utils(ai_axi4_ledger)
 
     typedef struct {
+        int unsigned seq_id;
         bit [3:0]    id;
         bit [63:0]   addr;
         bit [7:0]    len;
         bit [2:0]    size;
         int unsigned beats_seen;
         bit          err_seen;
+        // Frozen fault policy snapshot captured at AR acceptance time
+        bit          policy_allow_err;
+        int          policy_err_id;
+        int          policy_err_word;
+        bit [1:0]    policy_err_resp;
+        bit          fault_token_issued;
     } axi_rd_txn_t;
 
     typedef struct {
@@ -34,6 +41,11 @@ class ai_axi4_ledger extends uvm_component;
         bit          wlast_seen;
         bit          data_complete;
         bit          b_received;
+        // Frozen fault policy snapshot captured at AW acceptance time
+        bit          policy_allow_err;
+        int          policy_err_word;
+        bit [1:0]    policy_err_resp;
+        bit          fault_token_issued;
     } axi_wr_txn_t;
 
     typedef struct {
@@ -55,6 +67,7 @@ class ai_axi4_ledger extends uvm_component;
     int unsigned w_pending_beats_q[$];
     axi_wr_txn_t b_q[16][$];
     int unsigned w_cur_beats;
+    int unsigned next_rd_seq_id;
     int unsigned next_wr_seq_id;
     bit          reset_active_prev;
 
@@ -65,7 +78,9 @@ class ai_axi4_ledger extends uvm_component;
     int unsigned aw_accepted;
     int unsigned wr_completed;
     int unsigned wr_error_resps;
+    int unsigned fault_tokens_issued;
     int unsigned fault_tokens_consumed;
+    int unsigned fault_tokens_cancelled;
     int unsigned reset_dropped_rd;
     int unsigned reset_dropped_wr;
     int unsigned ledger_errors;
@@ -82,55 +97,59 @@ class ai_axi4_ledger extends uvm_component;
         void'(uvm_config_db#(bit)::get(this, "", "legacy_expect_dma_read_error", legacy_expect_dma_read_error));
     endfunction
 
-    // Bidirectional expected RRESP for a specific beat of an accepted AR burst.
+    // Bidirectional expected RRESP evaluated from frozen AR-time fault policy snapshot.
     protected function automatic bit [1:0] expected_read_resp(
         axi_rd_txn_t txn,
         int unsigned beat_idx
     );
         bit [63:0] beat_addr;
         int unsigned beat_word_lo, beat_word_hi;
-        if (sys_vif == null || !sys_vif.allow_m_axi_error)
+        if (!txn.policy_allow_err)
             return 2'b00;
-        if (sys_vif.inject_read_error_id >= 0) begin
-            if (txn.id == sys_vif.inject_read_error_id[3:0])
-                return sys_vif.inject_read_resp_code;
+        if (txn.policy_err_id >= 0) begin
+            if (txn.id == txn.policy_err_id[3:0])
+                return txn.policy_err_resp;
             return 2'b00;
         end
-        if (sys_vif.inject_read_error_word >= 0) begin
+        if (txn.policy_err_word >= 0) begin
             beat_addr    = txn.addr + (64'(beat_idx) << txn.size);
             beat_word_lo = int'(beat_addr >> 2);
             beat_word_hi = beat_word_lo + ((1 << txn.size) >> 2) - 1;
             if (beat_word_hi < beat_word_lo) beat_word_hi = beat_word_lo;
-            if (sys_vif.inject_read_error_word >= int'(beat_word_lo) &&
-                sys_vif.inject_read_error_word <= int'(beat_word_hi))
-                return sys_vif.inject_read_resp_code;
+            if (txn.policy_err_word >= int'(beat_word_lo) &&
+                txn.policy_err_word <= int'(beat_word_hi))
+                return txn.policy_err_resp;
             return 2'b00;
         end
         return 2'b00;
     endfunction
 
-    // Bidirectional expected BRESP for an accepted AW burst.
+    // Bidirectional expected BRESP evaluated from frozen AW-time fault policy snapshot.
     protected function automatic bit [1:0] expected_write_resp(axi_wr_txn_t txn);
         bit [63:0] end_addr;
         int unsigned wr_word_lo, wr_word_hi;
-        if (sys_vif == null || !sys_vif.allow_m_axi_error)
+        if (!txn.policy_allow_err)
             return 2'b00;
-        if (sys_vif.inject_write_error_word >= 0) begin
+        if (txn.policy_err_word >= 0) begin
             end_addr   = txn.addr + ((64'(txn.len) + 1) << txn.size) - 64'd1;
             wr_word_lo = int'(txn.addr >> 2);
             wr_word_hi = int'(end_addr >> 2);
-            if (sys_vif.inject_write_error_word >= int'(wr_word_lo) &&
-                sys_vif.inject_write_error_word <= int'(wr_word_hi))
-                return sys_vif.inject_write_resp_code;
+            if (txn.policy_err_word >= int'(wr_word_lo) &&
+                txn.policy_err_word <= int'(wr_word_hi))
+                return txn.policy_err_resp;
         end
         return 2'b00;
     endfunction
 
     function void write_ledger_compute(ai_compute_cluster_obs obs);
-        int id;
+        int id, k;
         if (obs.reset_active) begin
             if (!reset_active_prev) begin
                 for (id = 0; id < 16; id++) begin
+                    for (k = 0; k < ar_q[id].size(); k++)
+                        if (ar_q[id][k].fault_token_issued) fault_tokens_cancelled++;
+                    for (k = 0; k < b_q[id].size(); k++)
+                        if (b_q[id][k].fault_token_issued) fault_tokens_cancelled++;
                     reset_dropped_rd += ar_q[id].size();
                     reset_dropped_wr += b_q[id].size();
                     ar_q[id].delete();
@@ -174,8 +193,20 @@ class ai_axi4_ledger extends uvm_component;
                         "AR burst crosses 4KiB boundary: arid=%0d addr=0x%016h end=0x%016h len=%0d size=%0d",
                         tr.id, tr.addr, end_addr, tr.len, tr.size))
                 end
-                rtxn = '{id: tr.id, addr: tr.addr, len: tr.len, size: tr.size,
-                         beats_seen: 0, err_seen: 1'b0};
+                rtxn = '{seq_id: next_rd_seq_id++, id: tr.id, addr: tr.addr,
+                         len: tr.len, size: tr.size, beats_seen: 0, err_seen: 1'b0,
+                         policy_allow_err: (sys_vif != null) ? sys_vif.allow_m_axi_error : 1'b0,
+                         policy_err_id:    (sys_vif != null) ? sys_vif.inject_read_error_id : -1,
+                         policy_err_word:  (sys_vif != null) ? sys_vif.inject_read_error_word : -1,
+                         policy_err_resp:  (sys_vif != null) ? sys_vif.inject_read_resp_code : 2'b00,
+                         fault_token_issued: 1'b0};
+                if (rtxn.policy_allow_err &&
+                    ((rtxn.policy_err_id >= 0 && rtxn.id == rtxn.policy_err_id[3:0]) ||
+                     (rtxn.policy_err_word >= int'(tr.addr >> 2) &&
+                      rtxn.policy_err_word <= int'(end_addr >> 2)))) begin
+                    rtxn.fault_token_issued = 1'b1;
+                    fault_tokens_issued++;
+                end
                 ar_q[tr.id].push_back(rtxn);
                 ar_order_q.push_back(tr.id);
             end
@@ -253,7 +284,17 @@ class ai_axi4_ledger extends uvm_component;
                 wtxn = '{seq_id: next_wr_seq_id++, id: tr.id, addr: tr.addr,
                          len: tr.len, size: tr.size, aw_accepted: 1'b1,
                          w_beats_received: 0, wlast_seen: 1'b0,
-                         data_complete: 1'b0, b_received: 1'b0};
+                         data_complete: 1'b0, b_received: 1'b0,
+                         policy_allow_err: (sys_vif != null) ? sys_vif.allow_m_axi_error : 1'b0,
+                         policy_err_word:  (sys_vif != null) ? sys_vif.inject_write_error_word : -1,
+                         policy_err_resp:  (sys_vif != null) ? sys_vif.inject_write_resp_code : 2'b00,
+                         fault_token_issued: 1'b0};
+                if (wtxn.policy_allow_err &&
+                    wtxn.policy_err_word >= int'(tr.addr >> 2) &&
+                    wtxn.policy_err_word <= int'(end_addr >> 2)) begin
+                    wtxn.fault_token_issued = 1'b1;
+                    fault_tokens_issued++;
+                end
                 if (w_pending_beats_q.size() > 0) begin
                     pending_beats = w_pending_beats_q.pop_front();
                     wtxn.w_beats_received = pending_beats;
@@ -364,14 +405,28 @@ class ai_axi4_ledger extends uvm_component;
                 "Unpaired AW/W traffic at end-of-test: aw_w_q=%0d w_pending=%0d w_cur_beats=%0d",
                 aw_w_q.size(), w_pending_beats_q.size(), w_cur_beats))
         end
+        // Outstanding accounting invariant: Accepted == Completed + Reset-cancelled (Pending==0 at EOT)
+        if (ar_accepted != (rd_completed + reset_dropped_rd)) begin
+            ledger_errors++;
+            `uvm_error("AXI_LEDGER_RD_ACCOUNTING", $sformatf(
+                "Read accounting mismatch: ar_accepted=%0d != rd_completed(%0d) + reset_dropped_rd(%0d)",
+                ar_accepted, rd_completed, reset_dropped_rd))
+        end
+        if (aw_accepted != (wr_completed + reset_dropped_wr)) begin
+            ledger_errors++;
+            `uvm_error("AXI_LEDGER_WR_ACCOUNTING", $sformatf(
+                "Write accounting mismatch: aw_accepted=%0d != wr_completed(%0d) + reset_dropped_wr(%0d)",
+                aw_accepted, wr_completed, reset_dropped_wr))
+        end
     endfunction
 
     function void report_phase(uvm_phase phase);
         super.report_phase(phase);
         `uvm_info("AXI_LEDGER_SUMMARY", $sformatf(
-            "ar=%0d rd_done=%0d ooo_rd=%0d rd_err_beats=%0d aw=%0d wr_done=%0d wr_err=%0d fault_tokens=%0d reset_dropped_rd=%0d reset_dropped_wr=%0d errors=%0d",
+            "ar=%0d rd_done=%0d ooo_rd=%0d rd_err_beats=%0d aw=%0d wr_done=%0d wr_err=%0d fault_tokens=%0d(issued=%0d,cancelled=%0d) reset_dropped_rd=%0d reset_dropped_wr=%0d errors=%0d",
             ar_accepted, rd_completed, rd_ooo_completions, rd_error_beats,
             aw_accepted, wr_completed, wr_error_resps, fault_tokens_consumed,
+            fault_tokens_issued, fault_tokens_cancelled,
             reset_dropped_rd, reset_dropped_wr, ledger_errors), UVM_LOW)
     endfunction
 endclass
