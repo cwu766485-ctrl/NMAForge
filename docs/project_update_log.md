@@ -1,5 +1,28 @@
 # Project update log
 
+## Integration Branch `integration/nmaforge-v1.7` (v1.4 GPT-2/DeiT + v1.6 UVM/Lint/CDC + Port Missing Fixes) — 2026-12-01
+
+Consolidated the two diverged mainlines on `integration/nmaforge-v1.7` (`499ea56f` merge + `0e3946bf` post-merge reconciliation + 7 cherry-picked commits `c100fe98`..`1bfa3e2a` from `integration/port-missing-fixes-20261121`):
+
+- **Merged A-line (`integration/nmaforge-v1.4_gpt2_deit`) + B-line (`integration/nmaforge-v1.6_uvm_platform`)**:
+  - Preserved v1.4 features: 512 KiB SPAD parameterization, `ai_dma_queue_engine.v` (opcode `0x60`), `ai_tensor_sfu_stream.v`, `ENABLE_CNM` (`CAP2[11]`), INT4 DMA expand (`expand_i4`), and Round 38–41 matrix/SFU/KV datapaths.
+  - Preserved v1.6 quality & verification platform: Lint/CDC/RDC convergence, `A10-BUG-008`/`A10-BUG-009` fixes, and the 13-component top-level UVM verification platform.
+  - Resolved all 22 merge conflicts and reconciled post-merge interfaces (`ai_accel_spad_subsystem.v` `resetn` port, `ai_tensor_sfu_core.v` divider/sqrt port cleanup, `tb_ai_accel_smoke.sv` `launch_task_id` mux, `ai_accel_whitebox_bind.sv` `g_cnm` hierarchy + `m_axi_arid`/`m_axi_rid` SVA connections, RAL `CAP2=0x0fff` / 2-bit `CMD_CTRL`, `control_sequences.svh` `CAP2=0x0fff`, `ai_compute_cluster_e2e_seq.svh` VDOT flags `8'hb6`, and `a8_static.prj` `mthresh 65536` for 32768-bit tile caches).
+- **Cherry-picked from `integration/port-missing-fixes-20261121`**:
+  - `daae6b61` (`fix(spad): round-robin Matrix and CNM banked requests`) plus 6 DV/formal commits (`71011f09`, `ce870619`, `a1f2fe21`, `71238c2d`, `b59f47d9`, `09aa698a`).
+  - `docs/status-benchmark-20261123` and `fix/round3-h64-checkpoint-monitor-20261123` remain archived (`archive/*`) and were not merged.
+- **Verification Evidence (VCS / SpyGlass `V-2023.12-SP1`, pre-layout RTL)**:
+  - `make -C dv/subsystem/top_smoke/sim ai_smoke`: **PASS** (`TEST PASS`, 840.32 µs, all GEMV / Fused Tile Forward / CNM perf / Transformer checks PASS).
+  - `make -C dv/subsystem/top_smoke/sim ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: **PASS** (`TEST PASS`, 984.78 µs).
+  - `make -C dv/subsystem/top_smoke/sim ai_cnm_signoff`: **PASS**.
+  - `make -C dv/subsystem/top_smoke/sim ai_spad_arb_comp && ./simv_spad_arb`: **PASS** (`Sustained Matrix/CNM banked-class fairness PASS start=RR_BANKED cycles=24 grants=12/12 max_wait=1`).
+  - `make -C dv/block/control/sim uvm_regress`: **PASS** (`0 WARNING / 0 ERROR / 0 FATAL`).
+  - `make -C dv/block/dma/sim uvm_regress`: **PASS** (`0 WARNING / 0 ERROR / 0 FATAL`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_v17_final_cov`: **`P2_DUT_ONLY_COV_REGRESS_PASS`** (23/23 UVM tests `0/0/0`, 25/25 functional groups hit, `GROUP=93.95%`).
+  - `make -C dv/uvm/sim uvm_xprop` (`-xprop=tmerge`): **PASS** (`0/0/0`, `xz_checks=7694`).
+  - `cd dv/spyglass && ./run_spyglass_a8.sh cdc && ./run_spyglass_a8.sh rdc`: **PASS** (`0 Fatals, 0 Errors, 0 Warnings`).
+  - `cd dv/spyglass && ./run_spyglass_a8.sh lint`: **0 Fatals, 0 Errors, 362 Reported Warnings** (delta vs v1.6's 0 warnings is confined to the 5 v1.4 modules predating v1.5 lint cleanup: `ai_tensor_matrix_core.v` 221, `ai_axi128_dma.v` 98, `ai_tensor_sfu_stream.v` 34, `ai_tensor_sfu_core.v` 5, `ai_dma_queue_engine.v` 3, plus 1 `g_cnm` waiver-path mismatch in `ai_bank_local_controller.v`; tracked for follow-up lint convergence).
+
 ## UVM Platform Deepening Pass: Write Ownership, Auto-Fed Fault Oracle, SPAD Desc/DMA Data Pred, 14/27 Golden Ops, Cross Cov — 2026-12-01
 
 Completed the 5-point deep hardening pass on `integration/nmaforge-v1.6_uvm_platform`
