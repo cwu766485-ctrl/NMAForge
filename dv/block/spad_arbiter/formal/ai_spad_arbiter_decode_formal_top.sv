@@ -12,6 +12,9 @@ module ai_spad_arbiter_decode_formal_top (
     wire [3:0] cnm_ready;
     wire dma_ready;
     wire dma_line_ready;
+    wire rsp_valid;
+    wire [2:0] rsp_client;
+    wire rsp_is_line;
     wire [2:0] request_client;
 
     ai_spad_arbiter dut (
@@ -44,7 +47,8 @@ module ai_spad_arbiter_decode_formal_top (
         .spad_rdata(32'd0), .spad_error(1'b0),
         .spad_parity_error(1'b0), .spad_line_error(1'b0),
         .spad_line_parity_error(4'd0),
-        .rsp_valid(), .rsp_client(), .rsp_is_line(), .request_client(request_client),
+        .rsp_valid(rsp_valid), .rsp_client(rsp_client),
+        .rsp_is_line(rsp_is_line), .request_client(request_client),
         .rsp_rdata(), .rsp_error(), .cnm_rsp_valid()
     );
 
@@ -90,6 +94,71 @@ module ai_spad_arbiter_decode_formal_top (
     ap_response_requires_accept: assert property (
         disable iff (!resetn)
         dut.accept_response |-> dut.accept_valid
+    );
+
+    ap_request_grant_is_onehot: assert property (
+        disable iff (!resetn)
+        $onehot0({desc_ready, cpl_ready, (core_ready || core_line_ready),
+                  banked_ready, (|cnm_ready), (dma_ready || dma_line_ready)})
+    );
+
+    ap_response_owner_matches_accepted_read: assert property (
+        disable iff (!resetn)
+        rsp_valid |-> (rsp_client == $past(dut.accept_client, 2))
+    );
+
+    ap_response_kind_matches_accepted_read: assert property (
+        disable iff (!resetn)
+        rsp_valid |-> (rsp_is_line == $past(dut.accept_is_line, 2))
+    );
+
+    // Fairness is scoped to the three data-plane classes. The shared
+    // banked/CNM class does not promise fairness between its two requesters.
+    as_core_request_held_until_grant: assume property (
+        disable iff (!resetn)
+        ((|req_valid[3:2]) && !(core_ready || core_line_ready)) |=>
+            (|req_valid[3:2])
+    );
+    as_control_plane_does_not_starve_waiting_core: assume property (
+        disable iff (!resetn)
+        ((|req_valid[3:2]) && !(core_ready || core_line_ready)) |=>
+            !(req_valid[0] || req_valid[1])
+    );
+    as_banked_class_request_held_until_grant: assume property (
+        disable iff (!resetn)
+        ((|req_valid[8:4]) && !(banked_ready || (|cnm_ready))) |=>
+            (|req_valid[8:4])
+    );
+    as_control_plane_does_not_starve_waiting_banked_class: assume property (
+        disable iff (!resetn)
+        ((|req_valid[8:4]) && !(banked_ready || (|cnm_ready))) |=>
+            !(req_valid[0] || req_valid[1])
+    );
+    as_dma_request_held_until_grant: assume property (
+        disable iff (!resetn)
+        ((req_valid[9] || req_valid[10]) && !(dma_ready || dma_line_ready)) |=>
+            (req_valid[9] || req_valid[10])
+    );
+    as_control_plane_does_not_starve_waiting_dma: assume property (
+        disable iff (!resetn)
+        ((req_valid[9] || req_valid[10]) && !(dma_ready || dma_line_ready)) |=>
+            !(req_valid[0] || req_valid[1])
+    );
+
+    ap_core_class_bounded_fairness: assert property (
+        disable iff (!resetn)
+        ((|req_valid[3:2]) && !(req_valid[0] || req_valid[1])) |->
+            ##[0:3] (core_ready || core_line_ready)
+    );
+    ap_banked_class_bounded_fairness: assert property (
+        disable iff (!resetn)
+        ((|req_valid[8:4]) && !(req_valid[0] || req_valid[1])) |->
+            ##[0:3] (banked_ready || (|cnm_ready))
+    );
+    ap_dma_class_bounded_fairness: assert property (
+        disable iff (!resetn)
+        ((req_valid[9] || req_valid[10]) && !(req_valid[0] || req_valid[1])) |->
+            ##[0:3] (dma_ready || dma_line_ready)
     );
 
     cp_idle_decode: cover property (

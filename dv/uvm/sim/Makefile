@@ -48,17 +48,24 @@ uvm_p0_vseq_reactive:
 uvm_p1_system_stress:
 	$(MAKE) uvm_run UVM_TEST=ai_p1_system_stress_test
 	@grep -q '\[P1_EXT_CMDQ_WRAP_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 ext CMDQ wrap marker missing"; exit 1; }
+	@grep -q '\[P1_CPLQ_FULL_RECOVERY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 CPLQ full error/retry recovery marker missing"; exit 1; }
 	@grep -q '\[P1_DMA_BOUNDARY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 DMA 4KiB/narrow/OoO marker missing"; exit 1; }
 	@grep -q '\[P1_FAULT_CROSS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 fault x recovery cross marker missing"; exit 1; }
+	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*descriptors=[1-9][0-9]*.*retired=[1-9][0-9]*.*words=[1-9][0-9]*.*tail_checks=[1-9][0-9]*.*duplicate_descriptors=0.*unmatched_completions=0' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 task lifecycle accounting did not close cleanly"; exit 1; }
+	@grep -Eq '\[P1_STRESS_COVERAGE\].*monitor_validated_fault_samples=[1-9][0-9]*.*boundary_samples=[1-9][0-9]*' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: monitor-validated P1 coverage summary missing"; exit 1; }
 	@grep -q '\[P1_SYSTEM_STRESS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 system stress pass marker missing"; exit 1; }
 
 P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
 P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl
 
-# P2 DUT-only coverage closure flow: compiles with -cm_hier dut_only_cov.hier
-# (excluding TB, UVM, DDR model, and whitebox bind probes) and merges across
-# RAL, P0 reactive, P1 multi-seed system stress, mixed-precision E2E, external
-# macro E2E, and real-top 7-engine Compute Cluster E2E.
+# P2 aggregate DUT-code / functional-coverage flow: compiles with -cm_hier dut_only_cov.hier
+# (excluding TB, UVM, DDR model, and whitebox bind probes), merges across RAL,
+# P0 reactive, P1 multi-seed system stress, full 16-seed mixed-precision E2E
+# stall sweep, external macro E2E, and real-top 7-engine Compute Cluster E2E,
+# filters URG with -hier dut_only_cov.hier and -elfile dut_cov_waivers.el
+# (-excl_strict), and fails on any wholly unhit functional group. Coverage
+# percentages remain evidence for review and are not treated as closure by
+# this aggregate target.
 uvm_p2_dut_cov_regress:
 	@set -e; out='$(P2_DUT_COV_OUT)'; mkdir -p "$$out/csrc"; \
 	$(VCS_UVM) -cm $(P2_DUT_COV_METRICS) -cm_hier dut_only_cov.hier \
@@ -77,13 +84,21 @@ uvm_p2_dut_cov_regress:
 	run_one p0_reactive ai_p0_vseq_reactive_test ""; \
 	run_one p1_stress_s1 ai_p1_system_stress_test "+ntb_random_seed=20261130 +P1_STRESS_ROUNDS=6"; \
 	run_one p1_stress_s2 ai_p1_system_stress_test "+ntb_random_seed=20261201 +P1_STRESS_ROUNDS=6"; \
-	run_one mixed_e2e ai_mixed_precision_ddr_e2e_test "+ntb_random_seed=20261014"; \
+	run=0; for seed in $(MIXED_E2E_COV_SEEDS); do \
+		order=$$((run % 6)); fp16_k=$$((run / 4 + 1)); bf16_k=$$((run % 4 + 1)); \
+		run_one "mixed_e2e_$$seed" ai_mixed_precision_ddr_e2e_test \
+			"+MIXED_E2E_SEED=$$seed +MIXED_E2E_ORDER=$$order +MIXED_E2E_LAYOUT=$$order +MIXED_E2E_FP16_K=$$fp16_k +MIXED_E2E_BF16_K=$$bf16_k +MIXED_E2E_AXI_STALLS=1 +MIXED_E2E_AXI_TXN_JITTER=1 +MIXED_E2E_AR_GAP=$$((run % 4)) +MIXED_E2E_AW_GAP=$$(((run / 4) % 4)) +ntb_random_seed=$$seed"; \
+		run=$$((run + 1)); \
+	done; \
 	run_one macro_e2e ai_external_macro_ddr_e2e_test ""; \
 	run_one cluster_e2e ai_compute_cluster_e2e_test "+COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025"; \
-	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs -elfile dut_cov_waivers.el \
+	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs \
+		-hier dut_only_cov.hier -elfile dut_cov_waivers.el -excl_strict \
 		-format text -report "$$out/urg_dut_only" -log "$$out/urg_dut_only.log"; \
 	cat "$$out/urg_dut_only/dashboard.txt"; \
-	echo "P2_DUT_ONLY_COV_REGRESS_PASS: artifacts=$$out"
+	cat "$$out/urg_dut_only/groups.txt"; \
+	awk '/^SCORE[[:space:]]+INSTANCES/ {in_tbl=1; next} in_tbl && NF>0 && $$1 ~ /^[0-9]+[.][0-9]+$$/ { if (($$1 + 0) <= 0) { printf("ERROR: unhit covergroup: %s\n", $$0); exit 1 }; count++ } END { if (count == 0) exit 1 }' "$$out/urg_dut_only/groups.txt"; \
+	echo "P2_DUT_ONLY_COV_REGRESS_PASS: no_unhit_functional_groups artifacts=$$out"
 
 uvm_mixed_precision_ddr_e2e:
 	$(MAKE) uvm_run UVM_TEST=ai_mixed_precision_ddr_e2e_test
@@ -137,6 +152,7 @@ uvm_compute_cluster_regress: uvm_compute_cluster_compile
 		grep -q '\[CLUSTER_RANDOM_FAULT_CROSS_PASS\].*parity cases=14/14' "$$log" || { echo "ERROR: randomized Matrix/CNM/INT8/BF16 parity cross missing in $$log"; exit 1; }; \
 		test "$$(grep -c ' \[CLUSTER_FAULT_CASE_PASS\] case=' "$$log")" -eq 14 || { echo "ERROR: expected all 14 parity fault cases in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_SCOREBOARD\].*reset_dropped=[1-9][0-9]*' "$$log" || { echo "ERROR: reset did not discard a tracked in-flight SPAD response"; exit 1; }; \
+		grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*descriptors=[1-9][0-9]*.*launches=[1-9][0-9]*.*retired=[1-9][0-9]*.*words=[1-9][0-9]*.*tail_checks=[1-9][0-9]*.*duplicate_descriptors=0.*unmatched_completions=0' "$$log" || { echo "ERROR: task lifecycle scoreboard did not observe valid exactly-once completion retirement in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_COVERAGE\]' "$$log" || { echo "ERROR: compute-cluster coverage report missing in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_COVERAGE\].*focused_compute_cg_applicable=100\.0%.*cpl_read:0[(]N/A[)]' "$$log" || { echo "ERROR: applicable compute testpoint coverage is not 100% or completion-read N/A disposition is missing in $$log"; exit 1; }; \
 		! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$$log" || { echo "ERROR: UVM warning/error/fatal count is nonzero in $$log"; exit 1; }; \
@@ -150,13 +166,15 @@ uvm_compute_cluster_regress: uvm_compute_cluster_compile
 # observation copy. Lifecycle mutations run against all seven engine bits.
 uvm_compute_cluster_mutation: uvm_compute_cluster_compile
 	@set -e; out='$(COMPUTE_CLUSTER_MUTATION_OUT)'; mkdir -p "$$out"; \
-	for mutation in address data owner wstrb; do \
+	for mutation in address data owner wstrb completion_owner completion_data; do \
 	  log="$$out/$${mutation}.log"; db="$$out/$${mutation}.vdb"; \
 	  case "$$mutation" in \
 	    address) expected_checker=matrix_request_address ;; \
 	    data) expected_checker=memory_data ;; \
 	    owner) expected_checker=response_owner_route ;; \
 	    wstrb) expected_checker=matrix_write_mask ;; \
+	    completion_owner) expected_checker=task_completion_owner ;; \
+	    completion_data) expected_checker=task_completion_word ;; \
 	  esac; \
 	  "$(COMPUTE_CLUSTER_UVM_OUT)/simv_uvm" +UVM_TESTNAME=ai_compute_cluster_e2e_test \
 	    +COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025 +CL_MUTATION=$$mutation \
@@ -179,7 +197,7 @@ uvm_compute_cluster_mutation: uvm_compute_cluster_compile
 	    echo "CLUSTER_MUTATION_PASS: mutation=$$mutation engine=$$engine log=$$log"; \
 	  done; \
 	done; \
-	echo "COMPUTE_CLUSTER_MUTATION_CAMPAIGN_PASS: address data owner wstrb plus done/missing_done/duplicate_done on all seven engines (25/25); expected checker verified per mutation; artifacts=$$out"
+		echo "COMPUTE_CLUSTER_MUTATION_CAMPAIGN_PASS: address data owner wstrb completion_owner completion_data plus done/missing_done/duplicate_done on all seven engine bits (27/27); expected checker verified per mutation; artifacts=$$out"
 
 # Opt-in AXI address/data/response gaps are seeded per vector plan and sampled
 # per transaction. The focused target requires configuration and stall markers.

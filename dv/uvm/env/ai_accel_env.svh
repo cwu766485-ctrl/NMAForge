@@ -52,6 +52,9 @@ class ai_accel_env extends uvm_env;
         axi4_agent.monitor.ap.connect(axi4_cov.analysis_export);
         compute_monitor.ap.connect(compute_scoreboard.analysis_export);
         compute_monitor.ap.connect(compute_coverage.analysis_export);
+        axil_agent.monitor.ap.connect(stress_cov.axil_imp);
+        axi4_agent.monitor.ap.connect(stress_cov.axi4_imp);
+        compute_monitor.ap.connect(stress_cov.compute_imp);
 
         // Connect RAL frontdoor + explicit predictor
         reg_model.axil_map.set_sequencer(axil_agent.sequencer, reg_adapter);

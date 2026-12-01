@@ -15,9 +15,9 @@ completion-ownership:
 	$(MAKE) --no-print-directory check OUT="$(OUT)"
 
 check:
-	@grep -Fq -- "- # proven       : 7" "$(FORMAL_LOG)" || \
+	@grep -Fq -- "- # proven       : 10" "$(FORMAL_LOG)" || \
 		{ echo "CP completion ownership proof gate failed; inspect $(FORMAL_LOG)"; exit 1; }
-	@grep -Fq -- "- # non_vacuous  : 7" "$(FORMAL_LOG)" || \
+	@grep -Fq -- "- # non_vacuous  : 10" "$(FORMAL_LOG)" || \
 		{ echo "CP completion ownership vacuity gate failed; inspect $(FORMAL_LOG)"; exit 1; }
 	@grep -Fq -- "- # covered      : 3" "$(FORMAL_LOG)" || \
 		{ echo "CP completion ownership cover gate failed; inspect $(FORMAL_LOG)"; exit 1; }

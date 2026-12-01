@@ -23,6 +23,7 @@ package ai_accel_uvm_types_pkg;
     localparam bit [31:0] CIMFORGE_REG_WATCHDOG     = 32'h0000_00a8;
     localparam bit [31:0] CIMFORGE_REG_CMDQ_TAIL    = 32'h0000_00c8;
     localparam bit [31:0] CIMFORGE_REG_CPLQ_HEAD    = 32'h0000_00cc;
+    localparam bit [31:0] CIMFORGE_REG_QUEUE_STATUS = 32'h0000_00d0;
     localparam bit [31:0] CIMFORGE_REG_DMA_CTRL     = 32'h0000_00b0;
     localparam bit [31:0] CIMFORGE_REG_DMA_STATUS   = 32'h0000_00b4;
     localparam bit [31:0] CIMFORGE_REG_DMA_EXT_ADDR = 32'h0000_00b8;

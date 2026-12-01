@@ -7,6 +7,8 @@ class ai_compute_cluster_monitor extends uvm_component;
     bit [6:0] missing_done_pending;
     bit [6:0] duplicate_done_pending;
     int mutation_engine;
+    bit cplq_tail_seen;
+    bit [31:0] last_cplq_tail;
 
     function new(string name, uvm_component parent);
         super.new(name, parent);
@@ -22,6 +24,8 @@ class ai_compute_cluster_monitor extends uvm_component;
         missing_done_pending = '0;
         duplicate_done_pending = '0;
         mutation_engine = 0;
+        cplq_tail_seen = 1'b0;
+        last_cplq_tail = '0;
         void'($value$plusargs("CL_MUTATION=%s", mutation_kind));
         void'($value$plusargs("CL_MUTATION_ENGINE=%d", mutation_engine));
     endfunction
@@ -31,13 +35,22 @@ class ai_compute_cluster_monitor extends uvm_component;
         int lane;
         bit flush_missing_done;
         bit [6:0] sampled_engine_done;
+        bit cplq_tail_changed;
         forever begin
             @(posedge vif.aclk);
             flush_missing_done = (missing_done_pending != 0);
             sampled_engine_done = vif.engine_done;
+            cplq_tail_changed = !cplq_tail_seen ||
+                                (vif.cplq_tail !== last_cplq_tail);
+            if (cplq_tail_changed) begin
+                last_cplq_tail = vif.cplq_tail;
+                cplq_tail_seen = 1'b1;
+            end
             if (!vif.aresetn || vif.host_valid || vif.selected_spad_valid ||
                 vif.selected_line_valid || vif.selected_banked_valid ||
                 (|vif.selected_cnm_valid) || vif.launch_valid || (|vif.engine_busy) ||
+                vif.cpl_valid || vif.descriptor_done || vif.completion_start ||
+                vif.completion_done || cplq_tail_changed ||
                 (|vif.engine_done) || (|vif.engine_req_valid) ||
                 vif.core_spad_valid || vif.banked_valid ||
                 (|vif.cnm_valid) || vif.rsp_valid || vif.matrix_rsp_valid ||
@@ -49,6 +62,23 @@ class ai_compute_cluster_monitor extends uvm_component;
                 obs.core_busy = vif.core_busy;
                 obs.launch_valid = vif.launch_valid;
                 obs.launch_op = vif.launch_op;
+                obs.descriptor_done = vif.descriptor_done;
+                obs.descriptor_error = vif.descriptor_error;
+                obs.macro_child_fetch = vif.macro_child_fetch;
+                obs.legacy_queue_active = vif.legacy_queue_active;
+                obs.descriptor_op = vif.descriptor_op;
+                obs.descriptor_task_id = vif.descriptor_task_id;
+                obs.completion_start = vif.completion_start;
+                obs.completion_done = vif.completion_done;
+                obs.completion_base = vif.completion_base;
+                obs.completion_index = vif.completion_index;
+                obs.completion_task_id = vif.completion_task_id;
+                obs.completion_status = vif.completion_status;
+                obs.completion_error_code = vif.completion_error_code;
+                obs.completion_result = vif.completion_result;
+                obs.completion_elements = vif.completion_elements;
+                obs.cplq_size = vif.cplq_size;
+                obs.cplq_tail = vif.cplq_tail;
                 obs.engine_busy = vif.engine_busy;
                 obs.engine_done = vif.engine_done;
                 obs.engine_error = vif.engine_error;
@@ -126,6 +156,17 @@ class ai_compute_cluster_monitor extends uvm_component;
                         "wstrb": if (obs.selected_line_valid && obs.selected_line_ready &&
                                      obs.selected_line_write && obs.request_client == 3'd2) begin
                             obs.selected_line_wstrb[0] = ~obs.selected_line_wstrb[0];
+                            mutation_injected = 1'b1;
+                        end
+                        "completion_owner": if (obs.completion_start) begin
+                            obs.completion_task_id = obs.completion_task_id ^ 16'h0001;
+                            mutation_injected = 1'b1;
+                        end
+                        "completion_data": if (obs.request_client == 3'd1 &&
+                                               obs.selected_spad_valid &&
+                                               obs.selected_spad_ready &&
+                                               obs.selected_spad_write) begin
+                            obs.selected_spad_wdata = obs.selected_spad_wdata ^ 32'd1;
                             mutation_injected = 1'b1;
                         end
                         "done": if ((obs.engine_busy == 7'd0) &&

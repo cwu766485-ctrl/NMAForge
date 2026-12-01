@@ -14,9 +14,9 @@ decode-invariants:
 	$(MAKE) --no-print-directory check OUT="$(OUT)"
 
 check:
-	@grep -Fq -- "- # proven       : 8" "$(FORMAL_LOG)" || \
+	@grep -Fq -- "- # proven       : 14" "$(FORMAL_LOG)" || \
 		{ echo "SPAD arbiter invariant proof gate failed; inspect $(FORMAL_LOG)"; exit 1; }
-	@grep -Fq -- "- # non_vacuous  : 8" "$(FORMAL_LOG)" || \
+	@grep -Fq -- "- # non_vacuous  : 13" "$(FORMAL_LOG)" || \
 		{ echo "SPAD arbiter invariant vacuity gate failed; inspect $(FORMAL_LOG)"; exit 1; }
 	@grep -Fq -- "- # covered      : 5" "$(FORMAL_LOG)" || \
 		{ echo "SPAD arbiter invariant cover gate failed; inspect $(FORMAL_LOG)"; exit 1; }

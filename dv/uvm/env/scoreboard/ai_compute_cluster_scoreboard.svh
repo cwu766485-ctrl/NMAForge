@@ -15,6 +15,14 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         bit is_line;
     } pending_memory_read_t;
 
+    typedef struct packed {
+        bit [15:0] task_id;
+        bit [7:0] opcode;
+        bit task_id_valid;
+        bit launch_seen;
+        int unsigned issue_sequence;
+    } task_lifecycle_t;
+
     // The model is byte addressed so host byte strobes and 128-bit line
     // strobes are represented exactly. A request snapshots expected data at
     // acceptance, before later writes can alter the reference image.
@@ -50,6 +58,30 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned memory_epoch;
     int unsigned stale_epoch_responses;
     int unsigned invalid_engine_done;
+    int unsigned task_descriptors_seen;
+    int unsigned task_launches_seen;
+    int unsigned task_completions_started;
+    int unsigned task_completions_retired;
+    int unsigned task_completion_word_writes;
+    int unsigned task_duplicate_descriptors;
+    int unsigned task_unmatched_completions;
+    int unsigned task_resets_abandoned;
+    int unsigned task_partial_completions_reset;
+    int unsigned task_tail_checks_reset;
+    int unsigned task_epoch;
+    int unsigned task_issue_sequence;
+    int unsigned task_tail_commit_checks;
+    task_lifecycle_t task_queue[$];
+    bit completion_record_active;
+    bit completion_tail_check_pending;
+    bit [31:0] completion_expected_addr;
+    bit [31:0] completion_tail_at_start;
+    bit [31:0] completion_expected_tail;
+    bit [31:0] completion_tail_queue_size;
+    bit [31:0] completion_expected_words[0:3];
+    int unsigned completion_word_index;
+    int unsigned completion_tail_wait_cycles;
+    int unsigned active_completion_issue_sequence;
     bit [6:0] active_engine_seen;
     bit reset_active_previous;
     string mutation_kind;
@@ -82,6 +114,195 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             mutation_caught = 1'b1;
             `uvm_info("CLUSTER_MUTATION_CAUGHT", $sformatf(
                 "mutation=%s checker=%s", mutation_kind, checker_name), UVM_LOW)
+        end
+    endfunction
+
+    function automatic bit opcode_is_macro(input bit [7:0] opcode);
+        return opcode inside {8'h40, 8'h41, 8'h42};
+    endfunction
+
+    function automatic bit [31:0] ring_next(
+        input bit [31:0] pointer,
+        input bit [31:0] queue_size
+    );
+        if (queue_size == 0) return pointer + 1;
+        return (pointer >= queue_size - 1) ? 32'd0 : pointer + 1;
+    endfunction
+
+    function void capture_task_descriptor(ai_compute_cluster_obs obs);
+        task_lifecycle_t item;
+        int index;
+        if (!obs.descriptor_done || obs.macro_child_fetch || obs.cplq_size == 0)
+            return;
+        if (opcode_is_macro(obs.descriptor_op) && !obs.legacy_queue_active)
+            return;
+
+        item = '0;
+        item.task_id = obs.descriptor_task_id;
+        item.opcode = obs.descriptor_op;
+        item.task_id_valid = !obs.descriptor_error;
+        item.issue_sequence = task_issue_sequence++;
+        foreach (task_queue[index]) begin
+            if (item.task_id_valid && task_queue[index].task_id_valid &&
+                task_queue[index].task_id == item.task_id) begin
+                task_duplicate_descriptors++;
+                note_mutation_caught("task_duplicate_descriptor");
+                `uvm_error("TASK_DUPLICATE_DESCRIPTOR", $sformatf(
+                    "epoch=%0d task_id=0x%04h issue_sequence=%0d already outstanding at sequence=%0d",
+                    task_epoch, item.task_id, item.issue_sequence,
+                    task_queue[index].issue_sequence))
+            end
+        end
+        task_queue.push_back(item);
+        task_descriptors_seen++;
+    endfunction
+
+    function void match_task_launch(ai_compute_cluster_obs obs);
+        int index;
+        if (!obs.launch_valid) return;
+        foreach (task_queue[index]) begin
+            if (!task_queue[index].launch_seen &&
+                !opcode_is_macro(task_queue[index].opcode) &&
+                task_queue[index].opcode == obs.launch_op) begin
+                task_queue[index].launch_seen = 1'b1;
+                task_launches_seen++;
+                return;
+            end
+        end
+    endfunction
+
+    function void start_task_completion(ai_compute_cluster_obs obs);
+        task_lifecycle_t item;
+        if (!obs.completion_start) return;
+        if (completion_record_active) begin
+            `uvm_error("TASK_COMPLETION_OVERLAP", $sformatf(
+                "new completion task_id=0x%04h started before issue_sequence=%0d committed",
+                obs.completion_task_id, active_completion_issue_sequence))
+            return;
+        end
+        if (task_queue.size() == 0) begin
+            task_unmatched_completions++;
+            `uvm_error("TASK_UNMATCHED_COMPLETION", $sformatf(
+                "epoch=%0d completion task_id=0x%04h has no fetched descriptor",
+                task_epoch, obs.completion_task_id))
+            return;
+        end
+
+        item = task_queue[0];
+        if (item.task_id_valid && item.task_id != obs.completion_task_id) begin
+            note_mutation_caught("task_completion_owner");
+            `uvm_error("TASK_COMPLETION_OWNER", $sformatf(
+                "epoch=%0d issue_sequence=%0d descriptor task_id=0x%04h completion task_id=0x%04h",
+                task_epoch, item.issue_sequence, item.task_id, obs.completion_task_id))
+        end
+        if (obs.completion_error_code == 0 && !opcode_is_macro(item.opcode) &&
+            !item.launch_seen) begin
+            note_mutation_caught("task_completion_without_launch");
+            `uvm_error("TASK_COMPLETION_WITHOUT_LAUNCH", $sformatf(
+                "successful task_id=0x%04h opcode=0x%02h has no observed engine launch",
+                obs.completion_task_id, item.opcode))
+        end
+
+        completion_record_active = 1'b1;
+        completion_word_index = 0;
+        active_completion_issue_sequence = item.issue_sequence;
+        completion_expected_addr = obs.completion_base + (obs.completion_index << 4);
+        completion_tail_at_start = obs.cplq_tail;
+        completion_tail_queue_size = obs.cplq_size;
+        completion_expected_words[0] = {16'd0, obs.completion_task_id};
+        completion_expected_words[1] = {24'd0, obs.completion_error_code,
+                                        obs.completion_status};
+        completion_expected_words[2] = obs.completion_result;
+        completion_expected_words[3] = obs.completion_elements;
+        task_completions_started++;
+    endfunction
+
+    function void accept_task_completion_word(ai_compute_cluster_obs obs);
+        bit [31:0] expected_addr;
+        if (!(obs.request_client == 3'd1 && obs.selected_spad_valid &&
+              obs.selected_spad_write && obs.selected_spad_ready))
+            return;
+        if (!completion_record_active) begin
+            `uvm_error("TASK_ORPHAN_COMPLETION_WRITE", $sformatf(
+                "completion client write has no active record addr=0x%08h data=0x%08h",
+                obs.selected_spad_addr, obs.selected_spad_wdata))
+            return;
+        end
+        if (completion_word_index >= 4) begin
+            `uvm_error("TASK_COMPLETION_EXTRA_WORD", $sformatf(
+                "completion issue_sequence=%0d wrote more than four words",
+                active_completion_issue_sequence))
+            return;
+        end
+
+        expected_addr = completion_expected_addr + (completion_word_index * 4);
+        if (obs.selected_spad_addr !== expected_addr ||
+            obs.selected_spad_wdata !== completion_expected_words[completion_word_index]) begin
+            note_mutation_caught("task_completion_word");
+            `uvm_error("TASK_COMPLETION_WORD", $sformatf(
+                "issue_sequence=%0d word=%0d expected addr/data=0x%08h/0x%08h actual=0x%08h/0x%08h",
+                active_completion_issue_sequence, completion_word_index,
+                expected_addr, completion_expected_words[completion_word_index],
+                obs.selected_spad_addr, obs.selected_spad_wdata))
+        end
+        if (obs.cplq_tail != completion_tail_at_start) begin
+            note_mutation_caught("task_completion_early_tail");
+            `uvm_error("TASK_COMPLETION_EARLY_TAIL", $sformatf(
+                "CPLQ_TAIL changed before all four completion words issue_sequence=%0d start=%0d current=%0d",
+                active_completion_issue_sequence, completion_tail_at_start,
+                obs.cplq_tail))
+        end
+        completion_word_index++;
+        task_completion_word_writes++;
+    endfunction
+
+    function void finish_task_completion(ai_compute_cluster_obs obs);
+        task_lifecycle_t item;
+        if (!obs.completion_done) return;
+        if (!completion_record_active) begin
+            `uvm_error("TASK_COMPLETION_DONE_ORPHAN", "completion writer done without an active task record")
+            return;
+        end
+        if (completion_word_index != 4)
+            `uvm_error("TASK_COMPLETION_WORD_COUNT", $sformatf(
+                "issue_sequence=%0d completion writer done after %0d accepted words",
+                active_completion_issue_sequence, completion_word_index))
+        if (task_queue.size() == 0) begin
+            `uvm_error("TASK_RETIRE_EMPTY", "completion writer retired with an empty task queue")
+        end else begin
+            item = task_queue.pop_front();
+            if (item.issue_sequence != active_completion_issue_sequence)
+                `uvm_error("TASK_RETIRE_ORDER", $sformatf(
+                    "completion issue_sequence=%0d retired queue head=%0d",
+                    active_completion_issue_sequence, item.issue_sequence))
+        end
+        completion_record_active = 1'b0;
+        task_completions_retired++;
+        completion_expected_tail = ring_next(completion_tail_at_start,
+                                              completion_tail_queue_size);
+        completion_tail_wait_cycles = 0;
+        completion_tail_check_pending = 1'b1;
+    endfunction
+
+    function void check_task_tail_commit(ai_compute_cluster_obs obs);
+        if (!completion_tail_check_pending) return;
+        if (obs.cplq_tail == completion_expected_tail) begin
+            completion_tail_check_pending = 1'b0;
+            task_tail_commit_checks++;
+        end else if (obs.cplq_tail != completion_tail_at_start) begin
+            note_mutation_caught("task_completion_tail");
+            `uvm_error("TASK_COMPLETION_TAIL", $sformatf(
+                "expected CPLQ_TAIL=%0d after four writes, observed=%0d",
+                completion_expected_tail, obs.cplq_tail))
+            completion_tail_check_pending = 1'b0;
+        end else begin
+            completion_tail_wait_cycles++;
+            if (completion_tail_wait_cycles > 3) begin
+                `uvm_error("TASK_COMPLETION_TAIL_STUCK", $sformatf(
+                    "CPLQ_TAIL did not advance to %0d after completion commit",
+                    completion_expected_tail))
+                completion_tail_check_pending = 1'b0;
+            end
         end
     endfunction
 
@@ -221,8 +442,17 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         observations++;
         if (obs.reset_active) begin
             if (!reset_active_previous) memory_epoch++;
+            if (!reset_active_previous) task_epoch++;
             reset_active_previous = 1'b1;
             active_engine_seen = 7'd0;
+            task_resets_abandoned += task_queue.size();
+            if (completion_record_active && completion_word_index < 4)
+                task_partial_completions_reset++;
+            if (completion_tail_check_pending)
+                task_tail_checks_reset++;
+            task_queue.delete();
+            completion_record_active = 1'b0;
+            completion_tail_check_pending = 1'b0;
             for (client = 0; client < 6; client++) begin
                 if (pending_reads[client] != 0)
                     reset_dropped_reads += pending_reads[client];
@@ -236,6 +466,13 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             return;
         end
         reset_active_previous = 1'b0;
+
+        capture_task_descriptor(obs);
+        match_task_launch(obs);
+        start_task_completion(obs);
+        accept_task_completion_word(obs);
+        finish_task_completion(obs);
+        check_task_tail_commit(obs);
 
         invalid_done_mask = obs.engine_done & ~(active_engine_seen | obs.engine_busy);
         if (invalid_done_mask != 0) begin
@@ -257,7 +494,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             active_engine_seen &= ~missing_done_mask;
         end
         active_engine_seen |= obs.engine_busy;
-        active_engine_seen &= ~(obs.engine_done | obs.engine_error);
+        active_engine_seen &= ~(obs.engine_done | (obs.engine_error & ~obs.engine_busy));
         if (obs.multi_engine_abort) active_engine_seen = 7'd0;
 
         if (obs.core_busy !== (|obs.engine_busy))
@@ -471,6 +708,21 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (pending_cnm_lane_reads[lane].size() != 0)
                 `uvm_error("CLUSTER_MEMORY_DRAIN", $sformatf("CNM lane=%0d has %0d memory snapshots at test end", lane, pending_cnm_lane_reads[lane].size()))
         end
+        if (completion_record_active)
+            `uvm_error("TASK_COMPLETION_DRAIN", $sformatf(
+                "task issue_sequence=%0d ended with %0d/4 completion words accepted",
+                active_completion_issue_sequence, completion_word_index))
+        if (completion_tail_check_pending)
+            `uvm_error("TASK_COMPLETION_TAIL_DRAIN", $sformatf(
+                "CPLQ_TAIL commit check pending expected=%0d", completion_expected_tail))
+        if (task_queue.size() != 0)
+            `uvm_error("TASK_LIFECYCLE_DRAIN", $sformatf(
+                "epoch=%0d has %0d fetched tasks without committed completion",
+                task_epoch, task_queue.size()))
+        if (task_descriptors_seen != task_completions_retired + task_resets_abandoned)
+            `uvm_error("TASK_LIFECYCLE_COUNT", $sformatf(
+                "descriptors=%0d retired=%0d reset_abandoned=%0d",
+                task_descriptors_seen, task_completions_retired, task_resets_abandoned))
         if (require_memory_traffic && memory_data_checks == 0)
             `uvm_error("CLUSTER_MEMORY_EMPTY", "memory scoreboard did not compare any returned words")
         if (memory_data_mismatches != 0 || memory_unknown_reads != 0)
@@ -497,5 +749,13 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             cnm_lane_responses[0], cnm_lane_responses[1], cnm_lane_responses[2], cnm_lane_responses[3],
             pending_reads[0], pending_reads[1], pending_reads[2],
             pending_reads[3], pending_reads[4], pending_reads[5]), UVM_LOW)
+        `uvm_info("CLUSTER_TASK_LIFECYCLE", $sformatf(
+            "epoch=%0d descriptors=%0d launches=%0d completion_starts=%0d retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
+            task_epoch, task_descriptors_seen, task_launches_seen,
+            task_completions_started, task_completions_retired,
+            task_completion_word_writes, task_resets_abandoned,
+            task_partial_completions_reset, task_tail_commit_checks,
+            task_tail_checks_reset, task_duplicate_descriptors,
+            task_unmatched_completions), UVM_LOW)
     endfunction
 endclass

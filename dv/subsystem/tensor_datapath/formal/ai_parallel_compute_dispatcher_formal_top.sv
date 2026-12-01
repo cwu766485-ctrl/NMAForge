@@ -110,9 +110,9 @@ module ai_parallel_compute_dispatcher_formal_top (
             if (launch_valid)
                 engine_busy_r[engine_for_op(launch_op)] <= 1'b1;
 
-            if (completion_start)
+            if (completion_start) begin
                 completion_active_r <= 1'b1;
-            else if (completion_active_r)
+            end else if (completion_active_r)
                 completion_active_r <= 1'b0;
         end
     end
@@ -164,6 +164,17 @@ module ai_parallel_compute_dispatcher_formal_top (
     ap_launch_belongs_to_active_slot: assert property (
         @(posedge clk) disable iff (!resetn)
         launch_valid |-> dispatcher.engine_active_r[engine_for_op(launch_op)]);
+    ap_launch_accept_is_one_to_one: assert property (
+        @(posedge clk) disable iff (!resetn)
+        dispatcher.accept_desc_fire |=> launch_valid);
+    ap_launch_has_single_accepted_source: assert property (
+        @(posedge clk) disable iff (!resetn)
+        launch_valid |-> $past(dispatcher.accept_desc_fire));
+    ap_launch_task_id_matches_engine_slot: assert property (
+        @(posedge clk) disable iff (!resetn)
+        launch_valid |-> (launch_task_id ==
+            dispatcher.fifo_task_id_r[
+                dispatcher.engine_fifo_slot_r[engine_for_op(launch_op)]]));
     ap_completion_payload_matches_retirement_head: assert property (
         @(posedge clk) disable iff (!resetn)
         completion_start |-> (completion_task_id ==
@@ -177,6 +188,38 @@ module ai_parallel_compute_dispatcher_formal_top (
     ap_abort_drains_bounded: assert property (
         @(posedge clk) disable iff (!resetn)
         (abort && dispatcher_busy) |-> ##[1:40] !dispatcher_busy);
+    ap_same_engine_mutual_exclusion: assert property (
+        @(posedge clk) disable iff (!resetn)
+        launch_valid |-> !engine_busy_r[engine_for_op(launch_op)]);
+    ap_completion_start_has_single_retire_issue: assert property (
+        @(posedge clk) disable iff (!resetn)
+        completion_start |-> $past(dispatcher.retire_start_cpl));
+    ap_abort_drains_all_engines_idle: assert property (
+        @(posedge clk) disable iff (!resetn)
+        ($past(dispatcher_busy) && !dispatcher_busy && $past(dispatcher.aborting_r)) |->
+            (engine_busy_r == 7'd0 && !completion_active_r));
+    ap_fifo_count_within_capacity: assert property (
+        @(posedge clk) disable iff (!resetn)
+        dispatcher.fifo_count_r <= 4'd8);
+    ap_fifo_enqueue_has_capacity: assert property (
+        @(posedge clk) disable iff (!resetn)
+        (dispatcher.enqueue_from_fetch || dispatcher.enqueue_from_decode) |->
+            (dispatcher.fifo_count_r < 4'd8));
+    ap_fifo_dequeue_has_entry: assert property (
+        @(posedge clk) disable iff (!resetn)
+        dispatcher.dequeue_fire |-> (dispatcher.fifo_count_r != 4'd0));
+    ap_completion_start_owns_head_until_done: assert property (
+        @(posedge clk) disable iff (!resetn)
+        completion_start |->
+            (dispatcher.retire_wait_r &&
+             completion_task_id == dispatcher.fifo_task_id_r[dispatcher.fifo_head_r]));
+    ap_cplq_tail_advance_requires_completion_done: assert property (
+        @(posedge clk) disable iff (!resetn)
+        (cplq_tail != $past(cplq_tail)) |-> $past(dispatcher.retire_complete_cpl));
+    ap_abort_has_error_priority_over_decode_errors: assert property (
+        @(posedge clk) disable iff (!resetn)
+        (dispatcher.issue_state_r == 2'd2 && (abort || dispatcher.aborting_r) &&
+         dispatcher.can_enqueue) |-> (dispatcher.enqueue_err_code == 4'd3));
 
     cp_pair_0_1: cover property (@(posedge clk) disable iff (!resetn) engine_busy_r[0] && engine_busy_r[1]);
     cp_pair_0_2: cover property (@(posedge clk) disable iff (!resetn) engine_busy_r[0] && engine_busy_r[2]);

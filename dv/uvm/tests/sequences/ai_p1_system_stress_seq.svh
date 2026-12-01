@@ -149,11 +149,11 @@ class ai_p1_system_stress_seq extends uvm_sequence;
 
     task body();
         uvm_status_e   st;
-        uvm_reg_data_t val, cpl_tail, q_status;
-        bit [31:0]     spad_rd, ddr_val;
+        uvm_reg_data_t val, cpl_tail, cmd_head, q_status;
+        bit [31:0]     spad_rd, ddr_val, expected_task_id;
         int            ooo_swaps;
         bit            err_seen, irq_seen;
-        int unsigned   i, r;
+        int unsigned   i, r, slot, next_ptr;
 
         localparam int unsigned DDR_CMDQ_WORD   = 128;  // 0x0200
         localparam bit [31:0]   DDR_CMDQ_ADDR   = 32'h0000_0200;
@@ -182,7 +182,6 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         axil_rd(CIMFORGE_SPAD_BASE + SPAD_A_ADDR, spad_rd);
         if (spad_rd !== 32'h0403_0201)
             `uvm_error("P1_PARTIAL_WSTRB", $sformatf("Partial WSTRB SPAD mismatch: got=0x%08x exp=0x04030201", spad_rd))
-        if (stress_cov != null) stress_cov.sample_boundary(.partial_wstrb(1'b1));
 
         // Prepare operands for INT8 VDOT (0x10), CNM Banked VDOT (0x20, 4 groups = 16 words),
         // and FP16 Dot (0x51, up to 128 elements = 64 words) so SPAD scoreboard has 0 unknown reads.
@@ -226,33 +225,102 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         if (!q_status[2])
             `uvm_error("P1_CPLQ_FULL", $sformatf("Expected QUEUE_STATUS.cpl_full=1 at 3/4 entries, got 0x%08x", q_status))
 
-        // Clear IRQ via RAL W1C, consume 2 completions (head=2), then submit 2 more to wrap BOTH CMDQ & CPLQ!
+        // A submit while CPLQ is full must report ERR_CPL and preserve the
+        // descriptor at CMDQ_HEAD for software retry after space is released.
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd2);
+        write_ddr_desc(DDR_CMDQ_WORD, 3, 8'h10, 16'hA004,
+                       SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR + 12, 1, 1, 1);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd0);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        p_sequencer.reg_model.CPL_TAIL.read(st, cpl_tail);
+        p_sequencer.reg_model.CMD_HEAD.read(st, cmd_head);
+        p_sequencer.reg_model.ERROR.read(st, val);
+        if (!err_seen || cpl_tail !== 32'd3 || cmd_head !== 32'd3)
+            `uvm_error("P1_CPLQ_FULL_STALL", $sformatf(
+                "full-CPLQ submit must retain descriptor and tail, err=%0b CMDQ_HEAD=%0d CPLQ_TAIL=%0d",
+                err_seen, cmd_head, cpl_tail))
+        if (val[3:0] !== 4'd9)
+            `uvm_error("P1_CPLQ_FULL_STALL", $sformatf("expected ERR_CPL=9, ERROR=0x%08h", val))
 
-        write_ddr_desc(DDR_CMDQ_WORD, 3, 8'h10, 16'hA004, SPAD_A_ADDR,    SPAD_B_ADDR,    SPAD_Y_ADDR + 4, 1, 1, 1);
-        write_ddr_desc(DDR_CMDQ_WORD, 0, 8'h51, 16'hA005, SPAD_FP_A_ADDR, SPAD_FP_B_ADDR, SPAD_FP_Y_ADDR + 4, 1, 1, 2);
-        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1); // wraps 3 -> 0 -> 1
+        // Free one entry, clear ERR_CPL and retry the retained descriptor.
+        p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+        p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd1);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (err_seen) `uvm_error("P1_CPLQ_FULL_RECOVERY", "retried completion retired with error")
+        p_sequencer.reg_model.CPL_TAIL.read(st, cpl_tail);
+        if (cpl_tail !== 32'd0)
+            `uvm_error("P1_CPLQ_FULL_RECOVERY", $sformatf("expected wrapped CPLQ_TAIL=0, got %0d", cpl_tail))
+        axil_rd(CIMFORGE_SPAD_BASE + SPAD_CPLQ_ADDR + 32'h30, spad_rd);
+        if (spad_rd !== {16'd0, 16'hA004})
+            `uvm_error("P1_CPLQ_FULL_RECOVERY", $sformatf("pending completion task ID mismatch 0x%08h", spad_rd))
+        `uvm_info("P1_CPLQ_FULL_RECOVERY_PASS", "ERR_CPL left CMDQ_HEAD unchanged while CPLQ was full; freeing one completion slot and ringing the doorbell retired the retained Task ID exactly once", UVM_LOW)
+
+        // Consume two more entries, then submit two tasks across the ring edge.
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd3);
+
+        write_ddr_desc(DDR_CMDQ_WORD, 0, 8'h10, 16'hA005, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR + 16, 1, 1, 1);
+        write_ddr_desc(DDR_CMDQ_WORD, 1, 8'h51, 16'hA006, SPAD_FP_A_ADDR, SPAD_FP_B_ADDR, SPAD_FP_Y_ADDR + 4, 1, 1, 2);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd2);
         p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
         wait_cmdq_idle(err_seen);
         if (err_seen)
             `uvm_error("P1_WRAP_ERR", "Unexpected error during CMDQ/CPLQ wrap batch")
 
         p_sequencer.reg_model.CPL_TAIL.read(st, cpl_tail);
-        if (cpl_tail !== 32'd1)
-            `uvm_error("P1_CPLQ_WRAP", $sformatf("Expected CPLQ_TAIL=1 after wrap, got %0d", cpl_tail))
+        if (cpl_tail !== 32'd2)
+            `uvm_error("P1_CPLQ_WRAP", $sformatf("Expected CPLQ_TAIL=2 after wrap batch, got %0d", cpl_tail))
         axil_rd(CIMFORGE_SPAD_BASE + SPAD_FP_Y_ADDR + 4, spad_rd);
         if (spad_rd !== 32'h4000_0000)
             `uvm_error("P1_FP16_VAL", $sformatf("Wrapped FP16 dot mismatch: got=0x%08x exp=0x40000000", spad_rd))
 
-        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd2);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null)
-            stress_cov.sample_boundary(.ext_cmdq(1'b1), .cmdq_wrap(1'b1), .cplq_wrap(1'b1),
-                                       .cplq_full_bp(1'b1), .irq_w1c(1'b1));
-        `uvm_info("P1_EXT_CMDQ_WRAP_PASS", "External DDR CMDQ + multi-engine + CMDQ/CPLQ wrap + CPLQ full backpressure + IRQ W1C passed", UVM_LOW)
+
+        // Run three more complete trips around each four-entry ring. Consume
+        // each completion only after checking its sequence and Task ID.
+        for (r = 0; r < 12; r++) begin
+            slot = (2 + r) % 4;
+            next_ptr = (slot + 1) % 4;
+            expected_task_id = 32'h0000_A100 + r;
+            write_ddr_desc(DDR_CMDQ_WORD, slot, 8'h10,
+                           expected_task_id[15:0], SPAD_A_ADDR, SPAD_B_ADDR,
+                           SPAD_Y_ADDR + (r * 4), 1, 1, 1);
+            p_sequencer.reg_model.CMD_TAIL.write(st, next_ptr);
+            p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+            wait_cmdq_idle(err_seen);
+            if (err_seen)
+                `uvm_error("P1_REPEATED_WRAP", $sformatf("task %0d completed with an error", r))
+
+            p_sequencer.reg_model.CPL_TAIL.read(st, cpl_tail);
+            p_sequencer.reg_model.CMD_HEAD.read(st, cmd_head);
+            if (cpl_tail !== next_ptr || cmd_head !== next_ptr)
+                `uvm_error("P1_REPEATED_WRAP", $sformatf(
+                    "task %0d pointers expected=%0d cmd_head=%0d cpl_tail=%0d",
+                    r, next_ptr, cmd_head, cpl_tail))
+            axil_rd(CIMFORGE_SPAD_BASE + SPAD_CPLQ_ADDR + slot*16, spad_rd);
+            if (spad_rd !== {16'd0, expected_task_id[15:0]})
+                `uvm_error("P1_TASK_ID", $sformatf(
+                    "completion slot=%0d task_id word expected=0x%08h got=0x%08h",
+                    slot, {16'd0, expected_task_id[15:0]}, spad_rd))
+            axil_rd(CIMFORGE_SPAD_BASE + SPAD_CPLQ_ADDR + slot*16 + 4, spad_rd);
+            if (spad_rd !== 32'd1)
+                `uvm_error("P1_COMPLETION_WORD", $sformatf("slot=%0d status word expected=1 got=0x%08h", slot, spad_rd))
+            axil_rd(CIMFORGE_SPAD_BASE + SPAD_CPLQ_ADDR + slot*16 + 8, spad_rd);
+            if (spad_rd !== 32'd4)
+                `uvm_error("P1_COMPLETION_WORD", $sformatf("slot=%0d result word expected=4 got=0x%08h", slot, spad_rd))
+            axil_rd(CIMFORGE_SPAD_BASE + SPAD_CPLQ_ADDR + slot*16 + 12, spad_rd);
+            if (spad_rd !== 32'd1)
+                `uvm_error("P1_COMPLETION_WORD", $sformatf("slot=%0d element-count word expected=1 got=0x%08h", slot, spad_rd))
+            p_sequencer.reg_model.CPL_HEAD.write(st, next_ptr);
+            p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+            p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+        end
+        `uvm_info("P1_EXT_CMDQ_WRAP_PASS", "External DDR CMDQ/CPLQ completed three additional ring trips with pointer and Task ID checks; initial full-queue recovery and IRQ W1C passed", UVM_LOW)
 
         // ==================================================================
         // Phase 2: DMA 4 KiB Boundary + Narrow 32-bit Burst + OoO RID Stress
@@ -320,14 +388,13 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         if (ddr_val !== 32'hC000_00FF || ooo_swaps <= 0)
             `uvm_error("P1_DMA_OOO", $sformatf("OoO DMA check failed: val=0x%08x swaps=%0d", ddr_val, ooo_swaps))
 
-        if (stress_cov != null)
-            stress_cov.sample_boundary(.dma_4k_cross(1'b1), .dma_narrow(1'b1), .ooo_rid(1'b1));
         `uvm_info("P1_DMA_BOUNDARY_PASS", $sformatf("DMA 4KiB crossing + narrow 32-bit + OoO (swaps=%0d) passed", ooo_swaps), UVM_LOW)
 
         // ==================================================================
         // Phase 3: Fault x Engine x Recovery Cross Matrix
         // ==================================================================
         // 3a: Illegal opcode -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_ILLEGAL_OP, P1_ENG_SCALAR, P1_REC_W1C_CONTINUE);
         cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0));
         write_ddr_desc(DDR_CMDQ_WORD, 1, 8'hFE, 16'hE001, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 1, 1, 1);
         p_sequencer.reg_model.CMD_TAIL.write(st, 32'd2);
@@ -337,9 +404,10 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.CPL_HEAD.write(st, 32'd2);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_ILLEGAL_OP, P1_ENG_SCALAR, P1_REC_W1C_CONTINUE);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
         // 3b: SPAD write protection violation -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_PROT_VIOLATION, P1_ENG_SCALAR, P1_REC_W1C_CONTINUE);
         p_sequencer.reg_model.R0_BASE.write(st, 32'h0000_0000);
         p_sequencer.reg_model.R0_LIMIT.write(st, 32'h0000_5000);
         p_sequencer.reg_model.R0_PERM.write(st, 32'h0000_000D); // enable+exec+read, NO write
@@ -356,9 +424,10 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.CPL_HEAD.write(st, 32'd3);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_PROT_VIOLATION, P1_ENG_SCALAR, P1_REC_W1C_CONTINUE);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
         // 3c: DMA AXI SLVERR -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_AXI_SLVERR, P1_ENG_DMA, P1_REC_W1C_CONTINUE);
         cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0),
                        .rd_err_word(2048), .rd_resp(2'b10), .allow_err(1'b1));
         p_sequencer.reg_model.DMA_EXT.write(st, 2048 * 4);
@@ -370,9 +439,10 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.DMA_STATUS.write(st, 32'h0000_0006);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_AXI_SLVERR, P1_ENG_DMA, P1_REC_W1C_CONTINUE);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
         // 3d: External descriptor early-beat (beat 0) DECERR -> RLAST drain & W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_AXI_DECERR, P1_ENG_FETCH, P1_REC_W1C_CONTINUE);
         cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0),
                        .rd_err_word(DDR_CMDQ_WORD + 3*16 + 0), .rd_resp(2'b11), .allow_err(1'b1));
         p_sequencer.reg_model.CMD_TAIL.write(st, 32'd0);
@@ -383,9 +453,10 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.CPL_HEAD.write(st, 32'd0);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_AXI_DECERR, P1_ENG_FETCH, P1_REC_W1C_CONTINUE);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
         // 3e: Watchdog timeout on active FP engine -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_WATCHDOG, P1_ENG_FP, P1_REC_W1C_CONTINUE);
         p_sequencer.reg_model.WATCHDOG.write(st, 32'd3);
         write_ddr_desc(DDR_CMDQ_WORD, 0, 8'h51, 16'hE005, SPAD_FP_A_ADDR, SPAD_FP_B_ADDR, SPAD_FP_Y_ADDR, 1, 1, 64);
         p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
@@ -396,9 +467,10 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.CPL_HEAD.write(st, 32'd1);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_WATCHDOG, P1_ENG_FP, P1_REC_W1C_CONTINUE);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
         // 3f: Software ABORT during active FP engine -> drain & recover
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_SW_ABORT, P1_ENG_FP, P1_REC_SW_ABORT);
         write_ddr_desc(DDR_CMDQ_WORD, 1, 8'h51, 16'hE006, SPAD_FP_A_ADDR, SPAD_FP_B_ADDR, SPAD_FP_Y_ADDR, 1, 1, 128);
         p_sequencer.reg_model.CMD_TAIL.write(st, 32'd2);
         p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
@@ -409,14 +481,154 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         p_sequencer.reg_model.CPL_HEAD.write(st, 32'd2);
         p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
         p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_WATCHDOG, P1_ENG_FP, P1_REC_SW_ABORT);
+        if (stress_cov != null) stress_cov.finish_fault_case();
 
-        // 3g: Warm reset recovery via sys_vif (DDR preserved)
+        // 3g: CNM SPAD write-protection violation -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_PROT_VIOLATION, P1_ENG_CNM, P1_REC_W1C_CONTINUE);
+        p_sequencer.reg_model.R0_BASE.write(st, 32'h0000_0000);
+        p_sequencer.reg_model.R0_LIMIT.write(st, 32'h0000_5000);
+        p_sequencer.reg_model.R0_PERM.write(st, 32'h0000_000D); // enable+exec+read, NO write
+        p_sequencer.reg_model.R1_BASE.write(st, 32'h0000_6000);
+        p_sequencer.reg_model.R1_LIMIT.write(st, 32'h0000_7000);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'h0000_000F); // allow CPLQ write
+        write_ddr_desc(DDR_CMDQ_WORD, 2, 8'h20, 16'hE007, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_CNM_Y_ADDR, 1, 1, 4);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd3);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_CNM_PROT", "Expected error on CNM write-protection violation")
+        p_sequencer.reg_model.R0_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd3);
+        p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+        p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3h: CNN (conv3x3) SPAD write-protection violation -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_PROT_VIOLATION, P1_ENG_CNN, P1_REC_W1C_CONTINUE);
+        p_sequencer.reg_model.R0_PERM.write(st, 32'h0000_000D);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'h0000_000F);
+        write_ddr_desc(DDR_CMDQ_WORD, 3, 8'h16, 16'hE008, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 3, 3, 0, 8'd5);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd0);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_CNN_PROT_ERR", "Expected error on CNN write-protection violation")
+        p_sequencer.reg_model.R0_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd0);
+        p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+        p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3i: KV-cache SPAD write-protection violation -> W1C continue
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_PROT_VIOLATION, P1_ENG_KV, P1_REC_W1C_CONTINUE);
+        p_sequencer.reg_model.R0_PERM.write(st, 32'h0000_000D);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'h0000_000F);
+        write_ddr_desc(DDR_CMDQ_WORD, 0, 8'h43, 16'hE009, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 1, 1, 4, 8'd5);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_KV_PROT_ERR", "Expected error on KV write-protection violation")
+        p_sequencer.reg_model.R0_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.R1_PERM.write(st, 32'd0);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd1);
+        p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+        p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3j: SFU watchdog timeout -> warm reset recovery
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_WATCHDOG, P1_ENG_SFU, P1_REC_WARM_RESET);
+        p_sequencer.reg_model.WATCHDOG.write(st, 32'd2);
+        write_ddr_desc(DDR_CMDQ_WORD, 1, 8'h35, 16'hE00A, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 1, 1, 16, 8'd7);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd2);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_SFU_WDG_ERR", "Expected watchdog error on SFU op")
         p_sequencer.sys_vif.wait_cycles(10);
         p_sequencer.sys_vif.pulse_dut_reset(8, 1'b0);
         p_sequencer.reg_model.reset();
-        if (stress_cov != null) stress_cov.sample_fault(P1_FAULT_PROT_VIOLATION, P1_ENG_MATRIX, P1_REC_WARM_RESET);
-        `uvm_info("P1_FAULT_CROSS_PASS", "Fault x Engine x Recovery cross (illegal_op, prot, SLVERR, DECERR, watchdog, SW abort, warm reset) passed", UVM_LOW)
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3k: Illegal opcode -> warm reset recovery
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_ILLEGAL_OP, P1_ENG_SCALAR, P1_REC_WARM_RESET);
+        p_sequencer.reg_model.CMD_BASE.write(st, DDR_CMDQ_ADDR);
+        p_sequencer.reg_model.CMD_HI.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_SIZE.write(st, 32'd4);
+        p_sequencer.reg_model.CMD_HEAD.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_CTRL.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_SIZE.write(st, 32'd0);
+        write_ddr_desc(DDR_CMDQ_WORD, 0, 8'hFD, 16'hE00B, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 1, 1, 1);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_ILL_OP_RST", "Expected error on illegal opcode 0xFD before warm reset")
+        p_sequencer.sys_vif.wait_cycles(10);
+        p_sequencer.sys_vif.pulse_dut_reset(8, 1'b0);
+        p_sequencer.reg_model.reset();
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3l: DMA AXI SLVERR -> warm reset recovery
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_AXI_SLVERR, P1_ENG_DMA, P1_REC_WARM_RESET);
+        cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0),
+                       .rd_err_word(2048), .rd_resp(2'b10), .allow_err(1'b1));
+        p_sequencer.reg_model.DMA_EXT.write(st, 2048 * 4);
+        p_sequencer.reg_model.DMA_SPAD.write(st, SPAD_DMA_ADDR);
+        p_sequencer.reg_model.DMA_LEN.write(st, 32'd8);
+        p_sequencer.reg_model.DMA_CTRL.write(st, 32'd1);
+        wait_dma_done(err_seen);
+        if (!err_seen) `uvm_error("P1_DMA_SLVERR_RST", "Expected DMA error on AXI SLVERR before warm reset")
+        cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0), .allow_err(1'b0));
+        p_sequencer.sys_vif.wait_cycles(10);
+        p_sequencer.sys_vif.pulse_dut_reset(8, 1'b0);
+        p_sequencer.reg_model.reset();
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3m: External descriptor beat-0 DECERR -> RLAST drain + warm reset recovery
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_AXI_DECERR, P1_ENG_FETCH, P1_REC_WARM_RESET);
+        p_sequencer.reg_model.CMD_BASE.write(st, DDR_CMDQ_ADDR);
+        p_sequencer.reg_model.CMD_HI.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_SIZE.write(st, 32'd4);
+        p_sequencer.reg_model.CMD_HEAD.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_CTRL.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_SIZE.write(st, 32'd0);
+        cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0),
+                       .rd_err_word(DDR_CMDQ_WORD), .rd_resp(2'b11), .allow_err(1'b1));
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_DESC_DECERR_RST", "Expected error on external descriptor DECERR before warm reset")
+        cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0), .allow_err(1'b0));
+        p_sequencer.sys_vif.wait_cycles(10);
+        p_sequencer.sys_vif.pulse_dut_reset(8, 1'b0);
+        p_sequencer.reg_model.reset();
+        if (stress_cov != null) stress_cov.finish_fault_case();
+
+        // 3n: Matrix SPAD write-protection violation -> warm reset recovery (DDR preserved)
+        if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_PROT_VIOLATION, P1_ENG_MATRIX, P1_REC_WARM_RESET);
+        p_sequencer.reg_model.R0_BASE.write(st, 32'h0000_0000);
+        p_sequencer.reg_model.R0_LIMIT.write(st, 32'h0000_5000);
+        p_sequencer.reg_model.R0_PERM.write(st, 32'h0000_000D);
+        p_sequencer.reg_model.CMD_BASE.write(st, DDR_CMDQ_ADDR);
+        p_sequencer.reg_model.CMD_HI.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_SIZE.write(st, 32'd4);
+        p_sequencer.reg_model.CMD_HEAD.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_CTRL.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_SIZE.write(st, 32'd0);
+        for (i = 0; i < 16; i++) begin
+            axil_wr(CIMFORGE_SPAD_BASE + SPAD_A_ADDR + i*4, 32'h0101_0101);
+            axil_wr(CIMFORGE_SPAD_BASE + SPAD_B_ADDR + i*4, 32'h0101_0101);
+        end
+        write_ddr_desc(DDR_CMDQ_WORD, 0, 8'h30, 16'hE00C, SPAD_A_ADDR, SPAD_B_ADDR, SPAD_Y_ADDR, 4, 4, 1);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+        wait_cmdq_idle(err_seen);
+        if (!err_seen) `uvm_error("P1_MATRIX_PROT_RST", "Expected error on Matrix write-protection before warm reset")
+        p_sequencer.sys_vif.wait_cycles(10);
+        p_sequencer.sys_vif.pulse_dut_reset(8, 1'b0);
+        p_sequencer.reg_model.reset();
+        if (stress_cov != null) stress_cov.finish_fault_case();
+        `uvm_info("P1_FAULT_CROSS_PASS", $sformatf(
+            "monitor-validated fault cases=%0d; measured fault x engine x recovery coverage=%.1f%%",
+            stress_cov.fault_samples, stress_cov.p1_fault_recovery_cg.get_inst_coverage()), UVM_LOW)
 
         // ==================================================================
         // Phase 4: Seed-Driven Randomized Multi-Round Stress Loop

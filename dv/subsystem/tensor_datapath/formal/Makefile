@@ -34,11 +34,10 @@ dispatcher-pairs:
 	$(MAKE) --no-print-directory dispatcher-pairs-check OUT="$(OUT)"
 
 dispatcher-pairs-check:
-	@grep -Fq -- "- # proven       : 5" "$(OUT)/vc_formal.log" || \
+	@grep -Fq -- "- # proven       : 17" "$(OUT)/vc_formal.log" || \
 		{ echo "Parallel dispatcher proof gate failed; inspect $(OUT)/vc_formal.log"; exit 1; }
-	# Four assertions have antecedents and are checked for non-vacuity. The
-	# fifth is the unconditional engine_done-to-engine_busy implication.
-	@grep -Fq -- "- # non_vacuous  : 4" "$(OUT)/vc_formal.log" || \
+	# All nontrivial lifecycle/queue antecedents are required to be reachable.
+	@grep -Fq -- "- # non_vacuous  : 15" "$(OUT)/vc_formal.log" || \
 		{ echo "Parallel dispatcher vacuity gate failed; inspect $(OUT)/vc_formal.log"; exit 1; }
 	@grep -Fq -- "- # covered      : 23" "$(OUT)/vc_formal.log" || \
 		{ echo "Parallel engine-pair cover gate failed; inspect $(OUT)/vc_formal.log"; exit 1; }

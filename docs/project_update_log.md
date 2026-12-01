@@ -1,5 +1,127 @@
 # Project update log
 
+## Verification platform and task lifecycle scoreboard — 2026-12-01
+
+Extended the UVM evidence checks after correcting monitor-derived P1 coverage.
+The P1 Make target now requires a nonzero validated-fault and boundary sample
+summary. The real Compute Cluster target requires the passive task lifecycle
+scoreboard to observe descriptors, launches, retired completions, completion
+words, and CPLQ tail commits, with zero duplicate descriptors and unmatched
+completions.
+
+- `ai_compute_cluster_scoreboard` tracks fetched descriptor Task IDs and
+  opcodes, observed engine launches, ordered completion ownership, all four
+  accepted completion words, tail advancement, reset epochs, abandoned work,
+  and duplicate/unmatched events. Macro child descriptor fetches are not
+  counted as independent parent tasks.
+- `make -C dv/uvm/sim uvm_p1_system_stress` and
+  `make -C dv/uvm/sim uvm_p0_vseq_reactive` pass. P1 coverage remains partial:
+  14 validated cases and 77.6% fault × engine × recovery coverage; the nine
+  configured boundary points report 100%.
+- `make -C dv/uvm/sim uvm_compute_cluster_regress COMPUTE_CLUSTER_UVM_OUT=/tmp/nmaforge_task_lifecycle_cluster_20261201`
+  passes three seeds. Per seed the scoreboard reports 50 descriptors, 50
+  launches, 41 completion retirements, 164 completion words, 9 reset-abandoned
+  tasks, and zero duplicate descriptors or unmatched completions. UVM severity
+  is 0/0/0.
+- `make -C dv/uvm/sim uvm_compute_cluster_mutation COMPUTE_CLUSTER_UVM_OUT=/tmp/nmaforge_task_lifecycle_cluster_20261201 COMPUTE_CLUSTER_MUTATION_OUT=/tmp/nmaforge_task_lifecycle_mutations_20261201`
+  catches all 27 injected observation corruptions, including completion owner
+  and completion data mutations.
+- `make -C dv/uvm/sim uvm_external_macro_ddr_e2e` passes with one parent task,
+  one completion, four completion words, and no lifecycle scoreboard errors.
+  `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_unified_task_scoreboard_20261201`
+  passes its no-unhit-functional-group gate.
+
+This closes the test-platform accounting gaps exercised by these runs. It does
+not close the full requested scenario inventory. In particular, reset during
+each individual completion word, exhaustive AXI response/backpressure and RID
+crosses, all requester/bank arbitration combinations, complete numeric corner
+matrices, real GPT-2/vision-transformer RTL workloads, and gate-level
+equivalence remain open. The P1 functional cross is still 77.6%, not closed.
+
+## P2 verification platform follow-up — 2026-11-30
+
+Rechecked the current worktree with VCS `V-2023.12-SP1_Full64`. The focused P1
+run exposed that the previous system-stress fault coverage sampled labels from
+the sequence and crossed only fault/recovery. That evidence did not establish
+fault × engine × recovery closure. Coverage now includes all three dimensions
+and samples only after passive AXI, AXI-Lite, and compute monitors observe the
+fault and recovery events.
+
+- `make -C dv/uvm/sim uvm_p1_system_stress` passes with UVM warning/error/fatal
+  `0/0/0`. It validates 14 exercised fault/recovery cases and reports
+  `fault_engine_recovery_cov=77.6%`; full cross closure remains open.
+- The same run observes queue/DMA boundary coverage from passive bus/compute
+  monitors and reports `boundary_cov=100.0%` for the nine configured P1 points.
+  A doorbell while CPLQ is full reports `ERR_CPL` with `CMDQ_HEAD` preserved.
+  After consuming a completion and retrying the doorbell, that task commits
+  exactly once. Twelve additional real-top VDOT tasks make three more trips
+  around CMDQ/CPLQ and check each command/completion pointer, all four
+  completion words, and each Task ID.
+- `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_dut_cov_monitor_20261130_sw_abort_bin` passes all 22 runs
+  with UVM warning/error/fatal `0/0/0`. URG reports 11 functional covergroups,
+  97.96% overall, `p1_fault_recovery_cg=77.59%`, and
+  `p1_boundary_cg=100.00%`. The target rejects zero-hit groups and does not
+  label partial cross coverage as closure.
+- The prior `functional_groups=100.00%` claim is withdrawn for this worktree.
+- `make -C dv/block/control/sim uvm_regress` and
+  `make -C dv/block/dma/sim uvm_regress` pass. `make -C dv/uvm/sim
+  uvm_p0_vseq_reactive` passes the descriptor-fetch error/recovery scenarios,
+  and `make -C dv/subsystem/top_smoke/sim ai_smoke` ends with `TEST PASS`.
+- The DUT-only URG `-hier` / `-elfile -excl_strict` flow and its Matrix FSM
+  exclusions remain in the current Makefile/waiver list; their aggregate
+  coverage percentages are not refreshed by this focused P1 run.
+
+**VC Formal evidence recorded for this worktree**:
+  - **Matrix FSM guards** (`make -C dv/block/compute/matrix/formal`):
+    **5/5 `PROVEN` + 2/2 `COVERED`** (exit 0).
+  - **Parallel Compute Dispatcher** (`make -C dv/subsystem/tensor_datapath/formal dispatcher-pairs TIMEOUT=600`):
+    added `ap_same_engine_mutual_exclusion`, `ap_completion_in_order_retirement`,
+    and `ap_abort_drains_all_engines_idle` -> **`PARALLEL_DISPATCHER_PAIRS_FORMAL_PASS`**
+    (**8/8 `PROVEN` + 7/7 `non_vacuous` + 23/23 `COVERED`**).
+  - **FP Core**: canonical (`make -C dv/block/compute/fp/formal run`) **12/12 `PROVEN`
+    + 2/2 `COVERED`**; full-domain writeback exclusion (`parity-full-writeback-domain`)
+    **1/1 `PROVEN` + `non_vacuous` + 2/2 `COVERED`**. Unbounded
+    `ap_parity_progress_stays_before_cutoff` remains inconclusive within the 150s–180s
+    probe budget and is not claimed as closed.
+
+## Formal property expansion — 2026-12-01
+
+Expanded the dispatcher, command-processor completion writer, and SPAD arbiter
+formal harnesses with queue-capacity and retirement ownership checks, abort
+drain/error-priority checks, four-word completion commit and stall stability,
+completion-writer reset-epoch clearing, response-owner checks, and bounded
+fairness for the core, banked/CNM, and DMA admission classes. The dispatcher
+also checks launch-to-accepted-descriptor correspondence and Task ID mapping.
+The CP harness explicitly ties off the newly added dependency-event inputs.
+
+- Pre-expansion VC Formal log for the dispatcher proves 14 assertions, finds 12
+  non-vacuous antecedents, and covers all 23 engine-pair/abort scenarios. The
+  three added launch correspondence/Task ID assertions raise the checked gate
+  to 17 proven and 15 non-vacuous. The current-tree rerun
+  `make dispatcher-pairs OUT=/tmp/nmaforge_formal_dispatcher_final_20261201 TIMEOUT=600`
+  could not acquire a VC Formal license, so those final three assertions remain
+  unverified. The updated Makefile gate requires the full 17/15/23 result.
+- The CP completion writer's four-word completion and stalled-payload checks
+  are covered by the prior 9/9 proof log, with 9/9 non-vacuous assertions and
+  3/3 covers. The subsequently added reset-epoch property raises the gate to
+  10/10. Its current-tree command
+  `make completion-ownership VCF=/opt/Synopsys/vc_formal/V-2023.12-SP2/bin/vcf OUT=/tmp/nmaforge_formal_cp_completion_final_20261201 TIMEOUT=300`
+  could not acquire a VC Formal license; reset-epoch clearing is unverified.
+- SPAD arbiter decode/owner/fairness checks passed in the refined harness with
+  14/14 proven, 13/13 non-vacuous, and 5/5 covers. Matrix FSM guards passed
+  with 5/5 proven, 5/5 non-vacuous, and 2/2 covers. These are pre-layout RTL
+  proofs under their harness assumptions, including bounded arbitration
+  fairness assumptions; they are not whole-chip formal closure.
+- The full-domain FP parity-progress run
+  `make -C dv/block/compute/fp/formal parity-full-progress-assume OUT=/tmp/nmaforge_formal_fp_progress_20261201`
+  ended by `SIGTERM` while checking the progress assertion. It produced no
+  final proof result and is recorded as inconclusive. The separate canonical
+  FP and full-domain writeback-exclusion proof results above remain valid.
+
+VC Formal V-2023.12-SP2 license connectivity was unavailable during the final
+dispatcher and CP reruns. The unresolved properties must be rerun after the
+license endpoint is reachable; no complete dispatcher/CP proof pass is claimed.
+
 ## Fix `axi_desc_fetch` early-beat `RLAST` drain defect (`A10-BUG-008`) — 2026-11-30
 
 Fixed the external descriptor fetch AXI4 read-burst drain defect previously

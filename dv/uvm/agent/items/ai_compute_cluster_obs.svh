@@ -45,6 +45,17 @@ class ai_compute_cluster_obs extends uvm_sequence_item;
     bit selected_rsp_is_line, selected_rsp_error;
     bit [31:0] selected_rsp_rdata;
 
+    bit descriptor_done, descriptor_error, macro_child_fetch;
+    bit legacy_queue_active;
+    bit [7:0] descriptor_op;
+    bit [15:0] descriptor_task_id;
+    bit completion_start, completion_done;
+    bit [31:0] completion_base, completion_index;
+    bit [15:0] completion_task_id;
+    bit [3:0] completion_status, completion_error_code;
+    bit [31:0] completion_result, completion_elements;
+    bit [31:0] cplq_size, cplq_tail;
+
     function new(string name = "ai_compute_cluster_obs");
         super.new(name);
     endfunction
