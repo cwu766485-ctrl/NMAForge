@@ -12,7 +12,8 @@ typedef enum int {
     P1_FAULT_AXI_SLVERR     = 3,
     P1_FAULT_AXI_DECERR     = 4,
     P1_FAULT_WATCHDOG       = 5,
-    P1_FAULT_SW_ABORT       = 6
+    P1_FAULT_SW_ABORT       = 6,
+    P1_FAULT_PARITY_ERROR   = 7
 } p1_fault_e;
 
 typedef enum int {
@@ -74,6 +75,16 @@ class ai_system_stress_coverage extends uvm_component;
     p1_fault_e expected_fault;
     p1_engine_e expected_engine;
     p1_recovery_e expected_recovery;
+    bit observed_fault_valid;
+    p1_fault_e observed_fault_kind;
+    bit [3:0] observed_error_code;
+    bit [15:0] observed_task_id;
+    int unsigned observed_epoch;
+    bit reset_prev;
+    bit observed_engine_valid;
+    p1_engine_e observed_engine_kind;
+    bit observed_recovery_valid;
+    p1_recovery_e observed_recovery_kind;
 
     covergroup p1_fault_recovery_cg with function sample(
         p1_fault_e    fault_k,
@@ -88,6 +99,7 @@ class ai_system_stress_coverage extends uvm_component;
             bins axi_decerr     = {P1_FAULT_AXI_DECERR};
             bins watchdog       = {P1_FAULT_WATCHDOG};
             bins sw_abort       = {P1_FAULT_SW_ABORT};
+            bins parity_error   = {P1_FAULT_PARITY_ERROR};
         }
         cp_engine: coverpoint eng_k {
             bins scalar = {P1_ENG_SCALAR};
@@ -163,12 +175,20 @@ class ai_system_stress_coverage extends uvm_component;
             observed_irq_w1c = 1'b1;
         if (tr.is_write && tr.addr >= CIMFORGE_SPAD_BASE && tr.strb != 4'hf)
             observed_partial_wstrb = 1'b1;
-        if (tr.is_write && tr.addr == CIMFORGE_REG_STATUS && (tr.data[2] || tr.data[1]))
+        if (tr.is_write && tr.addr == CIMFORGE_REG_STATUS && (tr.data[2] || tr.data[1])) begin
             observed_status_clear = 1'b1;
+            if (!observed_recovery_valid) begin
+                observed_recovery_valid = 1'b1;
+                observed_recovery_kind = P1_REC_W1C_CONTINUE;
+            end
+        end
         if (!tr.is_write && tr.addr == CIMFORGE_REG_STATUS && tr.rdata[2])
             observed_status_error = 1'b1;
-        if (tr.is_write && tr.addr == CIMFORGE_REG_ABORT && tr.data[0])
+        if (tr.is_write && tr.addr == CIMFORGE_REG_ABORT && tr.data[0]) begin
             observed_abort = 1'b1;
+            observed_recovery_valid = 1'b1;
+            observed_recovery_kind = P1_REC_SW_ABORT;
+        end
         sample_observed_boundary();
         try_sample_fault_case();
     endfunction
@@ -207,28 +227,121 @@ class ai_system_stress_coverage extends uvm_component;
                 end
             end
         end
-        if (((tr.kind == AXI_R) || (tr.kind == AXI_B)) && tr.resp != 2'b00)
+        if (((tr.kind == AXI_R) || (tr.kind == AXI_B)) && tr.resp != 2'b00) begin
             observed_axi_error = 1'b1;
+            if (tr.resp == 2'b10) begin
+                observed_fault_valid = 1'b1;
+                observed_fault_kind = P1_FAULT_AXI_SLVERR;
+            end else if (tr.resp == 2'b11) begin
+                observed_fault_valid = 1'b1;
+                observed_fault_kind = P1_FAULT_AXI_DECERR;
+            end
+            if (tr.id == 4'd0) begin
+                observed_engine_valid = 1'b1;
+                observed_engine_kind = P1_ENG_FETCH;
+            end else if (tr.id inside {[4'd1:4'd4]}) begin
+                observed_engine_valid = 1'b1;
+                observed_engine_kind = P1_ENG_DMA;
+            end
+        end
         sample_observed_boundary();
         try_sample_fault_case();
     endfunction
 
+    protected function automatic p1_fault_e decode_error_code(
+        bit [3:0] code,
+        bit       engine_launched
+    );
+        case (code)
+            4'd2: return P1_FAULT_ILLEGAL_OP;
+            4'd3: return P1_FAULT_SW_ABORT;
+            4'd4: return P1_FAULT_WATCHDOG;
+            4'd5: return P1_FAULT_PARITY_ERROR;
+            4'd6: return observed_axi_error ? P1_FAULT_NONE : P1_FAULT_PROT_VIOLATION;
+            4'd7: return engine_launched ? P1_FAULT_PROT_VIOLATION : P1_FAULT_ILLEGAL_OP;
+            4'd10: return P1_FAULT_PROT_VIOLATION;
+            default: return P1_FAULT_NONE;
+        endcase
+    endfunction
+
     function void write_stress_compute(ai_compute_cluster_obs obs);
+        p1_fault_e decoded_fault;
+        if (obs.reset_active && !reset_prev)
+            observed_epoch++;
+        reset_prev = obs.reset_active;
+
         observed_engine_error |= obs.engine_error & (obs.engine_busy | obs.engine_done);
         if (obs.launch_valid) begin
+            observed_task_id = obs.launch_task_id;
             case (obs.launch_op)
-                8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15: observed_engine_launch[0] = 1'b1;
-                8'h50, 8'h51: observed_engine_launch[1] = 1'b1;
-                8'h20, 8'h21: observed_engine_launch[2] = 1'b1;
-                8'h30, 8'h31: observed_engine_launch[3] = 1'b1;
-                8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39:
+                8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15: begin
+                    observed_engine_launch[0] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_SCALAR;
+                end
+                8'h50, 8'h51: begin
+                    observed_engine_launch[1] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_FP;
+                end
+                8'h20, 8'h21: begin
+                    observed_engine_launch[2] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_CNM;
+                end
+                8'h30, 8'h31: begin
+                    observed_engine_launch[3] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_MATRIX;
+                end
+                8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39: begin
                     observed_engine_launch[4] = 1'b1;
-                8'h16, 8'h17: observed_engine_launch[5] = 1'b1;
-                8'h43, 8'h44: observed_engine_launch[6] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_SFU;
+                end
+                8'h16, 8'h17: begin
+                    observed_engine_launch[5] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_CNN;
+                end
+                8'h43, 8'h44: begin
+                    observed_engine_launch[6] = 1'b1;
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_KV;
+                end
                 default: begin end
             endcase
         end
-        observed_reset |= obs.reset_active;
+        if (obs.event_valid && obs.event_error && obs.event_error_code != 4'd0) begin
+            decoded_fault = decode_error_code(obs.event_error_code, |observed_engine_launch);
+            if (decoded_fault != P1_FAULT_NONE) begin
+                observed_error_code = obs.event_error_code;
+                observed_fault_valid = 1'b1;
+                observed_fault_kind = decoded_fault;
+                if (decoded_fault == P1_FAULT_ILLEGAL_OP && !observed_engine_valid) begin
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_SCALAR;
+                end
+            end
+        end
+        if (obs.completion_start && obs.completion_error_code != 4'd0) begin
+            observed_task_id = obs.completion_task_id;
+            decoded_fault = decode_error_code(obs.completion_error_code, |observed_engine_launch);
+            if (decoded_fault != P1_FAULT_NONE) begin
+                observed_error_code = obs.completion_error_code;
+                observed_fault_valid = 1'b1;
+                observed_fault_kind = decoded_fault;
+                if (decoded_fault == P1_FAULT_ILLEGAL_OP && !observed_engine_valid) begin
+                    observed_engine_valid = 1'b1;
+                    observed_engine_kind = P1_ENG_SCALAR;
+                end
+            end
+        end
+        if (obs.reset_active) begin
+            observed_reset = 1'b1;
+            observed_recovery_valid = 1'b1;
+            observed_recovery_kind = P1_REC_WARM_RESET;
+        end
         if (obs.request_client == 3'd1 && obs.selected_spad_valid &&
             obs.selected_spad_write && obs.selected_spad_ready) begin
             if (cpl_write_addr_valid &&
@@ -261,43 +374,39 @@ class ai_system_stress_coverage extends uvm_component;
         observed_abort = 1'b0;
         observed_status_clear = 1'b0;
         observed_reset = 1'b0;
+        observed_fault_valid = 1'b0;
+        observed_fault_kind = P1_FAULT_NONE;
+        observed_error_code = 4'd0;
+        observed_task_id = 16'd0;
+        observed_engine_valid = 1'b0;
+        observed_engine_kind = P1_ENG_SCALAR;
+        observed_recovery_valid = 1'b0;
+        observed_recovery_kind = P1_REC_W1C_CONTINUE;
     endfunction
 
     function void try_sample_fault_case();
-        bit fault_seen;
-        bit recovery_seen;
-        bit engine_seen;
         if (!fault_case_active || fault_case_sampled) return;
-        fault_seen = observed_status_error || observed_axi_error || (|observed_engine_error);
-        engine_seen = 1'b1;
-        if (expected_engine <= P1_ENG_KV) begin
-            if (expected_engine == P1_ENG_SCALAR && expected_fault == P1_FAULT_ILLEGAL_OP)
-                engine_seen = observed_status_error;
-            else
-                engine_seen = observed_engine_launch[expected_engine];
-        end
-        if (expected_engine == P1_ENG_DMA || expected_engine == P1_ENG_FETCH)
-            engine_seen = observed_axi_error;
-        case (expected_recovery)
-            P1_REC_W1C_CONTINUE: recovery_seen = observed_status_clear;
-            P1_REC_SW_ABORT: recovery_seen = observed_abort;
-            P1_REC_WARM_RESET: recovery_seen = observed_reset;
-            default: recovery_seen = 1'b0;
-        endcase
-        if (fault_seen && engine_seen && recovery_seen) begin
+        // Require monitor-decoded (fault, engine, recovery) to match the active
+        // fault scenario before sampling — never substitute expected_* for observed_*.
+        if (observed_fault_valid && observed_engine_valid && observed_recovery_valid &&
+            observed_fault_kind == expected_fault &&
+            observed_engine_kind == expected_engine &&
+            observed_recovery_kind == expected_recovery) begin
             fault_samples++;
-            p1_fault_recovery_cg.sample(expected_fault, expected_engine, expected_recovery);
+            p1_fault_recovery_cg.sample(observed_fault_kind, observed_engine_kind, observed_recovery_kind);
             fault_case_sampled = 1'b1;
         end
     endfunction
 
     function void finish_fault_case();
         if (!fault_case_active || !fault_case_sampled)
-            `uvm_error("P1_MONITOR_COVERAGE", $sformatf(
-                "fault case was not sampled from monitor events fault=%0d engine=%0d recovery=%0d status_error=%0b axi_error=%0b engine_error=%07b abort=%0b status_clear=%0b reset=%0b",
-                expected_fault, expected_engine, expected_recovery, observed_status_error,
-                observed_axi_error, observed_engine_error, observed_abort,
-                observed_status_clear, observed_reset))
+            `uvm_error("P1_FAULT_ORACLE_MISMATCH", $sformatf(
+                "epoch=%0d task_id=0x%04h fault case did not match monitor observations: exp=(%0d,%0d,%0d) obs=(%0d[v=%0b,code=%0d],%0d[v=%0b],%0d[v=%0b])",
+                observed_epoch, observed_task_id,
+                expected_fault, expected_engine, expected_recovery,
+                observed_fault_kind, observed_fault_valid, observed_error_code,
+                observed_engine_kind, observed_engine_valid,
+                observed_recovery_kind, observed_recovery_valid))
         fault_case_active = 1'b0;
         observed_status_error = 1'b0;
         observed_axi_error = 1'b0;
@@ -306,6 +415,11 @@ class ai_system_stress_coverage extends uvm_component;
         observed_abort = 1'b0;
         observed_status_clear = 1'b0;
         observed_reset = 1'b0;
+        observed_fault_valid = 1'b0;
+        observed_fault_kind = P1_FAULT_NONE;
+        observed_error_code = 4'd0;
+        observed_engine_valid = 1'b0;
+        observed_recovery_valid = 1'b0;
     endfunction
 
     function void sample_observed_boundary();
@@ -324,9 +438,10 @@ class ai_system_stress_coverage extends uvm_component;
         super.report_phase(phase);
         if (fault_samples > 0 || boundary_samples > 0) begin
             `uvm_info("P1_STRESS_COVERAGE", $sformatf(
-                "monitor_validated_fault_samples=%0d boundary_samples=%0d fault_engine_recovery_cov=%.1f%% boundary_cov=%.1f%%",
+                "monitor_validated_fault_samples=%0d boundary_samples=%0d fault_engine_recovery_cg=%.1f%% cross_3d_cov=%.2f%% boundary_cov=%.1f%%",
                 fault_samples, boundary_samples,
                 p1_fault_recovery_cg.get_inst_coverage(),
+                p1_fault_recovery_cg.cx_fault_engine_recovery.get_inst_coverage(),
                 p1_boundary_cg.get_inst_coverage()), UVM_LOW)
         end
     endfunction

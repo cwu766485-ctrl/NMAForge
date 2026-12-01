@@ -1,5 +1,49 @@
 # Project update log
 
+## Sprint 1 UVM Platform Hardening: AXI4 Ledger, Task Identity Lifecycle, and Fault Oracle — 2026-12-01
+
+Completed Sprint 1 (P0 credibility upgrades toward the self-checking CRV
+architecture) on `integration/nmaforge-v1.6_uvm_platform` (VCS `V-2023.12-SP1_Full64`,
+pre-layout RTL):
+
+- **Always-On Per-ID AXI4 Transaction Ledger (`P0-3`)**:
+  - Added `dv/uvm/env/scoreboard/ai_axi4_ledger.svh` and wired it into
+    `dv/uvm/env/ai_accel_env.svh` (connected to `axi4_agent.monitor`,
+    `compute_monitor` reset epoch, and `sys_vif`).
+  - Tracks `AR`/`R` and `AW`/`W`/`B` per AXI ID (0..15): enforces 4 KiB boundary
+    and beat-size legality, strict per-ID response ordering with legal cross-ID
+    OoO, exact beat-count vs `RLAST`/`WLAST`, orphan/duplicate `R`/`B` detection,
+    per-transaction/per-beat expected `RRESP`/`BRESP` validation via `sys_vif`,
+    and end-of-test zero-leak drain checking.
+- **Task Lifecycle Identity & `cplq_size == 0` Coverage (`P0-2`)**:
+  - Exposed `launch_task_id` and `processor_event_{valid,error,error_code}` via
+    `dv/uvm/tb/ai_accel_whitebox_bind.sv`, `ai_compute_cluster_if.sv`,
+    `ai_compute_cluster_obs.svh`, and `ai_compute_cluster_monitor.svh`.
+  - Upgraded `dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh` to match
+    engine launches by exact `(task_id + opcode)` identity (`id_matched=30/30` in
+    `uvm_p1_system_stress`) and to track and retire `cplq_size == 0` tasks on
+    `event_valid` (`no_cpl_retired=3`, total `31 + 3 == 34` descriptors).
+- **Monitor-Decoded Fault Oracle & Semantic Cross Coverage (`P0-1`)**:
+  - Upgraded `dv/uvm/env/coverage/ai_system_stress_coverage.svh` to decode actual
+    observed fault/engine/recovery directly from hardware `event_error_code` /
+    `completion_error_code` / AXI `RRESP`/`BRESP` (never sampling `expected_*`),
+    added `P1_FAULT_PARITY_ERROR`, and added standalone 3D cross reporting
+    (`cross_3d_cov`).
+  - Immediately caught and fixed a real stimulus mis-sampling bug in
+    `dv/uvm/tests/sequences/ai_p1_system_stress_seq.svh` Phase 3a: after Phase 1's
+    12-task ring-wrap loop left `CMD_HEAD=2`, Phase 3a wrote `CMD_TAIL=2` and
+    triggered `ERR_EMPTY (4'd8)` instead of fetching illegal opcode `0xFE`.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_p1_system_stress`: PASS (`0/0/0`, 14/14 monitor-validated
+    fault cases, `AXI_LEDGER_SUMMARY ar=43 rd_done=43 ooo_rd=2 rd_err_beats=4 aw=6
+    wr_done=6 errors=0`, `CLUSTER_TASK_LIFECYCLE descriptors=34 launches=30
+    id_matched=30 retired=31 no_cpl_retired=3`, `cross_3d_cov=8.64%`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_sprint1_cov`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across all 22 UVM tests (`0/0/0`;
+    DUT-only Line `78.39%`, Cond `72.16%`, Toggle `65.33%`, FSM `37.36%`,
+    Branch `70.84%`, Group `97.60%` with 10/11 groups at `100.00%` and
+    `p1_fault_recovery_cg` honestly reported at `73.59%`).
+
 ## Verification platform and task lifecycle scoreboard — 2026-12-01
 
 Extended the UVM evidence checks after correcting monitor-derived P1 coverage.

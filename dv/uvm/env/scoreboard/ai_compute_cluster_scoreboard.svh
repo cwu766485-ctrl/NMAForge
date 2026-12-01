@@ -19,6 +19,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         bit [15:0] task_id;
         bit [7:0] opcode;
         bit task_id_valid;
+        bit expects_completion;
         bit launch_seen;
         int unsigned issue_sequence;
     } task_lifecycle_t;
@@ -71,6 +72,8 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned task_epoch;
     int unsigned task_issue_sequence;
     int unsigned task_tail_commit_checks;
+    int unsigned task_no_cpl_retired;
+    int unsigned task_identity_launches_matched;
     task_lifecycle_t task_queue[$];
     bit completion_record_active;
     bit completion_tail_check_pending;
@@ -132,7 +135,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     function void capture_task_descriptor(ai_compute_cluster_obs obs);
         task_lifecycle_t item;
         int index;
-        if (!obs.descriptor_done || obs.macro_child_fetch || obs.cplq_size == 0)
+        if (!obs.descriptor_done || obs.macro_child_fetch)
             return;
         if (opcode_is_macro(obs.descriptor_op) && !obs.legacy_queue_active)
             return;
@@ -141,6 +144,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         item.task_id = obs.descriptor_task_id;
         item.opcode = obs.descriptor_op;
         item.task_id_valid = !obs.descriptor_error;
+        item.expects_completion = (obs.cplq_size != 0);
         item.issue_sequence = task_issue_sequence++;
         foreach (task_queue[index]) begin
             if (item.task_id_valid && task_queue[index].task_id_valid &&
@@ -160,15 +164,46 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     function void match_task_launch(ai_compute_cluster_obs obs);
         int index;
         if (!obs.launch_valid) return;
+        // Prefer exact (task_id + opcode) identity matching for concurrent
+        // same-opcode tasks; fall back to opcode matching only when task_id is invalid.
         foreach (task_queue[index]) begin
             if (!task_queue[index].launch_seen &&
                 !opcode_is_macro(task_queue[index].opcode) &&
-                task_queue[index].opcode == obs.launch_op) begin
+                task_queue[index].opcode == obs.launch_op &&
+                task_queue[index].task_id_valid &&
+                task_queue[index].task_id == obs.launch_task_id) begin
+                task_queue[index].launch_seen = 1'b1;
+                task_launches_seen++;
+                task_identity_launches_matched++;
+                return;
+            end
+        end
+        foreach (task_queue[index]) begin
+            if (!task_queue[index].launch_seen &&
+                !opcode_is_macro(task_queue[index].opcode) &&
+                task_queue[index].opcode == obs.launch_op &&
+                !task_queue[index].task_id_valid) begin
                 task_queue[index].launch_seen = 1'b1;
                 task_launches_seen++;
                 return;
             end
         end
+    endfunction
+
+    function void retire_no_completion_task(ai_compute_cluster_obs obs);
+        task_lifecycle_t item;
+        if (!obs.event_valid) return;
+        if (task_queue.size() == 0) return;
+        if (completion_record_active) return;
+        if (task_queue[0].expects_completion) return;
+        item = task_queue.pop_front();
+        if (!obs.event_error && !opcode_is_macro(item.opcode) && !item.launch_seen) begin
+            note_mutation_caught("task_completion_without_launch");
+            `uvm_error("TASK_EVENT_WITHOUT_LAUNCH", $sformatf(
+                "no-CPLQ successful task_id=0x%04h opcode=0x%02h retired without observed engine launch",
+                item.task_id, item.opcode))
+        end
+        task_no_cpl_retired++;
     endfunction
 
     function void start_task_completion(ai_compute_cluster_obs obs);
@@ -472,6 +507,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         start_task_completion(obs);
         accept_task_completion_word(obs);
         finish_task_completion(obs);
+        retire_no_completion_task(obs);
         check_task_tail_commit(obs);
 
         invalid_done_mask = obs.engine_done & ~(active_engine_seen | obs.engine_busy);
@@ -719,10 +755,10 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             `uvm_error("TASK_LIFECYCLE_DRAIN", $sformatf(
                 "epoch=%0d has %0d fetched tasks without committed completion",
                 task_epoch, task_queue.size()))
-        if (task_descriptors_seen != task_completions_retired + task_resets_abandoned)
+        if (task_descriptors_seen != task_completions_retired + task_no_cpl_retired + task_resets_abandoned)
             `uvm_error("TASK_LIFECYCLE_COUNT", $sformatf(
-                "descriptors=%0d retired=%0d reset_abandoned=%0d",
-                task_descriptors_seen, task_completions_retired, task_resets_abandoned))
+                "descriptors=%0d retired=%0d no_cpl_retired=%0d reset_abandoned=%0d",
+                task_descriptors_seen, task_completions_retired, task_no_cpl_retired, task_resets_abandoned))
         if (require_memory_traffic && memory_data_checks == 0)
             `uvm_error("CLUSTER_MEMORY_EMPTY", "memory scoreboard did not compare any returned words")
         if (memory_data_mismatches != 0 || memory_unknown_reads != 0)
@@ -750,9 +786,11 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             pending_reads[0], pending_reads[1], pending_reads[2],
             pending_reads[3], pending_reads[4], pending_reads[5]), UVM_LOW)
         `uvm_info("CLUSTER_TASK_LIFECYCLE", $sformatf(
-            "epoch=%0d descriptors=%0d launches=%0d completion_starts=%0d retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
+            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
             task_epoch, task_descriptors_seen, task_launches_seen,
+            task_identity_launches_matched,
             task_completions_started, task_completions_retired,
+            task_no_cpl_retired,
             task_completion_word_writes, task_resets_abandoned,
             task_partial_completions_reset, task_tail_commit_checks,
             task_tail_checks_reset, task_duplicate_descriptors,

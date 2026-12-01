@@ -50,7 +50,7 @@ class ai_compute_cluster_monitor extends uvm_component;
                 vif.selected_line_valid || vif.selected_banked_valid ||
                 (|vif.selected_cnm_valid) || vif.launch_valid || (|vif.engine_busy) ||
                 vif.cpl_valid || vif.descriptor_done || vif.completion_start ||
-                vif.completion_done || cplq_tail_changed ||
+                vif.completion_done || vif.event_valid || cplq_tail_changed ||
                 (|vif.engine_done) || (|vif.engine_req_valid) ||
                 vif.core_spad_valid || vif.banked_valid ||
                 (|vif.cnm_valid) || vif.rsp_valid || vif.matrix_rsp_valid ||
@@ -68,6 +68,10 @@ class ai_compute_cluster_monitor extends uvm_component;
                 obs.legacy_queue_active = vif.legacy_queue_active;
                 obs.descriptor_op = vif.descriptor_op;
                 obs.descriptor_task_id = vif.descriptor_task_id;
+                obs.launch_task_id = vif.launch_task_id;
+                obs.event_valid = vif.event_valid;
+                obs.event_error = vif.event_error;
+                obs.event_error_code = vif.event_error_code;
                 obs.completion_start = vif.completion_start;
                 obs.completion_done = vif.completion_done;
                 obs.completion_base = vif.completion_base;

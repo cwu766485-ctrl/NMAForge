@@ -393,6 +393,12 @@ class ai_p1_system_stress_seq extends uvm_sequence;
         // ==================================================================
         // Phase 3: Fault x Engine x Recovery Cross Matrix
         // ==================================================================
+        // Align CMDQ/CPLQ head/tail pointers to slot 1 before Phase 3a..3j.
+        p_sequencer.reg_model.CMD_HEAD.write(st, 32'd1);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_TAIL.write(st, 32'd1);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd1);
+
         // 3a: Illegal opcode -> W1C continue
         if (stress_cov != null) stress_cov.begin_fault_case(P1_FAULT_ILLEGAL_OP, P1_ENG_SCALAR, P1_REC_W1C_CONTINUE);
         cfg_axi4_slave(.ar_gap(0), .aw_gap(0), .r_gap(1), .w_gap(0), .jitter(1'b0), .ooo_rd(1'b0));

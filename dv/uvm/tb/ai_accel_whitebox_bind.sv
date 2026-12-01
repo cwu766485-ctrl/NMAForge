@@ -75,6 +75,12 @@ module ai_accel_whitebox_probe(
     assign compute_obs.descriptor_error = ai_accel_top.desc_error;
     assign compute_obs.descriptor_op = ai_accel_top.desc_op;
     assign compute_obs.descriptor_task_id = ai_accel_top.desc_task_id;
+    assign compute_obs.launch_task_id = ai_accel_top.parallel_queue_mode_r ?
+        ai_accel_top.parallel_compute_dispatcher_u.launch_task_id :
+        ai_accel_top.command_processor_u.launch_task_id;
+    assign compute_obs.event_valid = ai_accel_top.processor_event_valid;
+    assign compute_obs.event_error = ai_accel_top.processor_event_error;
+    assign compute_obs.event_error_code = ai_accel_top.processor_event_error_code;
     assign compute_obs.macro_child_fetch = ai_accel_top.command_processor_u.macro_child_fetch_r;
     assign compute_obs.legacy_queue_active = ai_accel_top.legacy_queue_active_r;
     assign compute_obs.cpl_valid = ai_accel_top.cpl_spad_valid;
