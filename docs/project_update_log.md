@@ -1,5 +1,43 @@
 # Project update log
 
+## UVM Platform Deepening Pass: Write Ownership, Auto-Fed Fault Oracle, SPAD Desc/DMA Data Pred, 14/27 Golden Ops, Cross Cov — 2026-12-01
+
+Completed the 5-point deep hardening pass on `integration/nmaforge-v1.6_uvm_platform`
+(VCS `V-2023.12-SP1_Full64`, pre-layout RTL):
+
+- **Write Ledger Per-Engine Task Ownership** (`dv/uvm/env/scoreboard/ai_write_ledger.svh`,
+  `dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh`):
+  - Mapped each of the 7 compute engines (`engine_owner_seq[0:6]`) to its active launched
+    task's exact `issue_sequence` and required `records[idx].task_seq == task_seq` in
+    `verify_task_writes()` so same-epoch writes to identical addresses cannot cross-satisfy.
+- **Fault Oracle Identity Matching & Auto-Feeding** (`dv/uvm/env/scoreboard/ai_fault_oracle.svh`,
+  `dv/uvm/env/model/ai_descriptor_predictor.svh`, `dv/uvm/env/ai_accel_env.svh`):
+  - Upgraded `ai_fault_oracle` from FIFO pop to `(epoch, task_id)` identity matching +
+    abort-drain tracking, and wired `ai_descriptor_predictor` to automatically register
+    every decoded illegal 64B descriptor into `fault_oracle.expect_fault()`.
+- **Descriptor Predictor SPAD Path + Full-Field Checks** (`dv/uvm/env/model/ai_descriptor_predictor.svh`):
+  - Added SPAD-resident descriptor capture (`rsp_client == 3'd0`, 16 × 32-bit words) alongside
+    external DDR AXI4 fetch (`rid == 0`), and expanded all-field comparison to include `src1`,
+    `m_size`, `n_size`, `aux0`, `src0_stride`, and `src1_stride`.
+- **DMA Predictor Independent Load Data Verification** (`dv/uvm/env/model/ai_dma_predictor.svh`):
+  - Mapped observed AXI4 `R` beats (`id != 0`) to expected SPAD word data and verified every
+    DMA Load SPAD write against both expected address and expected data (`DMA_PRED_LOAD_DATA`).
+- **Golden Model Registry Expanded to 14/27 Opcodes** (`dv/uvm/env/model/ai_golden_model_registry.svh`):
+  - Added exact full-tensor predictors for Scalar Conv1x1 (`0x13`), Conv3x3 im2col (`0x14`),
+    DWConv3x3 (`0x15`), SFU Residual I32 (`0x34`), and SFU Requant I8 (`0x36`), reaching
+    6/6 Scalar INT8, 2/2 CNM, 2/2 KV, 2/2 FP16/BF16, and 2 SFU ops (14/27 total).
+- **Finer-Grained Platform Cross Coverage** (`dv/uvm/env/coverage/ai_platform_coverage.svh`):
+  - Added `cx_dtype_x_act`, `cx_op_x_parallel`, `cx_client_x_rw`, `cx_bank_x_rw`, and
+    `cx_chan_x_resp` with SPEC-backed `ignore_bins`.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_polish_cov`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across all 23 UVM tests (`0/0/0`):
+    - `cluster_e2e`: `DESC_PREDICTOR` `spad=50/50` all-field checks `0 mismatch`.
+    - `p1_stress_s1`: `FAULT_ORACLE` `expected=3 matched=3 unmatched=0`; `DMA_PREDICTOR`
+      `spad_addr_checks=289(err=0) load_data_checks=288(err=0)`.
+    - `crv_s1`: `DESC_PREDICTOR` `12/12` `0 mismatch`; `DMA_PREDICTOR` `load_data_checks=68(err=0)`.
+    - Merged URG: 25 functional groups, `GROUP=94.75%`, 0 unhit groups.
+
 ## Full 13-Component UVM Platform Upgrade (P0 Core Predictors + Agent Hardening + P1 Infrastructure) & A10-BUG-009 Fix — 2026-12-01
 
 Completed the full 13-component UVM verification platform architecture upgrade on

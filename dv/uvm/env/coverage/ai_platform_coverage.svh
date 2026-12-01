@@ -39,6 +39,9 @@ class ai_platform_coverage extends uvm_subscriber #(ai_semantic_event);
         cp_shift_nz: coverpoint (shift != 5'd0) { bins zero = {0}; bins nonzero = {1}; }
         cp_act:      coverpoint act             { bins none = {0}; bins relu = {1}; bins relu6 = {2}; }
         cp_bias:     coverpoint bias_en         { bins off = {0}; bins on = {1}; }
+        cx_dtype_x_act: cross cp_dtype, cp_act {
+            ignore_bins non_int8_act = !binsof(cp_dtype.int8) && !binsof(cp_act.none);
+        }
     endgroup
 
     // 3. Tensor shape coverage
@@ -57,12 +60,15 @@ class ai_platform_coverage extends uvm_subscriber #(ai_semantic_event);
             bins parallel_multi = {[2:7]};
         }
         cp_launch_op: coverpoint op {
-            bins scalar = {8'h10, 8'h11, 8'h12};
+            bins scalar = {8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15};
             bins cnm    = {8'h20, 8'h21};
             bins matrix = {8'h30, 8'h31};
             bins fp     = {8'h50, 8'h51};
             bins kv     = {8'h43, 8'h44};
             bins other  = default;
+        }
+        cx_op_x_parallel: cross cp_launch_op, cp_engine_busy_cnt {
+            ignore_bins other_op = binsof(cp_launch_op.other);
         }
     endgroup
 
@@ -77,6 +83,11 @@ class ai_platform_coverage extends uvm_subscriber #(ai_semantic_event);
         }
         cp_bank: coverpoint bank  { bins b0 = {0}; bins b1 = {1}; bins b2 = {2}; bins b3 = {3}; }
         cp_rw:   coverpoint is_wr { bins rd = {0}; bins wr = {1}; }
+        cx_client_x_rw: cross cp_client, cp_rw {
+            ignore_bins desc_no_wr = binsof(cp_client.desc_client) && binsof(cp_rw.wr);
+            ignore_bins cpl_no_rd  = binsof(cp_client.cpl_client)  && binsof(cp_rw.rd);
+        }
+        cx_bank_x_rw: cross cp_bank, cp_rw;
     endgroup
 
     // 6. DMA coverage
@@ -93,6 +104,10 @@ class ai_platform_coverage extends uvm_subscriber #(ai_semantic_event);
         }
         cp_id_grp: coverpoint (id == 4'd0) { bins desc_id0 = {1}; bins dma_id_nz = {0}; }
         cp_resp:   coverpoint resp         { bins okay = {2'b00}; bins slverr = {2'b10}; bins decerr = {2'b11}; }
+        cx_chan_x_resp: cross cp_chan, cp_resp {
+            ignore_bins non_resp_err = (binsof(cp_chan.ar) || binsof(cp_chan.aw) || binsof(cp_chan.w)) &&
+                                       !binsof(cp_resp.okay);
+        }
     endgroup
 
     // 8. Queue coverage

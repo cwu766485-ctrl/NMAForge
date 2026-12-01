@@ -84,8 +84,9 @@ class ai_accel_env extends uvm_env;
         compute_monitor.ap.connect(compute_coverage.analysis_export);
         compute_monitor.ap.connect(reset_fault_agent.driver.compute_imp);
 
-        // Wire Independent Descriptor Predictor into Compute Scoreboard
+        // Wire Independent Descriptor Predictor into Compute Scoreboard & Fault Oracle
         compute_scoreboard.desc_predictor = desc_predictor;
+        desc_predictor.fault_oracle       = fault_oracle;
         // Wire RAL handle into Passive IRQ Monitor / Reset Synchronizer
         irq_monitor_sb.reg_model          = reg_model;
 

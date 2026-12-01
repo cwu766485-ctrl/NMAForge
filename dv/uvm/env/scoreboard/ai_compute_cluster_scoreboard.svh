@@ -89,6 +89,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     ai_golden_model_registry model_registry;
     ai_write_ledger          write_ledger;
     ai_descriptor_predictor  desc_predictor;
+    int unsigned             engine_owner_seq[0:6];
     task_lifecycle_t task_queue[$];
     bit completion_record_active;
     bit completion_tail_check_pending;
@@ -141,6 +142,20 @@ class ai_compute_cluster_scoreboard extends uvm_component;
 
     function automatic bit opcode_is_macro(input bit [7:0] opcode);
         return opcode inside {8'h40, 8'h41, 8'h42};
+    endfunction
+
+    function automatic int engine_index_for_opcode(input bit [7:0] op);
+        case (op)
+            8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15: return 0; // scalar
+            8'h50, 8'h51:                             return 1; // fp
+            8'h20, 8'h21:                             return 2; // cnm
+            8'h30, 8'h31:                             return 3; // matrix
+            8'h32, 8'h33, 8'h34, 8'h35,
+            8'h36, 8'h37, 8'h38, 8'h39:               return 4; // sfu
+            8'h16, 8'h17:                             return 5; // cnn
+            8'h43, 8'h44:                             return 6; // kv
+            default:                                  return -1;
+        endcase
     endfunction
 
     function automatic bit [31:0] ring_next(
@@ -225,6 +240,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_queue[index].opcode == obs.launch_op &&
                 task_queue[index].task_id_valid &&
                 task_queue[index].task_id == obs.launch_task_id) begin
+                int eng_i = engine_index_for_opcode(obs.launch_op);
+                if (eng_i >= 0 && eng_i < 7)
+                    engine_owner_seq[eng_i] = task_queue[index].issue_sequence;
                 task_queue[index].launch_seen = 1'b1;
                 if (desc_exp != null && desc_exp.legal) begin
                     // Feed INDEPENDENTLY decoded descriptor parameters to Modular Golden Registry
@@ -623,6 +641,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             task_queue.delete();
             expected_by_seq.delete();
             write_ledger.on_reset(task_epoch);
+            for (int e = 0; e < 7; e++) engine_owner_seq[e] = 0;
             completion_record_active = 1'b0;
             completion_tail_check_pending = 1'b0;
             for (client = 0; client < 6; client++) begin
@@ -776,15 +795,20 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (obs.request_client == 3'd4)
                 write_expected_word(obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
             if (obs.request_client == 3'd2) begin
-                write_ledger.record_write(task_epoch, task_issue_sequence, obs.request_client,
-                                          obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
+                int unsigned owner_seq = 0;
                 accepted_engine_mask = obs.engine_req_valid & obs.engine_req_ready;
                 if ($countones(accepted_engine_mask) != 1)
                     `uvm_error("CLUSTER_MEMORY_OWNER", $sformatf(
                         "accepted core write must have one engine owner: valid=%07b ready=%07b addr=0x%08h",
                         obs.engine_req_valid, obs.engine_req_ready, obs.selected_spad_addr))
-                for (lane = 0; lane < 7; lane++)
-                    if (accepted_engine_mask[lane]) write_engine_hits[lane]++;
+                for (lane = 0; lane < 7; lane++) begin
+                    if (accepted_engine_mask[lane]) begin
+                        write_engine_hits[lane]++;
+                        owner_seq = engine_owner_seq[lane];
+                    end
+                end
+                write_ledger.record_write(task_epoch, owner_seq, obs.request_client,
+                                          obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
             end
         end
         if (obs.selected_line_valid && obs.selected_line_ready &&
@@ -809,7 +833,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                                  obs.selected_line_wdata[lane*32 +: 32],
                                  obs.selected_line_wstrb[lane*4 +: 4]);
                 if (obs.request_client == 3'd2)
-                    write_ledger.record_write(task_epoch, task_issue_sequence, obs.request_client,
+                    write_ledger.record_write(task_epoch, engine_owner_seq[3], obs.request_client,
                                               obs.selected_line_addr + (lane * 4),
                                               obs.selected_line_wdata[lane*32 +: 32],
                                               obs.selected_line_wstrb[lane*4 +: 4]);

@@ -69,9 +69,10 @@ class ai_write_ledger extends uvm_object;
         foreach (expected_writes[w]) begin
             wr = expected_writes[w];
             found_idx = -1;
-            // Search backwards for the most recent write to wr.addr in this epoch by expected_client
+            // Search backwards for the most recent write to wr.addr in this epoch owned by THIS exact task_seq
             for (idx = records.size() - 1; idx >= 0; idx--) begin
                 if (records[idx].epoch == epoch &&
+                    records[idx].task_seq == task_seq &&
                     records[idx].addr == wr.addr &&
                     !records[idx].matched) begin
                     found_idx = idx;

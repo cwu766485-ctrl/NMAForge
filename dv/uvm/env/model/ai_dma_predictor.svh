@@ -39,6 +39,14 @@ class ai_dma_predictor extends uvm_component;
     int unsigned observed_axi_aw_bursts;
     bit          reset_prev;
 
+    // Independent DMA Load/Store data tracking
+    bit [31:0]   load_expected_data[bit [31:0]];
+    bit [63:0]   ar_cur_addr[16];
+    bit [2:0]    ar_cur_size[16];
+    int unsigned dma_load_data_checks;
+    int unsigned dma_load_data_mismatches;
+    int unsigned dma_store_w_beats_seen;
+
     // Summary counters
     int unsigned dma_loads_predicted;
     int unsigned dma_stores_predicted;
@@ -66,6 +74,7 @@ class ai_dma_predictor extends uvm_component;
         csr_dma_cfg         = 32'd0;
         xfer_active         = 1'b0;
         expected_spad_set.delete();
+        load_expected_data.delete();
         observed_spad_writes   = 0;
         observed_axi_ar_bursts = 0;
         observed_axi_aw_bursts = 0;
@@ -138,9 +147,30 @@ class ai_dma_predictor extends uvm_component;
     endfunction
 
     function void write_dmapred_axi4(ai_axi4_observed_item tr);
+        int lane;
+        bit [63:0] word_ddr_addr;
+        bit [31:0] mapped_spad_addr;
         if (tr == null || !xfer_active) return;
-        if (tr.kind == AXI_AR && tr.id != 4'd0) observed_axi_ar_bursts++;
-        if (tr.kind == AXI_AW)                  observed_axi_aw_bursts++;
+        if (tr.kind == AXI_AR && tr.id != 4'd0) begin
+            observed_axi_ar_bursts++;
+            ar_cur_addr[tr.id] = tr.addr;
+            ar_cur_size[tr.id] = tr.size;
+        end
+        if (tr.kind == AXI_R && tr.id != 4'd0 && !xfer_is_store && !xfer_is_2d && !xfer_is_gather && tr.resp == 2'b00) begin
+            // Record independently observed DDR words mapped to expected SPAD addresses
+            int unsigned nwords = (ar_cur_size[tr.id] == 3'd2) ? 1 : 4;
+            int unsigned start_lane = (ar_cur_size[tr.id] == 3'd2) ? ar_cur_addr[tr.id][3:2] : 0;
+            for (lane = 0; lane < nwords; lane++) begin
+                word_ddr_addr = ar_cur_addr[tr.id] + (64'(lane) * 64'd4);
+                if (word_ddr_addr >= xfer_ddr_base) begin
+                    mapped_spad_addr = xfer_spad_base + 32'(word_ddr_addr - xfer_ddr_base);
+                    load_expected_data[mapped_spad_addr] = tr.data[(start_lane + lane)*32 +: 32];
+                end
+            end
+            ar_cur_addr[tr.id] += (64'd1 << ar_cur_size[tr.id]);
+        end
+        if (tr.kind == AXI_AW) observed_axi_aw_bursts++;
+        if (tr.kind == AXI_W && xfer_is_store) dma_store_w_beats_seen++;
     endfunction
 
     function void write_dmapred_compute(ai_compute_cluster_obs obs);
@@ -181,6 +211,16 @@ class ai_dma_predictor extends uvm_component;
                                 observed_spad_writes, exp_addr))
                         end else begin
                             expected_spad_set.delete(exp_addr);
+                            if (load_expected_data.exists(exp_addr)) begin
+                                dma_load_data_checks++;
+                                if (obs.selected_line_wdata[lane*32 +: 32] !== load_expected_data[exp_addr]) begin
+                                    dma_load_data_mismatches++;
+                                    `uvm_error("DMA_PRED_LOAD_DATA", $sformatf(
+                                        "Independent DMA load data mismatch at SPAD 0x%08h: got=0x%08h exp=0x%08h",
+                                        exp_addr, obs.selected_line_wdata[lane*32 +: 32], load_expected_data[exp_addr]))
+                                end
+                                load_expected_data.delete(exp_addr);
+                            end
                         end
                         observed_spad_writes++;
                     end
@@ -193,9 +233,10 @@ class ai_dma_predictor extends uvm_component;
         super.report_phase(phase);
         if (dma_loads_predicted > 0 || dma_stores_predicted > 0) begin
             `uvm_info("DMA_PREDICTOR_SUMMARY", $sformatf(
-                "loads=%0d stores=%0d dma_2d=%0d splits_4k=%0d spad_addr_checks=%0d mismatches=%0d",
+                "loads=%0d stores=%0d dma_2d=%0d splits_4k=%0d spad_addr_checks=%0d(err=%0d) load_data_checks=%0d(err=%0d) store_w_beats=%0d",
                 dma_loads_predicted, dma_stores_predicted, dma_2d_transfers,
-                dma_4k_splits_predicted, dma_spad_addr_checks, dma_spad_addr_mismatches), UVM_LOW)
+                dma_4k_splits_predicted, dma_spad_addr_checks, dma_spad_addr_mismatches,
+                dma_load_data_checks, dma_load_data_mismatches, dma_store_w_beats_seen), UVM_LOW)
         end
     endfunction
 endclass
