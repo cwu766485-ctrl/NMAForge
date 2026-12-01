@@ -134,6 +134,20 @@ module ai_tile_pipeline(
                                   buffer1_base : buffer0_base;
     wire [31:0] compute_buffer_base = compute_ctx1 ? buffer1_base : buffer0_base;
 
+    wire dma_retire_fire   = dma_inflight_r && dma_done;
+    wire dma_retire_err    = dma_retire_fire && dma_error;
+    wire dma_retire_ok     = dma_retire_fire && !dma_error;
+    wire dma_retire_last   = dma_retire_ok && dma_is_store_r &&
+                             (completed_tiles + 16'd1 == tile_count);
+    wire comp_retire_fire  = compute_inflight_r && compute_done;
+    wire comp_retire_err   = comp_retire_fire && compute_error;
+    wire comp_retire_ok    = comp_retire_fire && !compute_error;
+    wire dma_can_issue     = !dma_inflight_r && !dma_busy && !dma_done;
+    wire dma_store_fire    = dma_can_issue && store_issue;
+    wire dma_load_fire     = dma_can_issue && !store_issue && load_issue;
+    wire comp_issue_fire   = !compute_inflight_r && !compute_busy &&
+                             !compute_done && compute_issue;
+
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             ctx0_state_r <= CTX_EMPTY;
@@ -181,11 +195,9 @@ module ai_tile_pipeline(
             perf_stall_cycles <= 32'd0;
             completed_tiles <= 16'd0;
         end else begin
-            dma_start <= 1'b0;
-            compute_start <= 1'b0;
-            done <= 1'b0;
-
             if (start && !busy) begin
+                dma_start <= 1'b0;
+                compute_start <= 1'b0;
                 ctx0_state_r <= CTX_EMPTY;
                 ctx1_state_r <= CTX_EMPTY;
                 next_load_tile_r <= 16'd0;
@@ -206,8 +218,7 @@ module ai_tile_pipeline(
                 error <= config_invalid;
                 error_code <= config_invalid ? ERR_CONFIG : 4'd0;
                 busy <= !config_invalid;
-                if (config_invalid)
-                    done <= 1'b1;
+                done <= config_invalid;
             end else if (busy) begin
                 perf_total_cycles <= perf_total_cycles + 32'd1;
                 if (dma_active)
@@ -220,120 +231,129 @@ module ai_tile_pipeline(
                     perf_stall_cycles <= perf_stall_cycles + 32'd1;
 
                 if (abort) begin
+                    dma_start <= 1'b0;
+                    compute_start <= 1'b0;
                     busy <= 1'b0;
                     done <= 1'b1;
                     error <= 1'b1;
                     error_code <= ERR_ABORT;
                 end else begin
-                    // Retire DMA ownership before issuing the next transfer.
-                    if (dma_inflight_r && dma_done) begin
-                        dma_inflight_r <= 1'b0;
-                        if (dma_error) begin
-                            busy <= 1'b0;
-                            done <= 1'b1;
-                            error <= 1'b1;
-                            error_code <= dma_error_code;
-                        end else if (dma_is_store_r) begin
-                            if (!dma_owner_r)
-                                ctx0_state_r <= CTX_EMPTY;
-                            else
-                                ctx1_state_r <= CTX_EMPTY;
-                            completed_tiles <= completed_tiles + 16'd1;
-                            if (completed_tiles + 16'd1 == tile_count) begin
-                                busy <= 1'b0;
-                                done <= 1'b1;
-                                error <= 1'b0;
-                                error_code <= 4'd0;
-                            end
-                        end else begin
-                            if (!dma_owner_r)
-                                ctx0_state_r <= CTX_READY;
-                            else
-                                ctx1_state_r <= CTX_READY;
-                        end
+                    // Overall lifecycle status preserves exact sequential NBA priority:
+                    // compute error overrides same-cycle DMA retire status.
+                    if (comp_retire_err) begin
+                        busy <= 1'b0;
+                        done <= 1'b1;
+                        error <= 1'b1;
+                        error_code <= compute_error_code;
+                    end else if (dma_retire_err) begin
+                        busy <= 1'b0;
+                        done <= 1'b1;
+                        error <= 1'b1;
+                        error_code <= dma_error_code;
+                    end else if (dma_retire_last) begin
+                        busy <= 1'b0;
+                        done <= 1'b1;
+                        error <= 1'b0;
+                        error_code <= 4'd0;
+                    end else begin
+                        done <= 1'b0;
                     end
 
-                    if (compute_inflight_r && compute_done) begin
-                        compute_inflight_r <= 1'b0;
+                    if (dma_retire_ok && dma_is_store_r)
+                        completed_tiles <= completed_tiles + 16'd1;
+
+                    if (comp_retire_fire) begin
                         result <= compute_result;
                         element_count <= element_count + compute_elements;
-                        if (compute_error) begin
-                            busy <= 1'b0;
-                            done <= 1'b1;
-                            error <= 1'b1;
-                            error_code <= compute_error_code;
-                        end else if (!compute_owner_r) begin
-                            ctx0_state_r <= CTX_PRODUCED;
-                        end else begin
-                            ctx1_state_r <= CTX_PRODUCED;
-                        end
                     end
 
-                    // DMA priority is an in-order produced tile, followed by
-                    // a load into an empty context.  This prevents output
-                    // back-pressure from being hidden behind unlimited loads.
-                    if (!dma_inflight_r && !dma_busy && !dma_done) begin
-                        if (store_issue) begin
-                            dma_start <= 1'b1;
-                            dma_store <= 1'b1;
-                            dma_owner_r <= store_ctx1;
-                            dma_is_store_r <= 1'b1;
-                            dma_inflight_r <= 1'b1;
-                            dma_ext_addr <= next_store_ext_addr_r;
-                            dma_spad_addr <= dma_buffer_base + output_offset;
-                            dma_length_words <= output_words;
-                            if (store_ctx1)
-                                ctx1_state_r <= CTX_STORING;
-                            else
-                                ctx0_state_r <= CTX_STORING;
-                            next_store_tile_r <= next_store_tile_r + 16'd1;
-                            next_store_ext_addr_r <= next_store_ext_addr_r + ext_output_stride;
-                        end else if (load_issue) begin
-                            dma_start <= 1'b1;
-                            dma_store <= 1'b0;
-                            dma_owner_r <= load_ctx1;
-                            dma_is_store_r <= 1'b0;
-                            dma_inflight_r <= 1'b1;
-                            dma_ext_addr <= next_load_ext_addr_r;
-                            dma_spad_addr <= dma_buffer_base;
-                            dma_length_words <= input_words;
-                            if (load_ctx1) begin
-                                ctx1_tile_r <= next_load_tile_r;
-                                ctx1_state_r <= CTX_LOADING;
-                            end else begin
-                                ctx0_tile_r <= next_load_tile_r;
-                                ctx0_state_r <= CTX_LOADING;
-                            end
-                            next_load_tile_r <= next_load_tile_r + 16'd1;
-                            next_load_ext_addr_r <= next_load_ext_addr_r + ext_input_stride;
-                        end
+                    // DMA inflight and launch channel (retire and issue are mutually exclusive).
+                    if (dma_retire_fire) begin
+                        dma_inflight_r <= 1'b0;
+                        dma_start <= 1'b0;
+                    end else if (dma_store_fire) begin
+                        dma_start <= 1'b1;
+                        dma_store <= 1'b1;
+                        dma_owner_r <= store_ctx1;
+                        dma_is_store_r <= 1'b1;
+                        dma_inflight_r <= 1'b1;
+                        dma_ext_addr <= next_store_ext_addr_r;
+                        dma_spad_addr <= dma_buffer_base + output_offset;
+                        dma_length_words <= output_words;
+                        next_store_tile_r <= next_store_tile_r + 16'd1;
+                        next_store_ext_addr_r <= next_store_ext_addr_r + ext_output_stride;
+                    end else if (dma_load_fire) begin
+                        dma_start <= 1'b1;
+                        dma_store <= 1'b0;
+                        dma_owner_r <= load_ctx1;
+                        dma_is_store_r <= 1'b0;
+                        dma_inflight_r <= 1'b1;
+                        dma_ext_addr <= next_load_ext_addr_r;
+                        dma_spad_addr <= dma_buffer_base;
+                        dma_length_words <= input_words;
+                        if (load_ctx1)
+                            ctx1_tile_r <= next_load_tile_r;
+                        else
+                            ctx0_tile_r <= next_load_tile_r;
+                        next_load_tile_r <= next_load_tile_r + 16'd1;
+                        next_load_ext_addr_r <= next_load_ext_addr_r + ext_input_stride;
+                    end else begin
+                        dma_start <= 1'b0;
                     end
 
-                    if (!compute_inflight_r && !compute_busy && !compute_done) begin
-                        if (compute_issue) begin
-                            compute_start <= 1'b1;
-                            compute_owner_r <= compute_ctx1;
-                            compute_inflight_r <= 1'b1;
-                            launch_op <= compute_op;
-                            launch_src0 <= compute_buffer_base;
-                            launch_src1 <= weight_base;
-                            launch_dst <= compute_buffer_base + output_offset;
-                            launch_length <= compute_length;
-                            launch_m <= compute_m;
-                            launch_n <= compute_n;
-                            launch_k <= compute_k;
-                            launch_shift <= compute_shift;
-                            launch_activation <= compute_activation;
-                            launch_bias_base <= compute_bias_base;
-                            launch_bias_enable <= compute_bias_enable;
-                            if (compute_ctx1)
-                                ctx1_state_r <= CTX_COMPUTING;
-                            else
-                                ctx0_state_r <= CTX_COMPUTING;
-                            next_compute_tile_r <= next_compute_tile_r + 16'd1;
-                        end
+                    // Compute inflight and launch channel (retire and issue are mutually exclusive).
+                    if (comp_retire_fire) begin
+                        compute_inflight_r <= 1'b0;
+                        compute_start <= 1'b0;
+                    end else if (comp_issue_fire) begin
+                        compute_start <= 1'b1;
+                        compute_owner_r <= compute_ctx1;
+                        compute_inflight_r <= 1'b1;
+                        launch_op <= compute_op;
+                        launch_src0 <= compute_buffer_base;
+                        launch_src1 <= weight_base;
+                        launch_dst <= compute_buffer_base + output_offset;
+                        launch_length <= compute_length;
+                        launch_m <= compute_m;
+                        launch_n <= compute_n;
+                        launch_k <= compute_k;
+                        launch_shift <= compute_shift;
+                        launch_activation <= compute_activation;
+                        launch_bias_base <= compute_bias_base;
+                        launch_bias_enable <= compute_bias_enable;
+                        next_compute_tile_r <= next_compute_tile_r + 16'd1;
+                    end else begin
+                        compute_start <= 1'b0;
                     end
+
+                    // Context 0 state transition (preserves issue -> compute-retire -> dma-retire order).
+                    if (comp_issue_fire && !compute_ctx1)
+                        ctx0_state_r <= CTX_COMPUTING;
+                    else if (dma_store_fire && !store_ctx1)
+                        ctx0_state_r <= CTX_STORING;
+                    else if (dma_load_fire && !load_ctx1)
+                        ctx0_state_r <= CTX_LOADING;
+                    else if (comp_retire_ok && !compute_owner_r)
+                        ctx0_state_r <= CTX_PRODUCED;
+                    else if (dma_retire_ok && !dma_owner_r)
+                        ctx0_state_r <= dma_is_store_r ? CTX_EMPTY : CTX_READY;
+
+                    // Context 1 state transition.
+                    if (comp_issue_fire && compute_ctx1)
+                        ctx1_state_r <= CTX_COMPUTING;
+                    else if (dma_store_fire && store_ctx1)
+                        ctx1_state_r <= CTX_STORING;
+                    else if (dma_load_fire && load_ctx1)
+                        ctx1_state_r <= CTX_LOADING;
+                    else if (comp_retire_ok && compute_owner_r)
+                        ctx1_state_r <= CTX_PRODUCED;
+                    else if (dma_retire_ok && dma_owner_r)
+                        ctx1_state_r <= dma_is_store_r ? CTX_EMPTY : CTX_READY;
                 end
+            end else begin
+                dma_start <= 1'b0;
+                compute_start <= 1'b0;
+                done <= 1'b0;
             end
         end
     end

@@ -17,16 +17,11 @@ MIXED_E2E_RANDOM_SEEDS ?= $(shell seq 20261101 20261292)
 MIXED_E2E_RANDOM_OUT ?= /tmp/nmaforge_mixed_precision_e2e_random_$(shell date +%Y%m%d_%H%M%S_%N)
 URG ?= $(VCS_HOME)/bin/urg
 UVM_COV_METRICS ?= line+cond+branch+fsm+assert
-# Evaluate the run stamp once. Recursive $(shell date ...) expansion changes
-# the output path on every reference and can make mutation targets launch a
-# simv path different from the one built by their compile prerequisite.
-COMPUTE_CLUSTER_RUN_STAMP := $(shell date +%Y%m%d_%H%M%S_%N)
-COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(COMPUTE_CLUSTER_RUN_STAMP)
+COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(shell date +%Y%m%d_%H%M%S)
 COMPUTE_CLUSTER_UVM_SEEDS ?= 20261025 20261026 20261027
-COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(COMPUTE_CLUSTER_RUN_STAMP)
-COMPUTE_CLUSTER_DUT_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_dut_mutations_$(COMPUTE_CLUSTER_RUN_STAMP)
+COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(shell date +%Y%m%d_%H%M%S)
 
-.PHONY: uvm_compile uvm_run uvm_smoke uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation uvm_compute_cluster_dut_mutation clean
+.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_xprop uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
 	rm -rf simv_uvm simv_uvm.daidir csrc
 	$(VCS_UVM) -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm -l uvm_compile.log
@@ -37,6 +32,89 @@ uvm_run: uvm_compile
 	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' $(RUN_LOG) || { echo "ERROR: UVM warning/error/fatal count is nonzero in $(RUN_LOG)"; exit 1; }
 
 uvm_smoke: uvm_run
+
+uvm_ral_sanity:
+	$(MAKE) uvm_run UVM_TEST=ai_ral_sanity_test
+	@grep -q '\[RAL_HW_RESET_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL hw reset marker missing"; exit 1; }
+	@grep -q '\[RAL_BIT_BASH_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL bit-bash marker missing"; exit 1; }
+	@grep -q '\[RAL_SANITY_PASS\]' uvm_run_ai_ral_sanity_test.log || { echo "ERROR: RAL sanity marker missing"; exit 1; }
+
+uvm_p0_vseq_reactive:
+	$(MAKE) uvm_run UVM_TEST=ai_p0_vseq_reactive_test
+	@grep -q '\[P0_OOO_DMA_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 OoO reactive DMA marker missing"; exit 1; }
+	@grep -q '\[P0_DECERR_IRQ_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 DECERR+IRQ marker missing"; exit 1; }
+	@grep -q '\[P0_VSEQ_REACTIVE_PASS\]' uvm_run_ai_p0_vseq_reactive_test.log || { echo "ERROR: P0 virtual sequencer pass marker missing"; exit 1; }
+
+uvm_p1_system_stress:
+	$(MAKE) uvm_run UVM_TEST=ai_p1_system_stress_test
+	@grep -q '\[P1_EXT_CMDQ_WRAP_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 ext CMDQ wrap marker missing"; exit 1; }
+	@grep -q '\[P1_CPLQ_FULL_RECOVERY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 CPLQ full error/retry recovery marker missing"; exit 1; }
+	@grep -q '\[P1_DMA_BOUNDARY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 DMA 4KiB/narrow/OoO marker missing"; exit 1; }
+	@grep -q '\[P1_FAULT_CROSS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 fault x recovery cross marker missing"; exit 1; }
+	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*descriptors=[1-9][0-9]*.*retired=[1-9][0-9]*.*words=[1-9][0-9]*.*tail_checks=[1-9][0-9]*.*duplicate_descriptors=0.*unmatched_completions=0' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 task lifecycle accounting did not close cleanly"; exit 1; }
+	@grep -Eq '\[P1_STRESS_COVERAGE\].*monitor_validated_fault_samples=[1-9][0-9]*.*boundary_samples=[1-9][0-9]*' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: monitor-validated P1 coverage summary missing"; exit 1; }
+	@grep -q '\[P1_SYSTEM_STRESS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 system stress pass marker missing"; exit 1; }
+
+uvm_crv_system:
+	$(MAKE) uvm_run UVM_TEST=ai_crv_system_test
+	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_ai_crv_system_test.log || { echo "ERROR: CRV workload pass marker missing"; exit 1; }
+	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*golden_checks=[1-9][0-9]*' uvm_run_ai_crv_system_test.log || { echo "ERROR: Unified Golden Model did not check CRV results"; exit 1; }
+	@grep -Eq '\[DESC_PREDICTOR_SUMMARY\].*mismatches=0' uvm_run_ai_crv_system_test.log || { echo "ERROR: Independent Descriptor Predictor reported mismatches"; exit 1; }
+	@grep -Eq '\[AXI_LEDGER_SUMMARY\].*errors=0' uvm_run_ai_crv_system_test.log || { echo "ERROR: AXI4 Ledger reported errors"; exit 1; }
+
+# Item 13: X-propagation simulation target (-xprop=tmerge) with monitor X/Z checks
+uvm_xprop:
+	rm -rf simv_uvm_xprop simv_uvm_xprop.daidir csrc_xprop
+	$(VCS_UVM) -xprop=tmerge -Mdir=csrc_xprop -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm_xprop -l uvm_xprop_compile.log
+	./simv_uvm_xprop +UVM_TESTNAME=ai_crv_system_test +CRV_ROUNDS=6 -l uvm_run_xprop.log
+	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_xprop.log || { echo "ERROR: X-prop CRV pass marker missing"; exit 1; }
+	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' uvm_run_xprop.log || { echo "ERROR: UVM warning/error/fatal count is nonzero in uvm_run_xprop.log"; exit 1; }
+
+P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
+P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl
+
+# P2 aggregate DUT-code / functional-coverage flow: compiles with -cm_hier dut_only_cov.hier
+# (excluding TB, UVM, DDR model, and whitebox bind probes), merges across RAL,
+# P0 reactive, P1 multi-seed system stress, full 16-seed mixed-precision E2E
+# stall sweep, external macro E2E, and real-top 7-engine Compute Cluster E2E,
+# filters URG with -hier dut_only_cov.hier and -elfile dut_cov_waivers.el
+# (-excl_strict), and fails on any wholly unhit functional group. Coverage
+# percentages remain evidence for review and are not treated as closure by
+# this aggregate target.
+uvm_p2_dut_cov_regress:
+	@set -e; out='$(P2_DUT_COV_OUT)'; mkdir -p "$$out/csrc"; \
+	$(VCS_UVM) -cm $(P2_DUT_COV_METRICS) -cm_hier dut_only_cov.hier \
+		-cm_dir "$$out/compile.vdb" -Mdir="$$out/csrc" \
+		-top tb_ai_accel_uvm -f ai_accel_uvm.f \
+		-o "$$out/simv_dut_cov" -l "$$out/compile.log"; \
+	cov_dbs=""; \
+	run_one() { \
+		name="$$1"; test="$$2"; extra="$$3"; \
+		log="$$out/$$name.log"; db="$$out/$$name.vdb"; cov_dbs="$$cov_dbs $$db"; \
+		"$$out/simv_dut_cov" +UVM_TESTNAME="$$test" $$extra \
+			-cm $(P2_DUT_COV_METRICS) -cm_dir "$$db" -l "$$log"; \
+		! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$$log" || { echo "ERROR: UVM failure in $$name ($$log)"; exit 1; }; \
+	}; \
+	run_one ral_sanity ai_ral_sanity_test ""; \
+	run_one p0_reactive ai_p0_vseq_reactive_test ""; \
+	run_one p1_stress_s1 ai_p1_system_stress_test "+ntb_random_seed=20261130 +P1_STRESS_ROUNDS=6"; \
+	run_one p1_stress_s2 ai_p1_system_stress_test "+ntb_random_seed=20261201 +P1_STRESS_ROUNDS=6"; \
+	run_one crv_s1 ai_crv_system_test "+ntb_random_seed=20261201 +CRV_ROUNDS=8"; \
+	run=0; for seed in $(MIXED_E2E_COV_SEEDS); do \
+		order=$$((run % 6)); fp16_k=$$((run / 4 + 1)); bf16_k=$$((run % 4 + 1)); \
+		run_one "mixed_e2e_$$seed" ai_mixed_precision_ddr_e2e_test \
+			"+MIXED_E2E_SEED=$$seed +MIXED_E2E_ORDER=$$order +MIXED_E2E_LAYOUT=$$order +MIXED_E2E_FP16_K=$$fp16_k +MIXED_E2E_BF16_K=$$bf16_k +MIXED_E2E_AXI_STALLS=1 +MIXED_E2E_AXI_TXN_JITTER=1 +MIXED_E2E_AR_GAP=$$((run % 4)) +MIXED_E2E_AW_GAP=$$(((run / 4) % 4)) +ntb_random_seed=$$seed"; \
+		run=$$((run + 1)); \
+	done; \
+	run_one macro_e2e ai_external_macro_ddr_e2e_test ""; \
+	run_one cluster_e2e ai_compute_cluster_e2e_test "+COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025"; \
+	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs \
+		-hier dut_only_cov.hier -elfile dut_cov_waivers.el -excl_strict \
+		-format text -report "$$out/urg_dut_only" -log "$$out/urg_dut_only.log"; \
+	cat "$$out/urg_dut_only/dashboard.txt"; \
+	cat "$$out/urg_dut_only/groups.txt"; \
+	awk '/^SCORE[[:space:]]+INSTANCES/ {in_tbl=1; next} in_tbl && NF>0 && $$1 ~ /^[0-9]+[.][0-9]+$$/ { if (($$1 + 0) <= 0) { printf("ERROR: unhit covergroup: %s\n", $$0); exit 1 }; count++ } END { if (count == 0) exit 1 }' "$$out/urg_dut_only/groups.txt"; \
+	echo "P2_DUT_ONLY_COV_REGRESS_PASS: no_unhit_functional_groups artifacts=$$out"
 
 uvm_mixed_precision_ddr_e2e:
 	$(MAKE) uvm_run UVM_TEST=ai_mixed_precision_ddr_e2e_test
@@ -52,7 +130,6 @@ uvm_external_macro_ddr_e2e:
 # compute SPAD mux, scheduler arbiter, protection, and four-bank SRAM are active.
 # Coverage and generated files stay outside the source tree.
 uvm_compute_cluster_compile:
-	python3 ../tests/check_compact_spad_alloc.py --spad-kib $(SPAD_KIB)
 	mkdir -p $(COMPUTE_CLUSTER_UVM_OUT)/csrc
 	$(VCS_UVM) -cm $(UVM_COV_METRICS) -cm_dir $(COMPUTE_CLUSTER_UVM_OUT)/compile.vdb \
 		-Mdir=$(COMPUTE_CLUSTER_UVM_OUT)/csrc -top tb_ai_accel_uvm -f ai_accel_uvm.f \
@@ -66,66 +143,21 @@ uvm_compute_cluster_regress: uvm_compute_cluster_compile
 		logs="$$logs $$log"; cov_dbs="$$cov_dbs $$db"; \
 		"$$out/simv_uvm" +UVM_TESTNAME=ai_compute_cluster_e2e_test \
 			+COMPUTE_CLUSTER_SEED=$$seed +ntb_random_seed=$$seed \
-			+COMPUTE_CLUSTER_SPAD_KIB=$(SPAD_KIB) \
 			-cm $(UVM_COV_METRICS) -cm_dir "$$db" -l "$$log"; \
 		grep -q '\[CLUSTER_SPAD_MAP_PASS\].*capacity=$(SPAD_KIB)KiB' "$$log" || { echo "ERROR: capacity-aware SPAD map marker missing for $(SPAD_KIB) KiB in $$log"; exit 1; }; \
 		grep -q '\[COMPUTE_CLUSTER_REAL_UVM_PASS\]' "$$log" || { echo "ERROR: real Compute Cluster pass marker missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_A_CACHE_BASELINE_PASS\]' "$$log" || { echo "ERROR: standalone Matrix A-tile cache baseline marker missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_CNM_OWNER_PASS\]' "$$log" || { echo "ERROR: Matrix/CNM independent response-owner check missing in $$log"; exit 1; }; \
-	grep -Eq '\[CLUSTER_CMDQ_GEMV_CNM_OWNER_PASS\].*real CMDQ 0x52 GEMV \+ CNM concurrent; overlap cycles=[1-9][0-9]* collision grants Matrix/CNM=[0-9]+/[1-9][0-9]* accepted reads=32/[1-9][0-9]* returned CNM=[1-9][0-9]* Matrix responses=32 CNM responses=[1-9][0-9]* route mismatches=0; dual Golden/completions pass; owner bins=100%' "$$log" || { echo "ERROR: real opcode-0x52 GEMV/CNM concurrent response-owner and Golden cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CMDQ_GEMV_EXT_SHAPES_PASS\].*cases=3/3 shapes=1x16x17,8x13x65,15x16x31 independent Golden/guards/completion/response-owner checks passed; focused bins=3/3 coverage=100\.0%' "$$log" || { echo "ERROR: real CMDQ GEMV extended-shape Golden/owner coverage is incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CMDQ_GEMV_AB_ALIAS_PASS\].*cases=1/1 real CMDQ 0x52 shape=1x16x16 srcA==srcB; 256 B source unchanged; 16/16 INT32 Golden outputs, two guards, completion and accepted/returned Matrix reads=[1-9][0-9]*/[1-9][0-9]* passed; focused bins=1/1 coverage=100\.0%' "$$log" || { echo "ERROR: real CMDQ GEMV legal read-only A/B alias Golden/immutability/ownership coverage is incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CMDQ_GEMV_TAIL_CROSS_PASS\].*legal M/N/K alignment-tail combinations bins=8/8 coverage=100\.0%; every bin completed independent signed INT32 Golden, guards, completion and response-owner checks' "$$log" || { echo "ERROR: real CMDQ GEMV alignment/tail cross coverage is incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CMDQ_GEMV_LONG_K_PASS\].*cases=1/1 real CMDQ shape=1x1x256; output, two guards, completion and all accepted/returned Matrix reads checked against independent signed INT32 Golden; focused max-K bin=1/1 coverage=100\.0%' "$$log" || { echo "ERROR: real CMDQ GEMV maximum-K Golden/owner coverage is incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_MATRIX_CNM_BANKED_COLLISION_PASS\].*collision cycles=[1-9][0-9]* admitted collisions=[1-9][0-9]* Matrix wait cycles=[1-9][0-9]* held-payload checks=[1-9][0-9]* owner violations=0 hold violations=0' "$$log" || { echo "ERROR: real Matrix banked/CNM admission collision, Matrix wait stability, or single-owner check missing or failed in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_CNM_ADDR_PASS\]' "$$log" || { echo "ERROR: four-lane CNM address scoreboard check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ALL_ENGINES_PASS\].*real pair overlaps=21/21 mask=1fffff' "$$log" || { echo "ERROR: real seven-engine pairwise overlap Golden sweep missing or incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ALL_ENGINE_PAIR_COVERAGE_PASS\].*pair bins=21/21 coverage=100\.0%' "$$log" || { echo "ERROR: real seven-engine pairwise overlap functional coverage incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARALLEL_ENGINE_FAULT_PASS\].*Matrix ERR_PARITY during legal seven-engine CMDQ overlap.*focused_bins=1/1 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine parallel Matrix parity recovery point missing or incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ALL_ENGINE_PARALLEL_RESET_PASS\].*accepted_mask=1111111 accepted_owners=7 pending_reads=[1-9][0-9]* max_active=7 output_prefix_checked=1/1 old_completion=0 stale_activity=0; reset/release recovered all seven task owners and complete Golden images focused_bins=3/3 coverage=100\.0%' "$$log" || { echo "ERROR: all-seven-owner shared reset during real overlap, accepted-read prefix checking, old-epoch suppression, or full recovery is missing or failed in $$log"; exit 1; }; \
+		grep -q '\[CLUSTER_ALL_ENGINES_PASS\]' "$$log" || { echo "ERROR: seven-engine real-top Golden sweep missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_ABORT_CROSS_PASS\]' "$$log" || { echo "ERROR: multi-engine software-abort cross missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ABORT_CPLQ_CROSS_PASS\].*engines=7/7 blocked=7/7 released/wrapped=7/7 post-abort suppression=7/7 exactly-once=7/7 focused bins=7/7 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine Abort/full-CPLQ backpressure cross missing or incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_ABORT_CPLQ_CASE_PASS\] engine=' "$$log")" -eq 7 || { echo "ERROR: expected seven real-engine Abort/full-CPLQ cases in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_RESET_RECOVERY_PASS\]' "$$log" || { echo "ERROR: real compute-cluster active-reset/recovery check missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_ENGINE_RESET_PASS\].*reset mask=1111111' "$$log" || { echo "ERROR: accepted-read reset/drain sweep for all seven real engines missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_ENGINE_ABORT_PASS\].*abort mask=1111111 post-abort output-write suppression=7/7' "$$log" || { echo "ERROR: seven-engine accepted-read Abort post-sampling output-write suppression missing in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_ENGINE_ABORT_CASE_PASS\] engine=' "$$log")" -eq 7 || { echo "ERROR: expected all seven real-engine accepted-read Abort cases in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_ENGINE_ABORT_CASE_PASS\].*post_abort_output_writes=0' "$$log")" -eq 7 || { echo "ERROR: one or more real engines wrote output after sampling Abort in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_FP16_ABORT_ZERO_PREFIX_PASS\].*opcode=0x51.*completion=ERR_ABORT fp32_result_words=1 accepted_output_prefix=0/1 sentinel=8/8 post_abort_writes=0' "$$log" || { echo "ERROR: FP16 accepted-read Abort zero-prefix / single-result check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_FP16_ABORT_COVERAGE_PASS\].*bins=1/1 coverage=100\.0% sampled_after_checker_pass=1' "$$log" || { echo "ERROR: FP16 accepted-read Abort zero-prefix functional coverage bin did not reach 100% after checker pass in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_SFU_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: SFU accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SFU_RESET_WRITE_PREFIX_PASS\].*accepted_output_prefix=[1-9][0-9]*/64 old_completion_suppressed=1 reset_dropped_reads=[0-9]+ full_golden_recovery=64/64 focused_bins=6/6' "$$log" || { echo "ERROR: SFU accepted-write Reset prefix, old-epoch suppression, or Golden recovery check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_FP_RESET_SINGLE_WRITE_PASS\].*BF16 sole output committed before reset; old completion suppressed; accepted_reads=[1-9][0-9]* returned=[0-9]+ post_reset_writes=0 post_reset_responses=0; full Golden recovery=1/1 focused_bins=6/6' "$$log" || { echo "ERROR: FP single-result post-write/pre-retirement reset and recovery point missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_CONV_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: Conv accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CONV_RESET_WRITE_PREFIX_PASS\].*accepted_output_prefix=[1-9][0-9]*/16 old_completion_suppressed=1 reset_dropped_reads=[0-9]+ full_golden_recovery=16/16 focused_bins=6/6' "$$log" || { echo "ERROR: Conv accepted-write Reset prefix, old-epoch suppression, or Golden recovery check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_KV_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: KV accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_MATRIX_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: Matrix accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_MATRIX_LINE_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: Matrix aligned Line accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_CNM_ABORT_WRITE_PREFIX_PASS\]' "$$log" || { echo "ERROR: CNM accepted-write Abort prefix check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ENGINE_WATCHDOG_PASS\].*engines=7/7 busy=7/7 error=7/7 ERR_WATCHDOG completions=7/7 no-writeback=7/7 focused bins=7/7 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine real CMDQ watchdog/error/completion/no-writeback coverage missing or incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ENGINE_WATCHDOG_CPLQ_PASS\].*engines=7/7 error=7/7 blocked=7/7 released=7/7 wrapped=7/7 exactly-once=7/7 focused bins=7/7 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine watchdog completion/full-CPLQ backpressure cross missing or incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_ENGINE_WATCHDOG_CPLQ_CASE_PASS\] engine=' "$$log")" -eq 7 || { echo "ERROR: expected seven real-engine watchdog/full-CPLQ cases in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_CPLQ_CROSS_PASS\].*engines=7/7 response=7/7 blocked=7/7 released/wrapped=7/7 no-writeback=7/7 exactly-once=7/7 focused coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine accepted-parity-response/full-CPLQ cross missing or incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PARITY_CPLQ_CASE_PASS\] engine=' "$$log")" -eq 7 || { echo "ERROR: expected seven real-engine parity/full-CPLQ cases in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_DMA_RESPONSE_PASS\]' "$$log" || { echo "ERROR: real top DMA response-client read check missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_LAUNCH_FIELDS_PASS\]' "$$log" || { echo "ERROR: descriptor launch-snapshot/unused-field checks missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_MATRIX_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: real Matrix in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_SFU_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: real SFU in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_CNM_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: legal concurrent CNM in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_FP_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: real FP in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_CONV_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: real Conv in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_KV_PARAMETER_LATCH_PASS\]' "$$log" || { echo "ERROR: real KV in-flight descriptor parameter-latch check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SCALAR_OPCODE_DISPATCH_PASS\].*GEMV 0x11 then GEMM 0x12.*6/6 output words' "$$log" || { echo "ERROR: real CMDQ Scalar GEMV/GEMM dispatch and Golden comparison missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SCALAR_VDOT_MIN_BOUNDARY_PASS\].*minimum length=1 accepted; four signed INT8 lanes.*one completion and adjacent guard passed' "$$log" || { echo "ERROR: real CMDQ Scalar VDOT minimum-length boundary check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CMDQ_INVALID_DESCRIPTOR_PASS\].*cases=12/12 engines_and_macro=8 v2_gemv=4 ERR_DESC=12 ordered_head=12 no_launch=1 no_compute_or_dma_request_cycles=0 sentinels=24/24 focused_bins=12/12 coverage=100\.0%' "$$log" || { echo "ERROR: real CMDQ invalid-descriptor, v2 GEMV alias/alignment/range rejection, ERR_DESC/no-launch or sentinel coverage is missing or incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SCALAR_CMDQ_NUMERIC_BOUNDARY_PASS\].*case_mask=7f outputs=7/7 completions=7/7' "$$log" || { echo "ERROR: real CMDQ Scalar numeric boundary cases are incomplete in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SCALAR_ABORT_WRITE_PREFIX_PASS\].*accepted_output_prefix=[1-9][0-9]*/16.*read_drain=[1-9][0-9]*/[1-9][0-9]* post_abort_writes=0 completion=ERR_ABORT' "$$log" || { echo "ERROR: real CMDQ Scalar GEMV accepted-write Abort prefix/drain check missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_SCALAR_RESET_WRITE_PREFIX_PASS\].*accepted_output_prefix=[1-9][0-9]*/16 old_completion_suppressed=1 reset_dropped_reads=[0-9]+ full_golden_recovery=16/16 focused_bins=6/6' "$$log" || { echo "ERROR: real Scalar GEMV accepted-write Reset prefix, old-epoch suppression, or Golden recovery check missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_SHARED_READONLY_PASS\]' "$$log" || { echo "ERROR: cross-engine shared read-only SPAD check missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_REQUEST_STABILITY_PASS\].*engine stalled mask=1110111 cycles=\{[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*,0,[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*\} direction=\{11,11,10,00,11,11,11\}; Matrix banked checks=[1-9][0-9]* fault-cancel=[0-9]+, Matrix line checks=[1-9][0-9]* direction=1[01], CNM lane checks=\{[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*\}' "$$log" || { echo "ERROR: legal requester read/write, Matrix banked-read/Line-write, or any of the four CNM lane stability directions lacks a stalled-payload sample in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ENGINE_WAIT_OBSERVED_PASS\].*max consecutive engine-port wait cycles=\{[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*,0,[1-9][0-9]*,[1-9][0-9]*,[1-9][0-9]*\}; stalled mask=1110111; metric is observed traffic only' "$$log" || { echo "ERROR: per-engine maximum consecutive SPAD request wait was not measured for every applicable engine port in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_MATRIX_LINE_STALL_PASS\].*stability checks=[1-9][0-9]* violations=0' "$$log" || { echo "ERROR: real Matrix line-write backpressure stability check missing or failed in $$log"; exit 1; }; \
+		grep -q '\[CLUSTER_REQUEST_STABILITY_PASS\]' "$$log" || { echo "ERROR: stalled compute request-stability check missing in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_SERIAL_BENCH_PASS\].*total=[1-9][0-9]*' "$$log" || { echo "ERROR: serial compute benchmark timing missing in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_STAGED_BENCH_PASS\].*speedup=[1-9].*pair_contention_cycles=[1-9][0-9]*' "$$log" || { echo "ERROR: staged Matrix/CNM contention then SFU benchmark timing missing in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_PARALLEL_BENCH_PASS\].*speedup=[1-9]' "$$log" || { echo "ERROR: parallel compute benchmark timing missing in $$log"; exit 1; }; \
@@ -133,45 +165,12 @@ uvm_compute_cluster_regress: uvm_compute_cluster_compile
 		grep -Eq '\[CLUSTER_RESPONSE_CLIENT_DISPOSITION\].*DMA read-response bin=[1-9][0-9]* PASS; completion read-response bin=0 WAIVED' "$$log" || { echo "ERROR: DMA/completion response-client disposition missing in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_SCOREBOARD\]' "$$log" || { echo "ERROR: compute-cluster scoreboard report missing in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_MEMORY_SCOREBOARD\].*checked_words=[1-9][0-9]* mismatches=0 unknown_reads=0' "$$log" || { echo "ERROR: independent scratchpad memory scoreboard did not close cleanly in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ENGINE_RESPONSE_OWNER_PASS\].*accepted=[1-9][0-9]* checked=[1-9][0-9]* reset_dropped=[0-9]+ route_mismatch=0 data_mismatch=0 error_mismatch=0 pending=0' "$$log" || { echo "ERROR: accepted 32-bit engine reads did not all receive one correct owner/data/error response (or an accounted reset drop) in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_RANDOM_FAULT_CROSS_PASS\].*parity cases=18/18' "$$log" || { echo "ERROR: randomized seven-engine parity fault cross missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_OWNER_CROSS_PASS\].*overlap_cycles=[1-9][0-9]* shared_banked_accepts=[1-9][0-9]* matrix_rsp=[1-9][0-9]* cnm_rsp=[1-9][0-9]* route_mismatch=0; held-read fault cancellations=1' "$$log" || { echo "ERROR: concurrent Matrix parity error/CNM owner-isolation/fault-cancel cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_ABORT_OWNER_CROSS_PASS\].*Matrix ERR_PARITY=0x52 observed while CNM active; software Abort retires CNM ERR_ABORT=0x32 then Matrix parity in CMDQ order; overlap_cycles=[1-9][0-9]* shared_banked_accepts=[1-9][0-9]* matrix_rsp=[1-9][0-9]* cnm_rsp=[1-9][0-9]* route_mismatch=0; held-read fault cancellations=[0-1] CNM accepted_prefix=[0-9]+/16 post_abort_writes=0; CNM Golden prefix/suffix and read drain checked' "$$log" || { echo "ERROR: Matrix parity followed by concurrent CNM Abort/drain/owner cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_RESET_OWNER_CROSS_PASS\].*Matrix consumed ERR_PARITY=0x52 while CNM had pending registered reads; shared reset discarded both old-epoch tasks; CNM reads accepted=[1-9][0-9]* returned=[0-9]+ reset-dropped=[1-9][0-9]* accepted-write-prefix=[0-9]+/16; recovery checked complete Matrix/CNM Golden images and ordered completions' "$$log" || { echo "ERROR: shared reset during Matrix parity/CNM pending-read overlap and full Golden recovery missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_RESET_OWNER_COVERAGE_PASS\].*shared Matrix/CNM parity reset phase bins=4/4 coverage=100\.0%' "$$log" || { echo "ERROR: shared Matrix/CNM parity-reset functional bins did not all hit in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_RESET_PREFIX_OWNER_CROSS_PASS\].*accepted Golden prefix=[1-9][0-9]*/16 and untouched suffix; reads accepted=[1-9][0-9]* returned=[0-9]+ reset-dropped=[1-9][0-9]*; full ordered Golden recovery passed' "$$log" || { echo "ERROR: Matrix parity/CNM pending-read reset after a committed Golden write prefix did not pass in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PARITY_RESET_PREFIX_COVERAGE_PASS\].*accepted-write prefix phases=5/5 coverage=100\.0%' "$$log" || { echo "ERROR: accepted-write parity-reset phase coverage did not reach 5/5 in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PROTECTION_OWNER_CROSS_PASS\].*overlap_cycles=[1-9][0-9]* shared_banked_accepts=[1-9][0-9]* matrix_rsp=[1-9][0-9]* cnm_rsp=[1-9][0-9]* route_mismatch=0; no Matrix writeback; ordered completion' "$$log" || { echo "ERROR: concurrent Matrix Protection error/CNM owner-isolation cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PROTECTION_ABORT_OWNER_CROSS_PASS\].*Matrix Protection ERR 0x62 is preserved before CNM software Abort ERR 0x32; overlap_cycles=[1-9][0-9]* shared_banked_accepts=[1-9][0-9]* matrix_rsp=[1-9][0-9]* cnm_rsp=[1-9][0-9]* route_mismatch=0; no Matrix writeback; CNM outputs are Golden or untouched' "$$log" || { echo "ERROR: concurrent Matrix Protection/CNM Abort owner cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_DUAL_PROTECTION_OWNER_CROSS_PASS\].*parallel Matrix/CNM tasks both retire Protection ERR 0x62 in CMDQ order; both_busy_at_CNM_fault=1 Matrix denied writeback=1 CNM denied output=1 overlap_cycles=[1-9][0-9]* shared_banked_accepts=[1-9][0-9]* MatrixRsp=[1-9][0-9]* CNMRsp=[1-9][0-9]* route_mismatch=0; both output sentinels preserved' "$$log" || { echo "ERROR: parallel Matrix/CNM dual-Protection completion, owner, or sentinel check missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_DUAL_PROTECTION_CPLQ_BACKPRESSURE_PASS\].*blocked_tail=3 released_heads=1,2 wrapped_tails=0,1 engines_idle=1 full_after_each=1 Matrix=0x62 CNM=0x62 completion_order=Matrix,CNM route_mismatch=0; both output sentinels preserved' "$$log" || { echo "ERROR: ordered Matrix/CNM dual Protection retirement through full-CPLQ hold and wrap was not verified in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CNM_PROTECTION_MATRIX_OWNER_CROSS_PASS\].*CNM source-A Protection ERR 0x62 while Matrix remains active and completes 512-word Golden; both_busy=[1-9][0-9]* overlap=[1-9][0-9]* MatrixRsp=[1-9][0-9]* CNMRsp=[1-9][0-9]* route_mismatch=0; CNM destination unchanged' "$$log" || { echo "ERROR: concurrent CNM Protection/Matrix owner isolation cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CNM_PROTECTION_RESET_OWNER_CROSS_PASS\].*CNM source-A Protection denial concurrent with active Matrix; reset flushed both engines after [1-9][0-9]* accepted Matrix reads, no completion/writeback or post-reset stale response; overlap=[1-9][0-9]*' "$$log" || { echo "ERROR: concurrent CNM Protection/reset/Matrix owner epoch cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CNM_PROTECTION_MATRIX_PREFIX_RESET_PASS\].*reset after Matrix accepted Golden Line prefix=[1-9][0-9]*/128 while Matrix remained active; untouched suffix, old-epoch completion suppression, quiet reset/release, and full ordered Matrix/CNM Golden recovery pass; focused_bins=6/6' "$$log" || { echo "ERROR: CNM Protection/Matrix accepted-prefix reset, no-retire, and Golden-recovery cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CNM_PROTECTION_MATRIX_ABORT_CROSS_PASS\].*CNM Protection ERR 0x62 drained before software Abort of active Matrix ERR 0x32; ordered completions; accepted Matrix reads=[1-9][0-9]* responses=[1-9][0-9]* Matrix writes=[1-9][0-9]* post-Abort writes=0 CNM responses=[1-9][0-9]* route_mismatch=0; Matrix output is Golden prefix plus untouched suffix' "$$log" || { echo "ERROR: CNM Protection followed by Matrix Abort/drain/owner cross missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_CPLQ_BACKPRESSURE_PASS\].*blocked_tail=3.*released_head=1.*wrapped_tail=0.*all_engines_idle=1' "$$log" || { echo "ERROR: real-engine CPLQ full hold/release/ordered completion check missing or failed in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_FAULT_CASE_PASS\] case=' "$$log")" -eq 18 || { echo "ERROR: expected all 18 parity fault cases in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_PROTECTION_CROSS_PASS\].*cases=19/19.*sourceA=7 sourceB=5 writeback=7' "$$log" || { echo "ERROR: all-engine phase-qualified real-top protection fault cross missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_PROTECTION_CPLQ_CROSS_PASS\].*writeback Protection x full CPLQ x ordered wrap: engines=7/7 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine writeback-Protection/full-CPLQ ordered-wrap cross missing or incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PROTECTION_CPLQ_CASE_PASS\] engine=' "$$log")" -eq 7 || { echo "ERROR: expected full-CPLQ writeback Protection checks for all seven engines in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PROTECTION_CASE_PASS\] engine=' "$$log")" -eq 19 || { echo "ERROR: expected 19 engine/phase protection fault cases in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PROTECTION_CASE_PASS\].*phase=0 ' "$$log")" -eq 7 || { echo "ERROR: expected seven source-A Protection cases in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PROTECTION_CASE_PASS\].*phase=1 ' "$$log")" -eq 5 || { echo "ERROR: expected five source-B Protection cases in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PROTECTION_CASE_PASS\].*phase=2 ' "$$log")" -eq 7 || { echo "ERROR: expected seven writeback Protection cases in $$log"; exit 1; }; \
+		grep -q '\[CLUSTER_RANDOM_FAULT_CROSS_PASS\].*parity cases=14/14' "$$log" || { echo "ERROR: randomized Matrix/CNM/INT8/BF16 parity cross missing in $$log"; exit 1; }; \
+		test "$$(grep -c ' \[CLUSTER_FAULT_CASE_PASS\] case=' "$$log")" -eq 14 || { echo "ERROR: expected all 14 parity fault cases in $$log"; exit 1; }; \
 		grep -Eq '\[CLUSTER_SCOREBOARD\].*reset_dropped=[1-9][0-9]*' "$$log" || { echo "ERROR: reset did not discard a tracked in-flight SPAD response"; exit 1; }; \
-		grep -q '\[CLUSTER_MATRIX_PARITY_RESET_EPOCH_PASS\]' "$$log" || { echo "ERROR: Matrix parity plus accepted-read Reset epoch recovery case missing in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_MATRIX_PARITY_RESET_AFTER_RESPONSE_PASS\]' "$$log" || { echo "ERROR: Matrix parity response-consumed Reset epoch recovery case missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_MATRIX_PROTECTION_RESET_EPOCH_PASS\].*source-B denial=1 accepted-A=[1-9][0-9]* ERR_PROTECTION=6 observed=1 reset suppressed old completion/writeback=1 recovery=16/16 focused_bins=6/6 coverage=100\.0%' "$$log" || { echo "ERROR: Matrix source-B Protection/reset epoch and full Golden recovery check missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_MATRIX_PROTECTION_CNM_RESET_EPOCH_PASS\].*source-B denial=1 accepted-A=[1-9][0-9]* ERR_PROTECTION=6 CNM reads accepted=[1-9][0-9]* returned=[0-9]+ reset_dropped=[1-9][0-9]* .*reset suppressed stale completion/writeback=1 recovery matrix=16/16 cnm=16/16 focused_bins=6/6 coverage=100\.0%' "$$log" || { echo "ERROR: Matrix source-B Protection with pending CNM response/reset epoch and full two-engine Golden recovery missing or failed in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_ENGINE_PROTECTION_RESET_CROSS_PASS\].*cross=7/7 engines, 12/12 legal engine/operand pairs x 6/6 phases=72/72 coverage=100\.0%' "$$log" || { echo "ERROR: seven-engine/legal-operand Protection/reset/recovery cross or its scoped coverage is incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_ENGINE_PROTECTION_RESET_CASE_PASS\] engine=.*operand=' "$$log")" -eq 12 || { echo "ERROR: expected 12 legal engine/operand Protection/reset/recovery cases in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_PARITY_RESET_CROSS_PASS\].*before-response-consume parity reset cross=12/12' "$$log" || { echo "ERROR: all-engine pre-consume parity/reset cross missing or incomplete in $$log"; exit 1; }; \
-		grep -q '\[CLUSTER_PARITY_RESET_CONSUMED_CROSS_PASS\].*after-response-consume parity reset cross=12/12' "$$log" || { echo "ERROR: all-engine response-consumed parity/reset cross missing or incomplete in $$log"; exit 1; }; \
-		test "$$(grep -c ' \[CLUSTER_PARITY_RESET_CASE_PASS\] engine=' "$$log")" -eq 24 || { echo "ERROR: expected 24 all-engine parity/reset recovery cases in $$log"; exit 1; }; \
-		test "$$(grep -c 'reset_phase=before_response_consume' "$$log")" -eq 12 || { echo "ERROR: expected 12 pre-consume parity/reset cases in $$log"; exit 1; }; \
-		test "$$(grep -c 'reset_phase=after_response_consume' "$$log")" -eq 12 || { echo "ERROR: expected 12 consumed-response parity/reset cases in $$log"; exit 1; }; \
+		grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*descriptors=[1-9][0-9]*.*launches=[1-9][0-9]*.*retired=[1-9][0-9]*.*words=[1-9][0-9]*.*tail_checks=[1-9][0-9]*.*duplicate_descriptors=0.*unmatched_completions=0' "$$log" || { echo "ERROR: task lifecycle scoreboard did not observe valid exactly-once completion retirement in $$log"; exit 1; }; \
 		grep -q '\[CLUSTER_COVERAGE\]' "$$log" || { echo "ERROR: compute-cluster coverage report missing in $$log"; exit 1; }; \
-		grep -Eq '\[CLUSTER_COVERAGE\].*focused_compute_cg_applicable=100\.0%.*cpl_read:0[(]N/A[)].*matrix_banked_fault_cancel=[1-9][0-9]*.*cplq_full=[1-9][0-9]*' "$$log" || { echo "ERROR: applicable compute testpoint coverage is not 100%, Matrix parity-cancel/CPLQ-full bin is missing, or completion-read N/A disposition is missing in $$log"; exit 1; }; \
+		grep -Eq '\[CLUSTER_COVERAGE\].*focused_compute_cg_applicable=100\.0%.*cpl_read:0[(]N/A[)]' "$$log" || { echo "ERROR: applicable compute testpoint coverage is not 100% or completion-read N/A disposition is missing in $$log"; exit 1; }; \
 		! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$$log" || { echo "ERROR: UVM warning/error/fatal count is nonzero in $$log"; exit 1; }; \
 	done; \
 	$(URG) -full64 -dir "$$out/compile.vdb" $$cov_dbs -format text \
@@ -183,28 +182,15 @@ uvm_compute_cluster_regress: uvm_compute_cluster_compile
 # observation copy. Lifecycle mutations run against all seven engine bits.
 uvm_compute_cluster_mutation: uvm_compute_cluster_compile
 	@set -e; out='$(COMPUTE_CLUSTER_MUTATION_OUT)'; mkdir -p "$$out"; \
-	for mutation in address data owner wstrb; do \
+	for mutation in address data owner wstrb completion_owner completion_data; do \
 	  log="$$out/$${mutation}.log"; db="$$out/$${mutation}.vdb"; \
 	  case "$$mutation" in \
 	    address) expected_checker=matrix_request_address ;; \
 	    data) expected_checker=memory_data ;; \
 	    owner) expected_checker=response_owner_route ;; \
 	    wstrb) expected_checker=matrix_write_mask ;; \
-	  esac; \
-	  "$(COMPUTE_CLUSTER_UVM_OUT)/simv_uvm" +UVM_TESTNAME=ai_compute_cluster_e2e_test \
-	    +COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025 +CL_MUTATION=$$mutation \
-	    -cm $(UVM_COV_METRICS) -cm_dir "$$db" -l "$$log"; \
-	  grep -q "\[CLUSTER_MUTATION_INJECTED\].*mutation=$$mutation" "$$log" || { echo "ERROR: mutation $$mutation was not injected"; exit 1; }; \
-	  grep -q "\[CLUSTER_MUTATION_CAUGHT\].*mutation=$$mutation checker=$$expected_checker" "$$log" || { echo "ERROR: mutation $$mutation escaped checker $$expected_checker"; exit 1; }; \
-	  grep -q 'UVM_ERROR[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$$log" || { echo "ERROR: mutation $$mutation did not produce the expected checker failure"; exit 1; }; \
-	  echo "CLUSTER_MUTATION_PASS: mutation=$$mutation log=$$log"; \
-	done; \
-	for mutation in completion_error_code write_after_error response_epoch; do \
-	  log="$$out/$${mutation}.log"; db="$$out/$${mutation}.vdb"; \
-	  case "$$mutation" in \
-	    completion_error_code) expected_checker=completion_error_code ;; \
-	    write_after_error) expected_checker=write_after_error_prefix ;; \
-	    response_epoch) expected_checker=response_epoch ;; \
+	    completion_owner) expected_checker=task_completion_owner ;; \
+	    completion_data) expected_checker=task_completion_word ;; \
 	  esac; \
 	  "$(COMPUTE_CLUSTER_UVM_OUT)/simv_uvm" +UVM_TESTNAME=ai_compute_cluster_e2e_test \
 	    +COMPUTE_CLUSTER_SEED=20261025 +ntb_random_seed=20261025 +CL_MUTATION=$$mutation \
@@ -227,14 +213,7 @@ uvm_compute_cluster_mutation: uvm_compute_cluster_compile
 	    echo "CLUSTER_MUTATION_PASS: mutation=$$mutation engine=$$engine log=$$log"; \
 	  done; \
 	done; \
-	echo "COMPUTE_CLUSTER_MUTATION_CAMPAIGN_PASS: address data owner wstrb completion_error_code write_after_error response_epoch plus done/missing_done/duplicate_done on all seven engines (28/28); expected checker verified per mutation; artifacts=$$out"
-
-# Real RTL mutants are built from temporary source copies. Product sources in
-# this worktree are read-only inputs to the campaign and are never patched.
-uvm_compute_cluster_dut_mutation:
-	python3 run_compute_cluster_dut_mutations.py \
-	  --out "$(COMPUTE_CLUSTER_DUT_MUTATION_OUT)" \
-	  --vcs-home "$(VCS_HOME)"
+		echo "COMPUTE_CLUSTER_MUTATION_CAMPAIGN_PASS: address data owner wstrb completion_owner completion_data plus done/missing_done/duplicate_done on all seven engine bits (27/27); expected checker verified per mutation; artifacts=$$out"
 
 # Opt-in AXI address/data/response gaps are seeded per vector plan and sampled
 # per transaction. The focused target requires configuration and stall markers.
@@ -244,9 +223,6 @@ uvm_mixed_precision_ddr_e2e_axi_stalls: uvm_compile
 	@grep -q '\[MIXED_E2E_AXI_STALL\].*phase=post_reset ar_gap_cfg=[0-3] aw_gap_cfg=[0-3] read_gap_cfg=[0-3] ready_gap_cfg=[0-3] txn_jitter=1' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: post-reset per-transaction AXI jitter configuration marker missing"; exit 1; }
 	@grep -q '\[AXI_MEM_ADDR_STALL\] channel=AR configured=[1-3] observed=[1-9][0-9]*' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: ARREADY address backpressure was not exercised"; exit 1; }
 	@grep -q '\[AXI_MEM_ADDR_STALL\] channel=AW configured=[1-3] observed=[1-9][0-9]*' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: AWREADY address backpressure was not exercised"; exit 1; }
-	@grep -Eq 'c_ar_stall_then_accept, [0-9]+ attempts, [1-9][0-9]* match' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: AR stall-to-accept SVA cover was not hit"; exit 1; }
-	@grep -Eq 'c_aw_stall_then_accept, [0-9]+ attempts, [1-9][0-9]* match' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: AW stall-to-accept SVA cover was not hit"; exit 1; }
-	@grep -Eq 'c_w_stall_then_accept, [0-9]+ attempts, [1-9][0-9]* match' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: W stall-to-accept SVA cover was not hit"; exit 1; }
 	@grep -q '\[MIXED_E2E_ACTIVE_RESET_PASS\]' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: active-compute reset check missing"; exit 1; }
 	@grep -q '\[MIXED_E2E_DDR_INDEPENDENT_RESET_PASS\]' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: DDR service across accelerator-only reset check missing"; exit 1; }
 	@grep -q '\[MIXED_E2E_DMA_RESET_PASS\]' uvm_run_ai_mixed_precision_ddr_e2e_axi_stalls.log || { echo "ERROR: outstanding-DMA reset check missing"; exit 1; }

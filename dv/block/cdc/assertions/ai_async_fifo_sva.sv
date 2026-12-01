@@ -33,6 +33,23 @@ module ai_async_fifo_sva #(
         rd_gray_wr2[PTR_WIDTH-3:0]
     };
 
+    reg [1:0] wr_sync_warmup;
+    reg [1:0] rd_sync_warmup;
+
+    always @(posedge wr_clk or negedge wr_resetn) begin
+        if (!wr_resetn)
+            wr_sync_warmup <= 2'b00;
+        else
+            wr_sync_warmup <= {wr_sync_warmup[0], 1'b1};
+    end
+
+    always @(posedge rd_clk or negedge rd_resetn) begin
+        if (!rd_resetn)
+            rd_sync_warmup <= 2'b00;
+        else
+            rd_sync_warmup <= {rd_sync_warmup[0], 1'b1};
+    end
+
     function automatic [PTR_WIDTH-1:0] bin_to_gray(
         input [PTR_WIDTH-1:0] binary_value
     );
@@ -101,18 +118,21 @@ module ai_async_fifo_sva #(
     a_rd_empty_uses_second_sync_stage: assert property (p_rd_empty_uses_second_sync_stage)
         else $error("CDC FIFO SVA: read empty/valid decode is inconsistent");
 
-    // The second stage is driven only by the prior sampled first stage. Do
-    // not compare a synchronizer directly with its asynchronous source.
+    // The second stage is driven only by the prior sampled first stage. Allow
+    // two local clock edges after reset release for the synchronizer pipeline
+    // to repopulate before checking the stage relationship.
     property p_wr_sync_has_two_stages;
         @(posedge wr_clk) disable iff (!wr_resetn)
-            rd_gray_wr2 == $past(rd_gray_wr1);
+            wr_sync_warmup[1] |->
+                (rd_gray_wr2 == $past(rd_gray_wr1));
     endproperty
     a_wr_sync_has_two_stages: assert property (p_wr_sync_has_two_stages)
         else $error("CDC FIFO SVA: read pointer synchronizer stage order is broken");
 
     property p_rd_sync_has_two_stages;
         @(posedge rd_clk) disable iff (!rd_resetn)
-            wr_gray_rd2 == $past(wr_gray_rd1);
+            rd_sync_warmup[1] |->
+                (wr_gray_rd2 == $past(wr_gray_rd1));
     endproperty
     a_rd_sync_has_two_stages: assert property (p_rd_sync_has_two_stages)
         else $error("CDC FIFO SVA: write pointer synchronizer stage order is broken");

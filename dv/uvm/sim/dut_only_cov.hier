@@ -1,0 +1,6 @@
+// VCS compile-time coverage hierarchy filter: measure DUT RTL only.
+// Excludes testbench, UVM packages, DDR memory model, and bound whitebox probes.
+-tree tb_ai_accel_uvm
+-module uvm_custom_install_verdi_recording
++tree tb_ai_accel_uvm.dut
+-tree tb_ai_accel_uvm.dut.u_whitebox_probe

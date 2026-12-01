@@ -133,12 +133,16 @@ module ai_command_processor(
         .index(cplq_tail_index), .next_pointer(cplq_tail_next)
     );
 
-    wire cmdq_empty = cmdq_size != 0 && cmdq_head_index == cmdq_tail;
-    wire cplq_full = cplq_size != 0 && cplq_tail_next == cplq_head;
-    wire completion_available = cplq_size != 0 && !cplq_full && !completion_protected;
+    wire cmdq_empty = cmdq_size != 32'd0 && cmdq_head_index == cmdq_tail;
+    wire cplq_full = cplq_size != 32'd0 && cplq_tail_next == cplq_head;
+    wire completion_available = cplq_size != 32'd0 && !cplq_full && !completion_protected;
     wire scheduler_resources_idle = !fetch_busy && !compute_busy && !completion_busy && !dma_busy;
     wire dependencies_ready = (dependency_events & desc_wait_mask) == desc_wait_mask;
-    wire macro_op, descriptor_invalid;
+    wire validator_op_valid, validator_is_macro;
+    wire validator_is_tensor_matrix, validator_is_tensor_sfu;
+    wire validator_version_valid, validator_dimensions_valid;
+    wire validator_alignment_error;
+    wire macro_op, descriptor_invalid, validator_descriptor_invalid;
     wire direct_fp_dot_invalid =
         (cfg_length == 16'd0) || (cfg_m != 16'd1) || (cfg_n != 16'd1) ||
         (|cfg_src0[1:0]) || (|cfg_src1[1:0]) || (|cfg_dst[1:0]) ||
@@ -158,11 +162,22 @@ module ai_command_processor(
         .batch_count(desc_batch_count), .head_count(desc_head_count),
         .macro_child_fetch(macro_child_fetch_r),
         .queued_dma_allowed(1'b0),
-        .op_valid(), .is_macro(macro_op), .is_tensor_matrix(),
-        .is_tensor_sfu(), .version_valid(), .dimensions_valid(),
-        .alignment_error(),
-        .descriptor_invalid(descriptor_invalid)
+        .op_valid(validator_op_valid), .is_macro(validator_is_macro),
+        .is_tensor_matrix(validator_is_tensor_matrix),
+        .is_tensor_sfu(validator_is_tensor_sfu),
+        .version_valid(validator_version_valid),
+        .dimensions_valid(validator_dimensions_valid),
+        .alignment_error(validator_alignment_error),
+        .descriptor_invalid(validator_descriptor_invalid)
     );
+    assign macro_op = validator_is_macro &&
+                      !validator_is_tensor_matrix &&
+                      !validator_is_tensor_sfu;
+    assign descriptor_invalid = validator_descriptor_invalid ||
+                                !validator_op_valid ||
+                                !validator_version_valid ||
+                                !validator_dimensions_valid ||
+                                validator_alignment_error;
     wire dependency_wait_timed_out = (dependency_wait_cycles_r == 16'hffff);
 
     wire tile_compute_start;
@@ -176,6 +191,25 @@ module ai_command_processor(
     wire tile_busy, tile_done, tile_error;
     wire [3:0] tile_error_code;
     wire [31:0] tile_result, tile_elements;
+
+    wire direct_launch_fire =
+        (state_r == ST_IDLE) &&
+        !(tile_start && scheduler_resources_idle) &&
+        (direct_start && scheduler_resources_idle) &&
+        !((cfg_op == 8'h50 || cfg_op == 8'h51) && direct_fp_dot_invalid);
+    wire decode_ready_to_issue =
+        (state_r == ST_DECODE) && !(abort_pending_r || abort) &&
+        !descriptor_invalid && dependencies_ready;
+    wire decode_launch_fire =
+        decode_ready_to_issue && !macro_op && !compute_busy;
+    wire dep_clear_fire =
+        decode_ready_to_issue && (macro_op || !compute_busy);
+    wire dep_macro_final_fire =
+        (state_r == ST_RUN) && compute_done && !compute_error &&
+        macro_active_r && !(macro_child_index_r + 1'b1 < macro_child_count_r);
+    wire dep_run_done_fire =
+        (state_r == ST_RUN) && compute_done && !compute_error &&
+        !dep_macro_final_fire;
 
     assign completion_base = cplq_base;
     assign completion_index = cplq_tail_index;
@@ -267,8 +301,8 @@ module ai_command_processor(
         make_launch = {1'b1, op, task_id, src0, src1, dst, length, m_size,
                        n_size, k_words, scale_shift, activation, bias_base,
                        bias_enable, flags, aux0, src0_stride, src1_stride,
-                       dst_stride, batch_count == 0 ? 16'd1 : batch_count,
-                       head_count == 0 ? 16'd1 : head_count};
+                       dst_stride, batch_count == 16'd0 ? 16'd1 : batch_count,
+                       head_count == 16'd0 ? 16'd1 : head_count};
       end
     endfunction
 
@@ -351,21 +385,75 @@ module ai_command_processor(
         macro_result_r <= 32'd0;
       end else begin
         fetch_start <= 1'b0;
-        launch_valid <= 1'b0;
         completion_start <= 1'b0;
         event_valid <= 1'b0;
 
         if (cmdq_head_load)
           cmdq_head <= cmdq_head_seed;
         else if ((state_r == ST_IDLE && submit && scheduler_resources_idle &&
-                  !(cmdq_size != 0 && cmdq_empty) &&
-                  !(cmdq_size != 0 && !completion_available)) ||
+                  !(cmdq_size != 32'd0 && cmdq_empty) &&
+                  !(cmdq_size != 32'd0 && !completion_available)) ||
                  (state_r == ST_CPL && completion_done && queue_run_r &&
                   cmdq_head_index != cmdq_tail &&
-                  !((cplq_tail_next >= cplq_size-1 ? 0 : cplq_tail_next+1) == cplq_head)))
+                  !((cplq_tail_next >= cplq_size - 32'd1 ? 32'd0 : cplq_tail_next + 32'd1) == cplq_head)))
           cmdq_head <= cmdq_head_next;
-        if (dependency_events_load)
+
+        if (dep_clear_fire)
+          dependency_events <= dependency_events & ~desc_clear_mask;
+        else if (dep_macro_final_fire)
+          dependency_events <= (dependency_events | pending_signal_mask_r) |
+                               macro_parent_signal_mask_r;
+        else if (dep_run_done_fire)
+          dependency_events <= dependency_events | pending_signal_mask_r;
+        else if (dependency_events_load)
           dependency_events <= dependency_events_seed;
+
+        if (tile_compute_start) begin
+          {launch_valid, launch_op, launch_task_id, launch_src0,
+           launch_src1, launch_dst, launch_length, launch_m, launch_n,
+           launch_k, launch_shift, launch_activation, launch_bias_base,
+           launch_bias_enable, launch_flags, launch_aux0,
+           launch_src0_stride, launch_src1_stride, launch_dst_stride,
+           launch_batch_count, launch_head_count} <=
+          make_launch(tile_launch_op, 16'd0, tile_launch_src0,
+                      tile_launch_src1, tile_launch_dst, tile_launch_length,
+                      tile_launch_m, tile_launch_n, tile_launch_k,
+                      tile_launch_shift, tile_launch_activation,
+                      tile_launch_bias_base, tile_launch_bias_enable,
+                      {7'd0, tile_launch_bias_enable}, 32'd1, 32'd0, 32'd0,
+                      32'd0, 16'd1, 16'd1);
+          pending_signal_mask_r <= 16'd0;
+        end else if (direct_launch_fire) begin
+          {launch_valid, launch_op, launch_task_id, launch_src0,
+           launch_src1, launch_dst, launch_length, launch_m, launch_n,
+           launch_k, launch_shift, launch_activation, launch_bias_base,
+           launch_bias_enable, launch_flags, launch_aux0,
+           launch_src0_stride, launch_src1_stride, launch_dst_stride,
+           launch_batch_count, launch_head_count} <=
+          make_launch(cfg_op, 16'd0, cfg_src0, cfg_src1, cfg_dst,
+                       cfg_length, cfg_m, cfg_n, cfg_k, cfg_shift,
+                       cfg_activation, cfg_bias_base, cfg_bias_enable,
+                       {7'd0, cfg_bias_enable}, 32'd1, 32'd0, 32'd0,
+                       32'd0, 16'd1, 16'd1);
+          pending_signal_mask_r <= 16'd0;
+        end else if (decode_launch_fire) begin
+          {launch_valid, launch_op, launch_task_id, launch_src0,
+           launch_src1, launch_dst, launch_length, launch_m, launch_n,
+           launch_k, launch_shift, launch_activation, launch_bias_base,
+           launch_bias_enable, launch_flags, launch_aux0,
+           launch_src0_stride, launch_src1_stride, launch_dst_stride,
+           launch_batch_count, launch_head_count} <=
+          make_launch(desc_op, desc_task_id, desc_src0, desc_src1, desc_dst,
+                       desc_length, desc_m, desc_n, desc_k, desc_shift,
+                      desc_activation, desc_bias_base, desc_bias_enable,
+                      desc_flags, desc_aux0, desc_src0_stride,
+                      desc_src1_stride, desc_dst_stride, desc_batch_count,
+                      desc_head_count);
+          pending_signal_mask_r <= desc_signal_mask;
+        end else begin
+          launch_valid <= 1'b0;
+        end
+
         if (cplq_tail_load)
           cplq_tail <= cplq_tail_seed;
         else if (state_r == ST_CPL && completion_done)
@@ -396,35 +484,23 @@ module ai_command_processor(
               // Reject unsupported dimensions/configuration through the same
               // legacy descriptor/configuration error event path.
               completion_required_r <= 1'b0;
-              `REPORT_EVENT(1'b1, ERR_DESC, 0, 0, 0);
+              `REPORT_EVENT(1'b1, ERR_DESC, 32'd0, 32'd0, 32'd0);
               busy <= 1'b0;
             end else if (direct_start && scheduler_resources_idle) begin
               busy <= 1'b1;
               completion_required_r <= 1'b0;
-              {launch_valid, launch_op, launch_task_id, launch_src0,
-               launch_src1, launch_dst, launch_length, launch_m, launch_n,
-               launch_k, launch_shift, launch_activation, launch_bias_base,
-               launch_bias_enable, launch_flags, launch_aux0,
-               launch_src0_stride, launch_src1_stride, launch_dst_stride,
-               launch_batch_count, launch_head_count} <=
-              make_launch(cfg_op, 16'd0, cfg_src0, cfg_src1, cfg_dst,
-                           cfg_length, cfg_m, cfg_n, cfg_k, cfg_shift,
-                           cfg_activation, cfg_bias_base, cfg_bias_enable,
-                           {7'd0, cfg_bias_enable}, 32'd1, 32'd0, 32'd0,
-                           32'd0, 16'd1, 16'd1);
-              pending_signal_mask_r <= 16'd0;
               state_r <= ST_RUN;
             end else if (submit && scheduler_resources_idle) begin
               busy <= 1'b1;
-              completion_required_r <= (cplq_size != 0);
-              if (cmdq_size != 0 && cmdq_empty) begin
-                `REPORT_EVENT(1'b1, ERR_EMPTY, 0, 0, 0);
+              completion_required_r <= (cplq_size != 32'd0);
+              if (cmdq_size != 32'd0 && cmdq_empty) begin
+                `REPORT_EVENT(1'b1, ERR_EMPTY, 32'd0, 32'd0, 32'd0);
                 busy <= 1'b0;
-              end else if (cmdq_size != 0 && !completion_available) begin
-                `REPORT_EVENT(1'b1, completion_protected ? ERR_PROT : ERR_CPL, 0, 0, 0);
+              end else if (cmdq_size != 32'd0 && !completion_available) begin
+                `REPORT_EVENT(1'b1, completion_protected ? ERR_PROT : ERR_CPL, 32'd0, 32'd0, 32'd0);
                 busy <= 1'b0;
               end else begin
-                queue_run_r <= (cmdq_size != 0);
+                queue_run_r <= (cmdq_size != 32'd0);
                 macro_child_fetch_r <= 1'b0;
                 fetch_base <= cmdq_base + (cmdq_head_index << 6);
                 fetch_external <= desc_external;
@@ -529,7 +605,6 @@ module ai_command_processor(
               macro_cycles_r <= 32'd0;
               macro_elements_r <= 32'd0;
               macro_result_r <= 32'd0;
-              dependency_events <= dependency_events & ~desc_clear_mask;
               completion_task_id <= desc_task_id;
               macro_child_fetch_r <= 1'b1;
               fetch_base <= desc_version == 8'd7 ?
@@ -540,28 +615,12 @@ module ai_command_processor(
               dependency_wait_cycles_r <= 16'd0;
               state_r <= ST_FETCH;
             end else if (!compute_busy) begin
-              {launch_valid, launch_op, launch_task_id, launch_src0,
-               launch_src1, launch_dst, launch_length, launch_m, launch_n,
-               launch_k, launch_shift, launch_activation, launch_bias_base,
-               launch_bias_enable, launch_flags, launch_aux0,
-               launch_src0_stride, launch_src1_stride, launch_dst_stride,
-               launch_batch_count, launch_head_count} <=
-              make_launch(desc_op, desc_task_id, desc_src0, desc_src1, desc_dst,
-                           desc_length, desc_m, desc_n, desc_k, desc_shift,
-                          desc_activation, desc_bias_base, desc_bias_enable,
-                          desc_flags, desc_aux0, desc_src0_stride,
-                          desc_src1_stride, desc_dst_stride, desc_batch_count,
-                          desc_head_count);
-              pending_signal_mask_r <= desc_signal_mask;
-              dependency_events <= dependency_events & ~desc_clear_mask;
               completion_task_id <= desc_task_id;
               state_r <= ST_RUN;
             end
           end
 
           ST_RUN: if (compute_done) begin
-            if (!compute_error)
-              dependency_events <= dependency_events | pending_signal_mask_r;
             if (compute_error && compute_error_code == ERR_ABORT)
               queue_run_r <= 1'b0;
             if (macro_active_r) begin
@@ -593,14 +652,12 @@ module ai_command_processor(
                 state_r <= ST_FETCH;
               end else begin
                 macro_active_r <= 1'b0;
-                dependency_events <= (dependency_events | pending_signal_mask_r) |
-                                     macro_parent_signal_mask_r;
                 if (completion_required_r && completion_available)
-                  `START_COMPLETION(1'b0, 0, compute_result,
+                  `START_COMPLETION(1'b0, 4'd0, compute_result,
                                    macro_cycles_r + compute_cycles,
                                    macro_elements_r + compute_elements);
                 else begin
-                  `REPORT_EVENT(1'b0, 0, compute_result,
+                  `REPORT_EVENT(1'b0, 4'd0, compute_result,
                          macro_cycles_r + compute_cycles,
                          macro_elements_r + compute_elements);
                   busy <= 1'b0;
@@ -610,7 +667,7 @@ module ai_command_processor(
             end else if (completion_required_r) begin
               if (completion_available)
                 `START_COMPLETION(compute_error,
-                                 compute_error ? compute_error_code : 0,
+                                 compute_error ? compute_error_code : 4'd0,
                                  compute_result, compute_cycles, compute_elements);
               else begin
                 `REPORT_EVENT(1'b1, completion_protected ? ERR_PROT : ERR_CPL,
@@ -630,7 +687,7 @@ module ai_command_processor(
             `REPORT_EVENT(pending_error_r, pending_error_code_r, pending_result_r,
                    pending_cycles_r, pending_elements_r);
             if (queue_run_r && cmdq_head_index != cmdq_tail &&
-                !((cplq_tail_next >= cplq_size-1 ? 0 : cplq_tail_next+1) == cplq_head)) begin
+                !((cplq_tail_next >= cplq_size - 32'd1 ? 32'd0 : cplq_tail_next + 32'd1) == cplq_head)) begin
               macro_child_fetch_r <= 1'b0;
               fetch_base <= cmdq_base + (cmdq_head_index << 6);
               fetch_external <= desc_external;
@@ -655,25 +712,6 @@ module ai_command_processor(
 
           default: state_r <= ST_IDLE;
         endcase
-
-        // The tile pipeline is a sub-scheduler of this command processor.
-        // Its compute pulse uses the same launch interface as direct/CMDQ work.
-        if (tile_compute_start) begin
-          {launch_valid, launch_op, launch_task_id, launch_src0,
-           launch_src1, launch_dst, launch_length, launch_m, launch_n,
-           launch_k, launch_shift, launch_activation, launch_bias_base,
-           launch_bias_enable, launch_flags, launch_aux0,
-           launch_src0_stride, launch_src1_stride, launch_dst_stride,
-           launch_batch_count, launch_head_count} <=
-          make_launch(tile_launch_op, 16'd0, tile_launch_src0,
-                      tile_launch_src1, tile_launch_dst, tile_launch_length,
-                      tile_launch_m, tile_launch_n, tile_launch_k,
-                      tile_launch_shift, tile_launch_activation,
-                      tile_launch_bias_base, tile_launch_bias_enable,
-                      {7'd0, tile_launch_bias_enable}, 32'd1, 32'd0, 32'd0,
-                      32'd0, 16'd1, 16'd1);
-          pending_signal_mask_r <= 16'd0;
-        end
       end
     end
 

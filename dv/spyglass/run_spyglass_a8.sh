@@ -27,10 +27,15 @@ run_dual_goal() {
 }
 
 case "$goal" in
-  lint) run_goal lint/lint_rtl ;;
+  lint)
+    run_goal lint/lint_rtl
+    python3 ./check_lint_baseline.py \
+      a8_static/ai_accel_top/lint/lint_rtl/spyglass_reports/moresimple.rpt \
+      lint_baseline.json
+    ;;
   cdc)  run_goal cdc/cdc_setup; run_goal cdc/cdc_verify_struct ;;
   rdc)  run_goal rdc/rdc_verify_struct ;;
-  dual_cdc) run_dual_goal cdc/cdc_setup; run_dual_goal cdc/cdc_verify_struct ;;
+  dual_cdc) run_dual_goal cdc/cdc_setup; run_dual_goal cdc/cdc_verify_struct; run_dual_goal cdc/cdc_verify ;;
   dual_rdc) run_dual_goal rdc/rdc_verify_struct ;;
   all)  run_goal lint/lint_rtl; run_goal cdc/cdc_setup; run_goal cdc/cdc_verify_struct; run_goal rdc/rdc_verify_struct ;;
   *)

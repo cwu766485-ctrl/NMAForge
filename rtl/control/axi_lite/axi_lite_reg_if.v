@@ -90,6 +90,10 @@ module axi_lite_reg_if #(
     wire b_accept  = s_axi_bvalid  && s_axi_bready;
     wire r_accept  = s_axi_rvalid  && s_axi_rready;
     wire write_dispatch_ready = aw_seen_r && w_seen_r;
+    wire wr_req_issue    = (wr_state_r == WR_COLLECT) && write_dispatch_ready;
+    wire rd_req_idle     = (rd_state_r == RD_IDLE) && ar_accept;
+    wire rd_req_hold     = (rd_state_r == RD_REQ) || (rd_state_r == RD_WAIT);
+    wire rd_req_issue    = rd_req_idle || rd_req_hold;
 
     // 写状态机：
     //   WR_COLLECT 收齐 AW 和 W；
@@ -121,7 +125,21 @@ module axi_lite_reg_if #(
             reg_req_wdata <= {DATA_WIDTH{1'b0}};
             reg_req_wstrb <= {(DATA_WIDTH/8){1'b0}};
         end else begin
-            reg_req_valid <= 1'b0;
+            if (rd_req_issue) begin
+                reg_req_valid <= 1'b1;
+                reg_req_write <= 1'b0;
+                reg_req_addr  <= rd_req_idle ? s_axi_araddr : araddr_r;
+                reg_req_wdata <= {DATA_WIDTH{1'b0}};
+                reg_req_wstrb <= {(DATA_WIDTH/8){1'b0}};
+            end else if (wr_req_issue) begin
+                reg_req_valid <= 1'b1;
+                reg_req_write <= 1'b1;
+                reg_req_addr  <= awaddr_r;
+                reg_req_wdata <= wdata_r;
+                reg_req_wstrb <= wstrb_r;
+            end else begin
+                reg_req_valid <= 1'b0;
+            end
 
             case (wr_state_r)
                 WR_COLLECT: begin
@@ -143,11 +161,6 @@ module axi_lite_reg_if #(
                     // this keeps AW/W same-cycle traffic safe after a
                     // back-to-back read or write response.
                     if (write_dispatch_ready) begin
-                        reg_req_valid <= 1'b1;
-                        reg_req_write <= 1'b1;
-                        reg_req_addr  <= awaddr_r;
-                        reg_req_wdata <= wdata_r;
-                        reg_req_wstrb <= wstrb_r;
                         wr_state_r    <= WR_REQ;
                     end
                 end
@@ -182,11 +195,6 @@ module axi_lite_reg_if #(
                     // AR 握手后立即产生内部读请求。
                     if (ar_accept) begin
                         araddr_r      <= s_axi_araddr;
-                        reg_req_valid <= 1'b1;
-                        reg_req_write <= 1'b0;
-                        reg_req_addr  <= s_axi_araddr;
-                        reg_req_wdata <= {DATA_WIDTH{1'b0}};
-                        reg_req_wstrb <= {(DATA_WIDTH/8){1'b0}};
                         rd_state_r    <= RD_REQ;
                     end
                 end
@@ -195,24 +203,11 @@ module axi_lite_reg_if #(
                     // additional cycle.  A scratchpad read is registered, so
                     // the top-level response mux must still know that the
                     // returning data belongs to the scratchpad in RD_WAIT.
-                    // The repeated read is harmless (and has no side effect)
-                    // while allowing the first registered value to be sampled
-                    // below.
-                    reg_req_valid <= 1'b1;
-                    reg_req_write <= 1'b0;
-                    reg_req_addr  <= araddr_r;
-                    reg_req_wdata <= {DATA_WIDTH{1'b0}};
-                    reg_req_wstrb <= {(DATA_WIDTH/8){1'b0}};
                     rd_state_r <= RD_WAIT;
                 end
                 RD_WAIT: begin
                     // Keep the address classification live until the second
                     // registered scratchpad read stage has completed.
-                    reg_req_valid <= 1'b1;
-                    reg_req_write <= 1'b0;
-                    reg_req_addr  <= araddr_r;
-                    reg_req_wdata <= {DATA_WIDTH{1'b0}};
-                    reg_req_wstrb <= {(DATA_WIDTH/8){1'b0}};
                     rd_state_r <= RD_WAIT2;
                 end
                 RD_WAIT2: begin

@@ -13,7 +13,7 @@ module ai_scratchpad #(
     parameter integer WORDS_PER_BANK = 8192,
     parameter integer ROW_BITS = $clog2(WORDS_PER_BANK)
 )(
-    input wire clk, input wire resetn,
+    input wire clk,
     input wire host_valid, input wire host_write,
     input wire [31:0] host_addr, input wire [31:0] host_wdata,
     input wire [3:0] host_wstrb,

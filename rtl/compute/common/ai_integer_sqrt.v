@@ -7,11 +7,11 @@ module ai_integer_sqrt(
     input  wire        resetn,
     input  wire        start,
     input  wire [63:0] radicand,
-    output reg         busy,
     output reg         done,
     output reg  [31:0] root
 );
     reg [63:0] radicand_r;
+    reg busy;
     reg [32:0] low_r, high_r;
     reg [31:0] answer_r;
     reg [5:0] count_r;
@@ -24,7 +24,7 @@ module ai_integer_sqrt(
 
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
-            busy<=0; done<=0; root<=0; radicand_r<=0;
+            busy<=1'b0; done<=1'b0; root<=32'd0; radicand_r<=64'd0;
             low_r<=0; high_r<=0; answer_r<=0; count_r<=0;
         end else begin
             done<=0;

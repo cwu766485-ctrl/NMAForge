@@ -105,53 +105,49 @@ module ai_accel_regs #(
     reg [3:0] error_code_n, error_source_n, dma_error_code_n;
     reg [31:0] result_n, cycles_n, elements_n;
 
+    wire status_clear_done = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == STATUS && reg_req_wdata[1]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_error = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == STATUS && reg_req_wdata[2]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_irq = status_write &&
+      ((a == CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy) ||
+       (a == IRQ_STATUS && reg_req_wdata[0]) ||
+       (a == DOORBELL && !processor_busy && !dma_busy) ||
+       (a == TILE_CTRL && reg_req_wdata[0] && !processor_busy && !dma_busy));
+    wire status_clear_dma = status_write && a == DMA_CTRL &&
+                            reg_req_wdata[0] && !processor_busy && !dma_busy;
+    wire status_clear_dma_done = status_write && a == DMA_STATUS && reg_req_wdata[1];
+    wire status_clear_dma_error = status_write && a == DMA_STATUS && reg_req_wdata[2];
+
     always @(*) begin
-      done_n=done_r; error_n=error_r; irq_status_n=irq_status_r;
-      error_code_n=error_code_r; error_source_n=error_source_r;
-      result_n=result_r; cycles_n=cycles_r; elements_n=elements_r;
-      dma_done_n=dma_done_r; dma_error_n=dma_error_r;
-      dma_error_code_n=dma_error_code_r;
-      if(processor_event_valid) begin
-        done_n=1; error_n=processor_event_error;
-        error_code_n=processor_event_error_code;
-        error_source_n=processor_event_error ? 4'd1 : 4'd0;
-        result_n=processor_event_result; cycles_n=processor_event_cycles;
-        elements_n=processor_event_elements; irq_status_n=1;
-      end
-      if(dma_done) begin
-        dma_done_n=1; dma_error_n=dma_error; dma_error_code_n=dma_error_code;
-        if(dma_error) begin
-          error_n=1; error_code_n=dma_error_code;
-          error_source_n=4'd2; irq_status_n=1;
-        end
-      end
-      if(status_write) case(a)
-        CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        STATUS: begin
-          if(reg_req_wdata[1]) done_n=0;
-          if(reg_req_wdata[2]) begin error_n=0; error_code_n=0; error_source_n=0; end
-        end
-        IRQ_STATUS: if(reg_req_wdata[0]) irq_status_n=0;
-        DOORBELL: if(!processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        DMA_CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          dma_done_n=0; dma_error_n=0; dma_error_code_n=0;
-        end
-        DMA_STATUS: begin
-          if(reg_req_wdata[1]) dma_done_n=0;
-          if(reg_req_wdata[2]) begin dma_error_n=0; dma_error_code_n=0; end
-        end
-        TILE_CTRL: if(reg_req_wdata[0] && !processor_busy && !dma_busy) begin
-          done_n=0; error_n=0; irq_status_n=0;
-          error_code_n=0; error_source_n=0;
-        end
-        default: begin end
-      endcase
+      done_n = status_clear_done ? 1'b0 :
+               processor_event_valid ? 1'b1 : done_r;
+      error_n = status_clear_error ? 1'b0 :
+                (dma_done && dma_error) ? 1'b1 :
+                processor_event_valid ? processor_event_error : error_r;
+      irq_status_n = status_clear_irq ? 1'b0 :
+                     ((dma_done && dma_error) || processor_event_valid) ? 1'b1 : irq_status_r;
+      error_code_n = status_clear_error ? 4'd0 :
+                     (dma_done && dma_error) ? dma_error_code :
+                     processor_event_valid ? processor_event_error_code : error_code_r;
+      error_source_n = status_clear_error ? 4'd0 :
+                       (dma_done && dma_error) ? 4'd2 :
+                       processor_event_valid ? (processor_event_error ? 4'd1 : 4'd0) : error_source_r;
+      result_n = processor_event_valid ? processor_event_result : result_r;
+      cycles_n = processor_event_valid ? processor_event_cycles : cycles_r;
+      elements_n = processor_event_valid ? processor_event_elements : elements_r;
+      dma_done_n = status_clear_dma || status_clear_dma_done ? 1'b0 :
+                   dma_done ? 1'b1 : dma_done_r;
+      dma_error_n = status_clear_dma || status_clear_dma_error ? 1'b0 :
+                    dma_done ? dma_error : dma_error_r;
+      dma_error_code_n = status_clear_dma || status_clear_dma_error ? 4'd0 :
+                         dma_done ? dma_error_code : dma_error_code_r;
     end
     // Keep the legal-address and write-protection policies in one place.
     // The read and write muxes below remain the ABI source of truth.
@@ -288,12 +284,12 @@ module ai_accel_regs #(
     end
     always @(posedge clk or negedge resetn) begin
       if(!resetn) begin
-        done_r<=0; error_r<=0; irq_status_r<=0; irq_enable_r<=0; error_code_r<=0; error_source_r<=0; result_r<=0; cycles_r<=0; elements_r<=0;
-        direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cmdq_head_seed<=0; cplq_tail_load<=0; cplq_tail_seed<=0; dma_store<=0; dma_ext_addr<=0; dma_spad_addr<=0; dma_length_words<=0; dma_row_words<=0; dma_row_count<=0; dma_ext_stride<=0; dma_spad_stride<=0; dma_gather_enable<=0; dma_gather_index_base<=0; dma_read_outstanding<=3'd4;
-        op_mode<=0; src0_base<=0; src1_base<=0; dst_base<=0; length<=0; m_size<=0; n_size<=0; k_words<=0; scale_shift<=0; activation<=0; watchdog_limit<=0; bias_base<=0; bias_enable<=0;
-        tile_count<=0; tile_ext_input_base<=0; tile_ext_output_base<=0; tile_ext_input_stride<=0; tile_ext_output_stride<=0; tile_buffer0_base<=0; tile_buffer1_base<=0; tile_output_offset<=0; tile_input_words<=0; tile_output_words<=0;
-        cmd_base_r<=0; cmd_hi_r<=0; cmd_size_r<=0; cmd_tail_r<=0; cmdq_external<=0; cmdq_event_on_complete<=0; cpl_base_r<=0; cpl_hi_r<=0; cpl_size_r<=0; cpl_head_r<=0; dma_done_r<=0; dma_error_r<=0; dma_error_code_r<=0;
-        r0b<=0;r0l<=0;r0p<=0;r1b<=0;r1l<=0;r1p<=0;r2b<=0;r2l<=0;r2p<=0;r3b<=0;r3l<=0;r3p<=0;
+        done_r<=0; error_r<=0; irq_status_r<=0; irq_enable_r<=0; error_code_r<=4'd0; error_source_r<=4'd0; result_r<=32'd0; cycles_r<=32'd0; elements_r<=32'd0;
+        direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cmdq_head_seed<=32'd0; cplq_tail_load<=0; cplq_tail_seed<=32'd0; dma_store<=0; dma_ext_addr<=64'd0; dma_spad_addr<=32'd0; dma_length_words<=16'd0; dma_row_words<=16'd0; dma_row_count<=16'd0; dma_ext_stride<=32'd0; dma_spad_stride<=32'd0; dma_gather_enable<=0; dma_gather_index_base<=32'd0; dma_read_outstanding<=3'd4;
+        op_mode<=8'd0; src0_base<=32'd0; src1_base<=32'd0; dst_base<=32'd0; length<=16'd0; m_size<=16'd0; n_size<=16'd0; k_words<=16'd0; scale_shift<=5'd0; activation<=2'd0; watchdog_limit<=32'd0; bias_base<=32'd0; bias_enable<=0;
+        tile_count<=16'd0; tile_ext_input_base<=64'd0; tile_ext_output_base<=64'd0; tile_ext_input_stride<=32'd0; tile_ext_output_stride<=32'd0; tile_buffer0_base<=32'd0; tile_buffer1_base<=32'd0; tile_output_offset<=32'd0; tile_input_words<=16'd0; tile_output_words<=16'd0;
+        cmd_base_r<=32'd0; cmd_hi_r<=32'd0; cmd_size_r<=32'd0; cmd_tail_r<=32'd0; cmdq_external<=0; cmdq_event_on_complete<=0; cpl_base_r<=32'd0; cpl_hi_r<=32'd0; cpl_size_r<=32'd0; cpl_head_r<=32'd0; dma_done_r<=0; dma_error_r<=0; dma_error_code_r<=4'd0;
+        r0b<=32'd0;r0l<=32'd0;r0p<=4'd0;r1b<=32'd0;r1l<=32'd0;r1p<=4'd0;r2b<=32'd0;r2l<=32'd0;r2p<=4'd0;r3b<=32'd0;r3l<=32'd0;r3p<=4'd0;
       end else begin
         direct_start<=0; submit<=0; core_abort<=0; dma_start<=0; tile_start<=0; perf_clear<=0; cmdq_head_load<=0; cplq_tail_load<=0;
         done_r<=done_n; error_r<=error_n; irq_status_r<=irq_status_n;

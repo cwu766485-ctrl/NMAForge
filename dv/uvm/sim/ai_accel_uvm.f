@@ -64,6 +64,7 @@
 +incdir+../tests
 ../agent/interfaces/ai_axil_if.sv
 ../agent/interfaces/ai_axi4_if.sv
+../agent/interfaces/ai_sys_ctrl_if.sv
 ../agent/interfaces/ai_compute_cluster_if.sv
 ../agent/ai_accel_uvm_types_pkg.sv
 ../agent/ai_axil_agent_pkg.sv
@@ -71,3 +72,4 @@
 ../env/ai_accel_env_pkg.sv
 ../tests/ai_accel_tests_pkg.sv
 ../tb/tb_ai_accel_uvm.sv
+../tb/ai_accel_whitebox_bind.sv

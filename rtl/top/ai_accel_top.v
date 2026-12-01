@@ -221,8 +221,6 @@ module ai_accel_top #(
     wire        submit;
     wire [63:0] cmdq_base;
     // Compatibility observability aliases used by the existing SVA/testbench.
-    wire [31:0] cmdq_desc_base;
-    wire        doorbell_pulse;
     wire        cmdq_external;
     wire        cmdq_event_on_complete;
     wire [31:0] cmdq_size;
@@ -390,7 +388,6 @@ module ai_accel_top #(
     wire        fetch_external;
     wire        launch_valid;
     wire [7:0]  launch_op;
-    wire [15:0] launch_task_id;
     wire [31:0] launch_src0, launch_src1, launch_dst;
     wire [15:0] launch_length, launch_m, launch_n, launch_k;
     wire [4:0]  launch_shift;
@@ -420,7 +417,6 @@ module ai_accel_top #(
     wire cp_fetch_start, cp_fetch_external, cp_launch_valid, cp_completion_start;
     wire [63:0] cp_fetch_base;
     wire [7:0] cp_launch_op;
-    wire [15:0] cp_launch_task_id;
     wire [31:0] cp_launch_src0, cp_launch_src1, cp_launch_dst;
     wire [15:0] cp_launch_length, cp_launch_m, cp_launch_n, cp_launch_k;
     wire [4:0] cp_launch_shift;
@@ -443,7 +439,6 @@ module ai_accel_top #(
     wire pd_fetch_start, pd_fetch_external, pd_launch_valid, pd_completion_start;
     wire [63:0] pd_fetch_base;
     wire [7:0] pd_launch_op;
-    wire [15:0] pd_launch_task_id;
     wire [31:0] pd_launch_src0, pd_launch_src1, pd_launch_dst;
     wire [15:0] pd_launch_length, pd_launch_m, pd_launch_n, pd_launch_k;
     wire [4:0] pd_launch_shift;
@@ -555,6 +550,11 @@ module ai_accel_top #(
     wire        tensor_sfu_op;
     wire        conv_linebuffer_op;
     wire        kv_cache_op;
+    wire        launch_opcode_valid;
+    wire        launch_int8_op;
+    wire        launch_macro_op;
+    wire        launch_bf16_dot_op;
+    wire        launch_fp16_dot_op;
     wire        conv_spad_valid, conv_spad_write;
     wire [31:0] conv_spad_addr, conv_spad_wdata;
     wire        conv_busy;
@@ -653,17 +653,20 @@ module ai_accel_top #(
         .dma_line_rsp_valid(dma_line_rsp_valid), .desc_rsp_error(desc_rsp_error),
         .core_rsp_error(core_rsp_error), .dma_rsp_error(dma_rsp_error)
     );
-    assign cmdq_desc_base = fetch_base[31:0];
-    assign doorbell_pulse = submit;
     // Keep all launch-path opcode classifications in one stateless decoder.
     // The individual outputs retain the original direct combinational cones.
     ai_accel_opcode_decode launch_opcode_decode_u(
-        .op(launch_op), .op_valid(), .is_int8(), .is_banked(banked_op),
+        .op(launch_op), .op_valid(launch_opcode_valid),
+        .is_int8(launch_int8_op), .is_banked(banked_op),
         .is_tensor_matrix(tensor_matrix_op), .is_tensor_sfu(tensor_sfu_op),
-        .is_cnn_kv(kv_cache_op), .is_macro(), .is_bf16_dot(),
-        .is_fp16_dot()
+        .is_cnn_kv(kv_cache_op), .is_macro(launch_macro_op),
+        .is_bf16_dot(launch_bf16_dot_op), .is_fp16_dot(launch_fp16_dot_op)
     );
-    assign conv_linebuffer_op = (launch_op == 8'h16) || (launch_op == 8'h17);
+    assign conv_linebuffer_op = launch_int8_op &&
+                                ((launch_op == 8'h16) || (launch_op == 8'h17));
+    assign core_start = launch_valid && !qdma_launch &&
+                        (launch_opcode_valid || launch_macro_op ||
+                         launch_bf16_dot_op || launch_fp16_dot_op);
     assign compute_engine_req_valid = {kv_spad_valid, conv_spad_valid,
                                        sfu_spad_valid, matrix_spad_valid,
                                        banked_spad_valid, fp_spad_valid,
@@ -725,7 +728,7 @@ module ai_accel_top #(
         .ROW_BITS       (SPAD_ROW_BITS),
         .SPAD_BYTES     (SPAD_BYTES)
     ) spad_subsystem_u (
-        .clk(aclk), .resetn(aresetn),
+        .clk(aclk),
         .region0_base(region0_base), .region0_limit(region0_limit), .region0_perm(region0_perm),
         .region1_base(region1_base), .region1_limit(region1_limit), .region1_perm(region1_perm),
         .region2_base(region2_base), .region2_limit(region2_limit), .region2_perm(region2_perm),
@@ -1063,17 +1066,17 @@ module ai_accel_top #(
             parallel_queue_mode_r <= 1'b0;
             legacy_queue_active_r <= 1'b0;
         end else begin
-            if (submit && cmdq_size != 0 && parallel_scheduler_ready)
+            if (pd_legacy_handoff ||
+                (parallel_queue_mode_r && !pd_busy && !pd_event_valid))
+                parallel_queue_mode_r <= 1'b0;
+            else if (submit && cmdq_size != 0 && parallel_scheduler_ready)
                 parallel_queue_mode_r <= 1'b1;
-            if (pd_legacy_handoff) begin
-                parallel_queue_mode_r <= 1'b0;
-                legacy_queue_active_r <= 1'b1;
-            end else if (parallel_queue_mode_r && !pd_busy && !pd_event_valid) begin
-                parallel_queue_mode_r <= 1'b0;
-            end
+
             if (legacy_queue_active_r && !cp_busy && !cpl_busy &&
                 cp_cmdq_head == cmdq_tail)
                 legacy_queue_active_r <= 1'b0;
+            else if (pd_legacy_handoff)
+                legacy_queue_active_r <= 1'b1;
         end
     end
 
@@ -1087,8 +1090,6 @@ module ai_accel_top #(
                           parallel_queue_mode_r ? pd_launch_valid : cp_launch_valid;
     assign launch_op = legacy_queue_active_r ? cp_launch_op :
                        parallel_queue_mode_r ? pd_launch_op : cp_launch_op;
-    assign launch_task_id = legacy_queue_active_r ? cp_launch_task_id :
-                            parallel_queue_mode_r ? pd_launch_task_id : cp_launch_task_id;
     assign launch_src0 = legacy_queue_active_r ? cp_launch_src0 :
                          parallel_queue_mode_r ? pd_launch_src0 : cp_launch_src0;
     assign launch_src1 = legacy_queue_active_r ? cp_launch_src1 :
@@ -1206,7 +1207,7 @@ module ai_accel_top #(
         .compute_result(core_result), .compute_cycles(core_cycle_count), .compute_elements(core_element_count),
         .dma_busy(dma_busy), .dma_done(dma_done), .dma_error(dma_error), .dma_error_code(dma_error_code),
         .completion_busy(cpl_busy), .completion_done(cpl_done), .fetch_start(cp_fetch_start), .fetch_base(cp_fetch_base), .fetch_external(cp_fetch_external),
-        .launch_valid(cp_launch_valid), .launch_op(cp_launch_op), .launch_task_id(cp_launch_task_id), .launch_src0(cp_launch_src0), .launch_src1(cp_launch_src1), .launch_dst(cp_launch_dst),
+        .launch_valid(cp_launch_valid), .launch_op(cp_launch_op), .launch_task_id(), .launch_src0(cp_launch_src0), .launch_src1(cp_launch_src1), .launch_dst(cp_launch_dst),
         .launch_length(cp_launch_length), .launch_m(cp_launch_m), .launch_n(cp_launch_n), .launch_k(cp_launch_k), .launch_shift(cp_launch_shift), .launch_activation(cp_launch_activation), .launch_bias_base(cp_launch_bias_base), .launch_bias_enable(cp_launch_bias_enable),
         .launch_flags(cp_launch_flags), .launch_aux0(cp_launch_aux0),
         .launch_src0_stride(cp_launch_src0_stride), .launch_src1_stride(cp_launch_src1_stride), .launch_dst_stride(cp_launch_dst_stride),
@@ -1252,7 +1253,7 @@ module ai_accel_top #(
         .completion_done(cpl_done), .fetch_start(pd_fetch_start),
         .fetch_base(pd_fetch_base), .fetch_external(pd_fetch_external),
         .launch_valid(pd_launch_valid), .launch_op(pd_launch_op),
-        .launch_task_id(pd_launch_task_id), .launch_src0(pd_launch_src0),
+        .launch_task_id(), .launch_src0(pd_launch_src0),
         .launch_src1(pd_launch_src1), .launch_dst(pd_launch_dst),
         .launch_length(pd_launch_length), .launch_m(pd_launch_m),
         .launch_n(pd_launch_n), .launch_k(pd_launch_k), .launch_shift(pd_launch_shift),
@@ -1275,7 +1276,6 @@ module ai_accel_top #(
     // routes it to the queued DMA engine instead of the cluster start.
     assign qdma_launch = pd_launch_valid && (pd_launch_op == 8'h60) &&
                          parallel_queue_mode_r && !legacy_queue_active_r;
-    assign core_start = launch_valid && !qdma_launch;
 
     ai_dma_queue_engine dma_queue_engine_u(
         .clk(aclk), .resetn(aresetn), .abort(core_abort), .launch(qdma_launch),
@@ -1479,15 +1479,12 @@ module ai_accel_top #(
         .banked_data3(banked_data3), .banked_parity(banked_parity),
         .arb_banked_ready(arb_banked_ready), .banked_rsp_valid(banked_rsp_valid),
         .banked_protection_error(banked_protection_error),
-        .arb_core_ready(arb_core_ready), .core_rsp_valid(core_rsp_valid),
-        .arb_rsp_rdata(arb_rsp_rdata), .core_rsp_error(core_rsp_error),
-        .core_spad_parity_error(core_spad_parity_error),
         .engine_core_ready(compute_engine_ready),
         .engine_core_rsp_valid(compute_engine_rsp_valid),
         .engine_core_rsp_rdata(compute_engine_rsp_rdata),
         .engine_core_rsp_error(compute_engine_rsp_error),
         .engine_core_protection_error(compute_engine_protection_error),
-        .compute_prot_error(compute_prot_error), .arb_core_line_ready(arb_core_line_ready),
+        .arb_core_line_ready(arb_core_line_ready),
         .line_prot_error(line_prot_error), .spad_line_raw_error(spad_line_raw_error),
         .cnm_read_valid(cnm_read_valid), .cnm_read_addr0(cnm_read_addr0),
         .cnm_read_addr1(cnm_read_addr1), .cnm_read_addr2(cnm_read_addr2),
@@ -1517,11 +1514,22 @@ module ai_accel_top #(
         .core_done(core_done), .core_error(core_error),
         .core_error_code(core_error_code), .core_result(core_result),
         .core_cycle_count(core_cycle_count), .core_element_count(core_element_count),
-        .engine_busy(engine_busy), .engine_done(engine_done),
+        .engine_done(engine_done),
         .engine_error(engine_error), .engine_error_code(engine_error_code),
         .engine_result(engine_result), .engine_cycle_count(engine_cycle_count),
         .engine_element_count(engine_element_count),
         .matrix_perf_mac_active(matrix_perf_mac_active),
-        .matrix_perf_banked_wait(matrix_perf_banked_wait)
+        .matrix_perf_banked_wait(matrix_perf_banked_wait),
+        .cnm_local_accumulate_events(),
+        .cnm_global_reduce_events(),
+        .cnm_banked_read_issue_events(),
+        .cnm_prefetch_events(),
+        .cnm_pipeline_compute_events(),
+        .cnm_response_wait_cycles()
     );
+
+    // The cluster uses the per-engine busy signals internally. Rebuild the
+    // packed view here for the parallel dispatcher and retain its ABI order.
+    assign engine_busy = {kv_busy, conv_busy, sfu_busy, matrix_busy,
+                          banked_busy, fp_busy, scalar_busy};
 endmodule

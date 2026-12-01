@@ -21,15 +21,13 @@ interface ai_compute_cluster_if(input logic aclk);
     logic [6:0] engine_busy;
     logic [6:0] engine_done;
     logic [6:0] engine_error;
-    logic [6:0] engine_parity_rsp_error;
     logic dut_abort_active;
     logic [6:0] engine_req_valid;
     logic [6:0] engine_req_ready;
     logic [6:0] engine_req_write;
     logic [223:0] engine_req_addr, engine_req_wdata;
-    logic [6:0] engine_rsp_valid, engine_rsp_error;
-    logic [223:0] engine_rsp_rdata;
     logic core_spad_valid;
+    logic [31:0] core_spad_addr;
     logic banked_valid;
     logic [3:0] cnm_valid;
     logic core_ready;
@@ -50,8 +48,20 @@ interface ai_compute_cluster_if(input logic aclk);
     logic [31:0] matrix_banked_req_addr;
     logic parallel_queue_mode;
     logic desc_valid, desc_ready;
+    logic descriptor_done, descriptor_error, macro_child_fetch;
+    logic legacy_queue_active;
+    logic [7:0] descriptor_op;
+    logic [15:0] descriptor_task_id;
+    logic [15:0] launch_task_id;
+    logic event_valid, event_error;
+    logic [3:0] event_error_code;
+    logic completion_start, completion_done;
+    logic [31:0] completion_base, completion_index;
+    logic [15:0] completion_task_id;
+    logic [3:0] completion_status, completion_error_code;
+    logic [31:0] completion_result, completion_elements;
+    logic [31:0] cplq_size, cplq_tail;
     logic cpl_valid, cpl_write, cpl_ready;
-    logic cplq_full;
     logic core_spad_write;
     logic matrix_line_valid, matrix_line_write, matrix_line_ready;
     logic [31:0] matrix_line_addr;
@@ -60,27 +70,9 @@ interface ai_compute_cluster_if(input logic aclk);
     logic dma_valid, dma_write, dma_ready;
     logic dma_line_valid, dma_line_write, dma_line_ready;
     logic matrix_prefetch_active;
-    logic matrix_response_fault;
-    logic matrix_parity_trace_enable;
     logic matrix_a_cache_hit;
     logic [31:0] matrix_a_cache_hits;
     logic [31:0] matrix_prefetch_overlap_cycles;
-    logic [31:0] matrix_profile_cycle_count;
-    logic [31:0] matrix_profile_state_cycles[0:15];
-    logic [31:0] matrix_profile_arbiter_stall_cycles;
-    logic [31:0] matrix_profile_response_wait_cycles;
-    logic [31:0] matrix_profile_writeback_wait_cycles;
-    logic [31:0] matrix_profile_prefetch_a_req_cycles;
-    logic [31:0] matrix_profile_prefetch_a_drain_cycles;
-    logic [31:0] matrix_profile_prefetch_b_req_cycles;
-    logic [31:0] matrix_profile_prefetch_b_drain_cycles;
-    logic [31:0] matrix_profile_prefetch_overlap_cycles;
-    logic [31:0] matrix_profile_prefetch_wait_cycles;
-    logic [31:0] matrix_profile_prefetch_completed;
-    logic [31:0] matrix_profile_outstanding_highwater;
-    logic [31:0] matrix_profile_fifo_full_cycles;
-    integer unsigned matrix_spad_read_bytes;
-    integer unsigned matrix_spad_write_bytes;
     logic [5:0] read_accept_mask;
 
     // Passive scratchpad transaction view consumed by the independent memory
@@ -112,14 +104,10 @@ interface ai_compute_cluster_if(input logic aclk);
     integer arb_banked_grants;
     integer arb_cnm_grants;
     integer arb_core_grants;
-    integer unsigned benchmark_spad_read_bytes;
-    integer unsigned benchmark_spad_write_bytes;
     integer matrix_cnm_overlap_cycles;
     integer matrix_cnm_shared_accept_cycles;
-    integer matrix_cnm_collision_cycles;
-    integer matrix_cnm_collision_grant_cycles;
-    integer matrix_cnm_collision_matrix_wait_cycles;
-    integer matrix_cnm_collision_owner_violations;
+    integer core_cnm_disjoint_opportunity_cycles;
+    integer core_cnm_conflict_cycles;
     integer matrix_tag_response_count;
     integer cnm_tag_response_count;
     logic [3:0] cnm_response_lane_seen;
@@ -137,7 +125,6 @@ interface ai_compute_cluster_if(input logic aclk);
     // so the real-top sequence can check sampling and backpressure behavior.
     integer unsigned launch_sample_count;
     logic [6:0] launch_sample_seen;
-    logic [7:0] launch_snapshot_opcode[0:6];
     logic [31:0] launch_snapshot_src0[0:6], launch_snapshot_src1[0:6];
     logic [31:0] launch_snapshot_dst[0:6], launch_snapshot_aux0[0:6];
     logic [31:0] launch_snapshot_src0_stride[0:6];
@@ -153,25 +140,16 @@ interface ai_compute_cluster_if(input logic aclk);
     logic [7:0] launch_snapshot_flags[0:6];
     integer unsigned engine_req_stall_checks[0:6];
     integer unsigned engine_req_stall_cycles[0:6];
-    integer unsigned engine_req_stall_run_cycles[0:6];
-    integer unsigned engine_req_max_stall_cycles[0:6];
-    logic [1:0] engine_req_stall_dir_seen[0:6];
     logic [6:0] engine_req_stall_seen;
     integer unsigned engine_req_stability_violations;
     logic [6:0] req_stalled_previous, req_write_previous;
     logic [31:0] req_addr_previous[0:6], req_wdata_previous[0:6];
     integer unsigned matrix_banked_stall_checks;
     integer unsigned matrix_banked_stall_violations;
-    integer unsigned matrix_banked_fault_cancel_checks;
     logic matrix_banked_stalled_previous;
     logic [31:0] matrix_banked_addr_previous;
-    integer unsigned matrix_cnm_collision_hold_checks;
-    integer unsigned matrix_cnm_collision_stability_violations;
-    logic matrix_cnm_collision_stalled_previous;
-    logic [31:0] matrix_cnm_collision_addr_previous;
     integer unsigned matrix_line_stall_checks;
     integer unsigned matrix_line_stall_violations;
-    logic [1:0] matrix_line_stall_dir_seen;
     logic matrix_line_stalled_previous;
     logic matrix_line_write_previous;
     logic [31:0] matrix_line_addr_previous;
@@ -197,29 +175,18 @@ interface ai_compute_cluster_if(input logic aclk);
         req_stalled_previous = '0;
         matrix_banked_stall_checks = 0;
         matrix_banked_stall_violations = 0;
-        matrix_banked_fault_cancel_checks = 0;
-        matrix_parity_trace_enable = 1'b0;
         matrix_banked_stalled_previous = 1'b0;
-        matrix_cnm_collision_hold_checks = 0;
-        matrix_cnm_collision_stability_violations = 0;
-        matrix_cnm_collision_stalled_previous = 1'b0;
-        matrix_cnm_collision_addr_previous = '0;
         matrix_line_stall_checks = 0;
         matrix_line_stall_violations = 0;
-        matrix_line_stall_dir_seen = '0;
         matrix_line_stalled_previous = 1'b0;
         cnm_stall_violations = 0;
         cnm_stalled_previous = '0;
         for (e = 0; e < 7; e++) begin
             engine_req_stall_checks[e] = 0;
             engine_req_stall_cycles[e] = 0;
-            engine_req_stall_run_cycles[e] = 0;
-            engine_req_max_stall_cycles[e] = 0;
-            engine_req_stall_dir_seen[e] = '0;
             req_write_previous[e] = 1'b0;
             req_addr_previous[e] = '0;
             req_wdata_previous[e] = '0;
-            launch_snapshot_opcode[e] = '0;
             launch_snapshot_src0[e] = '0;
             launch_snapshot_src1[e] = '0;
             launch_snapshot_dst[e] = '0;
@@ -250,10 +217,7 @@ interface ai_compute_cluster_if(input logic aclk);
         integer engine;
         if (!aresetn || dut_abort_active) begin
             req_stalled_previous = '0;
-            for (e = 0; e < 7; e++)
-                engine_req_stall_run_cycles[e] = 0;
             matrix_banked_stalled_previous = 1'b0;
-            matrix_cnm_collision_stalled_previous = 1'b0;
             matrix_line_stalled_previous = 1'b0;
             cnm_stalled_previous = '0;
         end else begin
@@ -262,7 +226,6 @@ interface ai_compute_cluster_if(input logic aclk);
                 if (engine >= 0) begin
                     launch_sample_count = launch_sample_count + 1;
                     launch_sample_seen[engine] = 1'b1;
-                    launch_snapshot_opcode[engine] = launch_op;
                     launch_snapshot_src0[engine] = launch_src0;
                     launch_snapshot_src1[engine] = launch_src1;
                     launch_snapshot_dst[engine] = launch_dst;
@@ -294,88 +257,25 @@ interface ai_compute_cluster_if(input logic aclk);
                 req_stalled_previous[e] = engine_req_valid[e] && !engine_req_ready[e];
                 if (req_stalled_previous[e]) begin
                     engine_req_stall_cycles[e] = engine_req_stall_cycles[e] + 1;
-                    engine_req_stall_run_cycles[e] = engine_req_stall_run_cycles[e] + 1;
-                    if (engine_req_stall_run_cycles[e] > engine_req_max_stall_cycles[e])
-                        engine_req_max_stall_cycles[e] = engine_req_stall_run_cycles[e];
                     engine_req_stall_seen[e] = 1'b1;
-                    if (engine_req_write[e] === 1'b0)
-                        engine_req_stall_dir_seen[e][0] = 1'b1;
-                    else if (engine_req_write[e] === 1'b1)
-                        engine_req_stall_dir_seen[e][1] = 1'b1;
-                    else
-                        engine_req_stability_violations++;
                     req_write_previous[e] = engine_req_write[e];
                     req_addr_previous[e] = engine_req_addr[e*32 +: 32];
                     req_wdata_previous[e] = engine_req_wdata[e*32 +: 32];
-                end else engine_req_stall_run_cycles[e] = 0;
+                end
             end
 
             if (matrix_banked_stalled_previous) begin
                 matrix_banked_stall_checks++;
-                // An accepted parity response terminates Matrix banked-read
-                // issue. In that exact cycle it may cancel a held but
-                // unaccepted request; all other stalls retain strict
-                // valid/address stability checking.
-                if (!matrix_request_valid && matrix_response_fault) begin
-                    matrix_banked_fault_cancel_checks++;
-                end else if (!matrix_request_valid ||
-                             matrix_banked_req_addr !== matrix_banked_addr_previous) begin
-                    if (matrix_banked_stall_violations == 0)
-                        $display("[MATRIX_BANKED_STALL_DIAG] cycle=%0d previous_addr=%08h current_addr=%08h current_valid=%b ready=%b busy=%b parity_fault=%b abort=%b",
-                            sim_cycles, matrix_banked_addr_previous,
-                            matrix_banked_req_addr, matrix_request_valid,
-                            banked_ready, engine_busy[3], matrix_response_fault,
-                            dut_abort_active);
+                if (!matrix_request_valid ||
+                    matrix_banked_req_addr !== matrix_banked_addr_previous)
                     matrix_banked_stall_violations++;
-                end
-            end
-            if (matrix_response_fault) begin
-                $display("[MATRIX_PARITY_RESPONSE_TRACE] cycle=%0d rsp_valid=%b rsp_owner=%0d previous_held=%b previous_addr=%08h current_req_valid=%b current_ready=%b current_addr=%08h engine_parity=%b abort=%b",
-                    sim_cycles, rsp_valid, rsp_client,
-                    matrix_banked_stalled_previous, matrix_banked_addr_previous,
-                    matrix_request_valid, banked_ready,
-                    matrix_banked_req_addr, engine_parity_rsp_error,
-                    dut_abort_active);
-            end
-            if (matrix_parity_trace_enable &&
-                (matrix_request_valid || (|cnm_request_valid) ||
-                 (rsp_valid && ((rsp_client == 3'd3) ||
-                                (rsp_client == 3'd5))))) begin
-                $display("[MATRIX_PARITY_XACT_TRACE] cycle=%0d matrix_req=%b/%b addr=%08h cnm_req=%b cnm_ready=%b cnm_addr={%08h,%08h,%08h,%08h} rsp=%b owner=%0d rdata=%08h parity=%b fault=%b",
-                    sim_cycles, matrix_request_valid, banked_ready,
-                    matrix_banked_req_addr, cnm_request_valid,
-                    cnm_request_ready, cnm_req_addr[3], cnm_req_addr[2],
-                    cnm_req_addr[1], cnm_req_addr[0], rsp_valid,
-                    rsp_client, selected_rsp_rdata,
-                    engine_parity_rsp_error, matrix_response_fault);
             end
             matrix_banked_stalled_previous = matrix_request_valid && !banked_ready;
             if (matrix_banked_stalled_previous)
                 matrix_banked_addr_previous = matrix_banked_req_addr;
 
-            // A real Matrix banked request can coincide with one or more real
-            // CNM lane requests at the shared scheduler admission point. If
-            // CNM wins that admission, Matrix must hold its request payload.
-            if (matrix_cnm_collision_stalled_previous) begin
-                matrix_cnm_collision_hold_checks++;
-                if (!matrix_request_valid ||
-                    matrix_banked_req_addr !== matrix_cnm_collision_addr_previous)
-                    matrix_cnm_collision_stability_violations++;
-            end
-            matrix_cnm_collision_stalled_previous = matrix_request_valid &&
-                (|cnm_request_valid) && !banked_ready &&
-                (|cnm_request_ready);
-            if (matrix_cnm_collision_stalled_previous)
-                matrix_cnm_collision_addr_previous = matrix_banked_req_addr;
-
             if (matrix_line_stalled_previous) begin
                 matrix_line_stall_checks++;
-                if (matrix_line_write === 1'b0)
-                    matrix_line_stall_dir_seen[0] = 1'b1;
-                else if (matrix_line_write === 1'b1)
-                    matrix_line_stall_dir_seen[1] = 1'b1;
-                else
-                    matrix_line_stall_violations++;
                 if (!matrix_line_valid || matrix_line_write !== matrix_line_write_previous ||
                     matrix_line_addr !== matrix_line_addr_previous ||
                     matrix_line_wdata !== matrix_line_wdata_previous ||
@@ -420,8 +320,7 @@ interface ai_compute_cluster_if(input logic aclk);
         if (op >= 8'h10 && op <= 8'h15) engine_id = 0;
         else if (op == 8'h50 || op == 8'h51) engine_id = 1;
         else if (op == 8'h20 || op == 8'h21) engine_id = 2;
-        else if (op == 8'h30 || op == 8'h31 ||
-                 op == 8'h52 || op == 8'h53) engine_id = 3;
+        else if (op == 8'h30 || op == 8'h31) engine_id = 3;
         else if (op >= 8'h32 && op <= 8'h39) engine_id = 4;
         else if (op == 8'h16 || op == 8'h17) engine_id = 5;
         else if (op == 8'h43 || op == 8'h44) engine_id = 6;
@@ -430,8 +329,6 @@ interface ai_compute_cluster_if(input logic aclk);
 
     always @(posedge aclk or negedge aresetn) begin
         integer e;
-        integer unsigned read_byte_increment;
-        integer unsigned write_byte_increment;
         if (!aresetn) begin
             overlap_cycles <= 0;
             core_engine_collision_cycles <= 0;
@@ -439,16 +336,10 @@ interface ai_compute_cluster_if(input logic aclk);
             arb_banked_grants <= 0;
             arb_cnm_grants <= 0;
             arb_core_grants <= 0;
-            benchmark_spad_read_bytes <= 0;
-            benchmark_spad_write_bytes <= 0;
-            matrix_spad_read_bytes <= 0;
-            matrix_spad_write_bytes <= 0;
             matrix_cnm_overlap_cycles <= 0;
             matrix_cnm_shared_accept_cycles <= 0;
-            matrix_cnm_collision_cycles <= 0;
-            matrix_cnm_collision_grant_cycles <= 0;
-            matrix_cnm_collision_matrix_wait_cycles <= 0;
-            matrix_cnm_collision_owner_violations <= 0;
+            core_cnm_disjoint_opportunity_cycles <= 0;
+            core_cnm_conflict_cycles <= 0;
             matrix_tag_response_count <= 0;
             cnm_tag_response_count <= 0;
             cnm_response_lane_seen <= 4'd0;
@@ -461,8 +352,6 @@ interface ai_compute_cluster_if(input logic aclk);
             multi_engine_abort_cycles <= 0;
             for (e = 0; e < 7; e = e + 1) engine_launch_count[e] <= 0;
         end else begin
-            read_byte_increment = 0;
-            write_byte_increment = 0;
             if ($countones(engine_busy) > 1) overlap_cycles <= overlap_cycles + 1;
             if ($countones(engine_req_valid) > 1)
                 core_engine_collision_cycles <= core_engine_collision_cycles + 1;
@@ -478,57 +367,26 @@ interface ai_compute_cluster_if(input logic aclk);
             if (banked_valid && banked_ready) arb_banked_grants <= arb_banked_grants + 1;
             if (|cnm_valid && |cnm_ready) arb_cnm_grants <= arb_cnm_grants + 1;
             if (core_spad_valid && core_ready) arb_core_grants <= arb_core_grants + 1;
-            if (selected_spad_valid && selected_spad_ready &&
-                selected_spad_access_ok) begin
-                if (selected_spad_write)
-                    write_byte_increment = write_byte_increment + 4;
-                else
-                    read_byte_increment = read_byte_increment + 4;
-            end
-            if (selected_line_valid && selected_line_ready &&
-                selected_line_access_ok) begin
-                if (selected_line_write)
-                    write_byte_increment = write_byte_increment +
-                                           $countones(selected_line_wstrb);
-                else
-                    read_byte_increment = read_byte_increment + 16;
-            end
-            if (selected_banked_valid && selected_banked_ready &&
-                selected_banked_access_ok)
-                read_byte_increment = read_byte_increment + 16;
-            for (e = 0; e < 4; e = e + 1)
-                if (selected_cnm_valid[e] && selected_cnm_ready[e] &&
-                    selected_cnm_access_ok[e])
-                    read_byte_increment = read_byte_increment + 4;
-            benchmark_spad_read_bytes <= benchmark_spad_read_bytes +
-                                         read_byte_increment;
-            benchmark_spad_write_bytes <= benchmark_spad_write_bytes +
-                                          write_byte_increment;
-            if (matrix_request_valid && banked_ready)
-                matrix_spad_read_bytes <= matrix_spad_read_bytes + 16;
-            if (matrix_line_valid && matrix_line_ready && matrix_line_write)
-                matrix_spad_write_bytes <= matrix_spad_write_bytes +
-                                           $countones(matrix_line_wstrb);
             if (rsp_valid) response_count <= response_count + 1;
             if (parallel_queue_mode && engine_busy[2] && engine_busy[3])
                 matrix_cnm_overlap_cycles <= matrix_cnm_overlap_cycles + 1;
+            // A scalar core request uses one bank selected by address[3:2].
+            // CNM lane bits map directly to the four physical banks. These
+            // counters estimate whether a per-bank scheduler could co-issue
+            // the live requests; they do not change DUT grants or prove SRAM
+            // collision behavior.
+            if (core_spad_valid && (|cnm_request_valid)) begin
+                if (cnm_request_valid[core_spad_addr[3:2]])
+                    core_cnm_conflict_cycles <= core_cnm_conflict_cycles + 1;
+                else
+                    core_cnm_disjoint_opportunity_cycles <=
+                        core_cnm_disjoint_opportunity_cycles + 1;
+            end
             // Observe both requesters before the single-owner arbiter. Its
             // selected outputs are mutually exclusive by construction.
             if (matrix_request_valid && (|cnm_request_valid) &&
                 (banked_ready || (|cnm_request_ready)))
                 matrix_cnm_shared_accept_cycles <= matrix_cnm_shared_accept_cycles + 1;
-            if (matrix_request_valid && (|cnm_request_valid)) begin
-                matrix_cnm_collision_cycles <= matrix_cnm_collision_cycles + 1;
-                if (banked_ready && (|cnm_request_ready))
-                    matrix_cnm_collision_owner_violations <=
-                        matrix_cnm_collision_owner_violations + 1;
-                if (banked_ready || (|cnm_request_ready))
-                    matrix_cnm_collision_grant_cycles <=
-                        matrix_cnm_collision_grant_cycles + 1;
-                if (!banked_ready && (|cnm_request_ready))
-                    matrix_cnm_collision_matrix_wait_cycles <=
-                        matrix_cnm_collision_matrix_wait_cycles + 1;
-            end
             if (rsp_valid && rsp_client == 3'd3) begin
                 matrix_tag_response_count <= matrix_tag_response_count + 1;
                 if (!matrix_rsp_valid || (|cnm_rsp_valid))

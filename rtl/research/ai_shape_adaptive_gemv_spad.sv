@@ -219,7 +219,7 @@ module ai_shape_adaptive_gemv_spad #(
     ai_scratchpad #(
         .BANKS(4), .WORDS_PER_BANK(SPAD_WORDS_PER_BANK)
     ) u_spad (
-        .clk(clk), .resetn(resetn),
+        .clk(clk),
         .host_valid(host_valid), .host_write(host_write),
         .host_addr(host_addr), .host_wdata(host_wdata),
         .host_wstrb(host_wstrb), .host_rdata(host_rdata),

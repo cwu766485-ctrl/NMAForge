@@ -23,8 +23,20 @@ check_fv -property {
     ai_parallel_compute_dispatcher_formal_top.ap_launch_belongs_to_active_slot
     ai_parallel_compute_dispatcher_formal_top.ap_completion_payload_matches_retirement_head
     ai_parallel_compute_dispatcher_formal_top.ap_engine_done_requires_active_task
+    ai_parallel_compute_dispatcher_formal_top.ap_launch_accept_is_one_to_one
+    ai_parallel_compute_dispatcher_formal_top.ap_launch_has_single_accepted_source
+    ai_parallel_compute_dispatcher_formal_top.ap_launch_task_id_matches_engine_slot
     ai_parallel_compute_dispatcher_formal_top.ap_abort_stops_later_launches
-    ai_parallel_compute_dispatcher_formal_top.ap_abort_drains_bounded}
+    ai_parallel_compute_dispatcher_formal_top.ap_abort_drains_bounded
+    ai_parallel_compute_dispatcher_formal_top.ap_same_engine_mutual_exclusion
+    ai_parallel_compute_dispatcher_formal_top.ap_completion_start_has_single_retire_issue
+    ai_parallel_compute_dispatcher_formal_top.ap_abort_drains_all_engines_idle
+    ai_parallel_compute_dispatcher_formal_top.ap_fifo_count_within_capacity
+    ai_parallel_compute_dispatcher_formal_top.ap_fifo_enqueue_has_capacity
+    ai_parallel_compute_dispatcher_formal_top.ap_fifo_dequeue_has_entry
+    ai_parallel_compute_dispatcher_formal_top.ap_completion_start_owns_head_until_done
+    ai_parallel_compute_dispatcher_formal_top.ap_cplq_tail_advance_requires_completion_done
+    ai_parallel_compute_dispatcher_formal_top.ap_abort_has_error_priority_over_decode_errors}
 report_fv -usage assert -verbose
 
 check_fv -property {

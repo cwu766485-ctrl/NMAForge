@@ -25,6 +25,12 @@ check_fv -property {
     ai_spad_arbiter_decode_formal_top.ap_delayed_banked_metadata_has_response
     ai_spad_arbiter_decode_formal_top.ap_line_metadata_requires_accept
     ai_spad_arbiter_decode_formal_top.ap_response_requires_accept
+    ai_spad_arbiter_decode_formal_top.ap_request_grant_is_onehot
+    ai_spad_arbiter_decode_formal_top.ap_response_owner_matches_accepted_read
+    ai_spad_arbiter_decode_formal_top.ap_response_kind_matches_accepted_read
+    ai_spad_arbiter_decode_formal_top.ap_core_class_bounded_fairness
+    ai_spad_arbiter_decode_formal_top.ap_banked_class_bounded_fairness
+    ai_spad_arbiter_decode_formal_top.ap_dma_class_bounded_fairness
 }
 report_fv -usage assert -verbose
 

@@ -118,12 +118,15 @@ module cp_completion_ownership_formal_top (
     logic [15:0] tile_dma_length_words;
     logic tile_active;
     logic fetch_response_outstanding;
+    logic dependency_events_load;
+    logic [15:0] dependency_events_seed;
     logic [31:0] tile_perf_total;
     logic [31:0] tile_perf_dma;
     logic [31:0] tile_perf_compute;
     logic [31:0] tile_perf_overlap;
     logic [31:0] tile_perf_stall;
     logic [15:0] tile_completed;
+    logic [2:0] completion_words_accepted;
     logic [7:0] launch_op;
     logic [15:0] launch_task_id;
     logic [31:0] launch_src0;
@@ -151,6 +154,8 @@ module cp_completion_ownership_formal_top (
     // fed solely by this writer.
     assign completion_busy = writer_busy;
     assign completion_done = writer_done;
+    assign dependency_events_load = 1'b0;
+    assign dependency_events_seed = 16'd0;
     ai_command_processor u_cp (.*);
 
     // Model the descriptor-fetch producer protocol: done is a one-shot
@@ -196,6 +201,15 @@ module cp_completion_ownership_formal_top (
         .done(writer_done)
     );
 
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn)
+            completion_words_accepted <= 3'd0;
+        else if (completion_start)
+            completion_words_accepted <= 3'd0;
+        else if (writer_spad_valid && writer_spad_ready)
+            completion_words_accepted <= completion_words_accepted + 3'd1;
+    end
+
     ap_completion_start_owned_by_cpl: assert property (
         @(posedge clk) disable iff (!resetn)
         completion_start |-> (u_cp.state_r == 4'd4));
@@ -237,6 +251,21 @@ module cp_completion_ownership_formal_top (
     ap_fetch_done_owned_by_fetch_state: assert property (
         @(posedge clk) disable iff (!resetn)
         fetch_done |-> (u_cp.state_r == 4'd1));
+
+    ap_completion_done_requires_four_accepted_words: assert property (
+        @(posedge clk) disable iff (!resetn)
+        writer_done |-> (completion_words_accepted == 3'd4));
+
+    ap_completion_writer_payload_stable_under_stall: assert property (
+        @(posedge clk) disable iff (!resetn)
+        (writer_spad_valid && !writer_spad_ready) |=>
+            (writer_spad_valid && $stable(writer_spad_addr) &&
+             $stable(writer_spad_wdata)));
+
+    ap_reset_clears_completion_writer_epoch: assert property (
+        @(posedge clk)
+        !resetn |=> (!writer_spad_valid && !writer_done &&
+                    completion_words_accepted == 3'd0));
 
     cp_completion_done_owned_by_cpl: cover property (
         @(posedge clk) disable iff (!resetn)

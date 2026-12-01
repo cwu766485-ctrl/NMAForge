@@ -28,7 +28,10 @@ check_fv -property {
     cp_completion_ownership_formal_top.ap_decode_compute_busy_blocks_launch
     cp_completion_ownership_formal_top.ap_tile_activity_owned_by_tile_state
     cp_completion_ownership_formal_top.ap_active_available_completion_was_reserved
-    cp_completion_ownership_formal_top.ap_fetch_done_owned_by_fetch_state}
+    cp_completion_ownership_formal_top.ap_fetch_done_owned_by_fetch_state
+    cp_completion_ownership_formal_top.ap_completion_done_requires_four_accepted_words
+    cp_completion_ownership_formal_top.ap_completion_writer_payload_stable_under_stall
+    cp_completion_ownership_formal_top.ap_reset_clears_completion_writer_epoch}
 report_fv -usage assert -verbose
 check_fv -property {
     cp_completion_ownership_formal_top.cp_completion_done_owned_by_cpl

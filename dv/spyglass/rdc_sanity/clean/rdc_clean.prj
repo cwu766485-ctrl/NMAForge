@@ -1,0 +1,5 @@
+set_option top rdc_clean
+set_option enableSV yes
+current_methodology "$SPYGLASS_HOME/GuideWare/2023.12/block/rtl_handoff"
+read_file -type hdl rdc_clean.v
+read_file -type sgdc rdc_clean.sgdc

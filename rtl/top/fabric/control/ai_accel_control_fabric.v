@@ -18,7 +18,7 @@ module ai_accel_control_fabric(
 );
     wire [31:0] reg_rsp_rdata = spad_window_selected ? spad_rdata : regs_rdata;
     wire reg_rsp_error = spad_window_selected ?
-                         (spad_error || spad_parity_error || !spad_prot_allow) : regs_error;
+                         (spad_error || (!reg_req_write && spad_parity_error) || !spad_prot_allow) : regs_error;
 
     axi_lite_reg_if axi_lite_u(
         .aclk(aclk), .aresetn(aresetn),

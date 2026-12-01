@@ -18,7 +18,9 @@ module tb_ai_ctrl_compute_cdc_widths;
     wire [CPL_W-1:0] ctrl_cpl_data;
     integer cmd_sent = 0, cmd_got = 0, cpl_sent = 0, cpl_got = 0;
     integer errors = 0;
-    integer seed = 32'h51c0_2026;
+    reg [31:0] command_seed = 32'h51c0_2026;
+    reg [31:0] completion_seed = 32'h51c0_2027;
+    reg [31:0] backpressure_seed = 32'h51c0_2028;
 
     ai_ctrl_compute_cdc #(
         .CMD_DATA_WIDTH(CMD_W), .CPL_DATA_WIDTH(CPL_W), .DEPTH(8)
@@ -35,6 +37,10 @@ module tb_ai_ctrl_compute_cdc_widths;
 
     always #5 ctrl_clk = ~ctrl_clk;
     always #7 compute_clk = ~compute_clk;
+
+    function automatic [31:0] lfsr_step(input [31:0] value);
+        lfsr_step = {value[30:0], value[31] ^ value[21] ^ value[1] ^ value[0]};
+    endfunction
 
     function automatic [CMD_W-1:0] command_value(input integer index);
         command_value = {16{64'hc001_0000_0000_0000 + index}};
@@ -67,7 +73,8 @@ module tb_ai_ctrl_compute_cdc_widths;
         wait (ctrl_resetn);
         while (cmd_sent < N) begin
             @(negedge ctrl_clk);
-            ctrl_cmd_valid = (($urandom(seed) % 3) != 0);
+            command_seed = lfsr_step(command_seed);
+            ctrl_cmd_valid = (command_seed[1:0] != 2'b00);
             ctrl_cmd_data = command_value(cmd_sent);
             if (ctrl_cmd_valid) begin
                 @(posedge ctrl_clk);
@@ -82,7 +89,8 @@ module tb_ai_ctrl_compute_cdc_widths;
         wait (compute_resetn);
         while (cpl_sent < N) begin
             @(negedge compute_clk);
-            compute_cpl_valid = (($urandom(seed) % 4) != 0);
+            completion_seed = lfsr_step(completion_seed);
+            compute_cpl_valid = (completion_seed[1:0] != 2'b00);
             compute_cpl_data = completion_value(cpl_sent);
             if (compute_cpl_valid) begin
                 @(posedge compute_clk);
@@ -97,9 +105,11 @@ module tb_ai_ctrl_compute_cdc_widths;
         wait (ctrl_resetn && compute_resetn);
         forever begin
             @(negedge ctrl_clk);
-            ctrl_cpl_ready = (($urandom(seed) % 5) != 0);
+            backpressure_seed = lfsr_step(backpressure_seed);
+            ctrl_cpl_ready = (backpressure_seed[2:0] != 3'b000);
             @(negedge compute_clk);
-            compute_cmd_ready = (($urandom(seed) % 4) != 0);
+            backpressure_seed = lfsr_step(backpressure_seed);
+            compute_cmd_ready = (backpressure_seed[1:0] != 2'b00);
         end
     end
 

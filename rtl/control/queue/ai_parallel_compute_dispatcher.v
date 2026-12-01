@@ -140,6 +140,8 @@ module ai_parallel_compute_dispatcher #(
     reg retire_wait_r;
     reg [15:0] dependency_wait_cycles_r;
     localparam integer PTR_W = (FIFO_DEPTH <= 2) ? 1 : $clog2(FIFO_DEPTH);
+    localparam [PTR_W:0] FIFO_COUNT_ZERO = {(PTR_W+1){1'b0}};
+    localparam [PTR_W+1:0] FIFO_DEPTH_LIMIT = FIFO_DEPTH;
     reg [PTR_W-1:0] fifo_head_r, fifo_tail_r;
     reg [PTR_W:0] fifo_count_r;
     reg event_on_complete_r;
@@ -158,31 +160,28 @@ module ai_parallel_compute_dispatcher #(
     wire [31:0] cmdq_head_index, cmdq_head_next;
     wire [31:0] cmdq_after_next_index;
     wire [31:0] cplq_tail_index, cplq_tail_next;
-    wire [31:0] cplq_after_next_index_unused;
     ai_ring_pointer_next cmdq_pointer_u(
         .pointer(cmdq_head), .queue_size(cmdq_size),
         .index(cmdq_head_index), .next_pointer(cmdq_head_next)
     );
-    ai_ring_pointer_next cmdq_next_index_u(
-        .pointer(cmdq_head_next), .queue_size(cmdq_size),
-        .index(cmdq_after_next_index), .next_pointer()
-    );
+    wire [31:0] cmdq_after_next_normalized =
+        (cmdq_size != 32'd0 && cmdq_head_next >= cmdq_size) ?
+        32'd0 : cmdq_head_next;
+    assign cmdq_after_next_index = cmdq_after_next_normalized;
     ai_ring_pointer_next cplq_pointer_u(
         .pointer(cplq_tail), .queue_size(cplq_size),
         .index(cplq_tail_index), .next_pointer(cplq_tail_next)
     );
-    ai_ring_pointer_next cplq_next_index_u(
-        .pointer(cplq_tail_next), .queue_size(cplq_size),
-        .index(cplq_after_next_index_unused), .next_pointer()
-    );
-
     wire cplq_full = cplq_size != 0 && cplq_tail_next == cplq_head;
     wire completion_available = cplq_size != 0 && !cplq_full && !completion_protected;
     wire [15:0] wait_events_missing = desc_wait_mask & ~dependency_events;
     wire dependencies_ready = (wait_events_missing == 16'd0);
-    wire macro_op = (desc_op >= 8'h40) && (desc_op <= 8'h42);
-    wire descriptor_invalid;
-    wire validator_macro;
+    wire validator_op_valid, validator_is_macro;
+    wire validator_is_tensor_matrix, validator_is_tensor_sfu;
+    wire validator_version_valid, validator_dimensions_valid;
+    wire validator_alignment_error;
+    wire macro_op;
+    wire descriptor_invalid, validator_descriptor_invalid;
     ai_descriptor_validator descriptor_validator_u(
         .op(desc_op), .version(desc_version), .src0(desc_src0), .src1(desc_src1),
         .dst(desc_dst), .bias_base(desc_bias_base), .length(desc_length),
@@ -193,10 +192,20 @@ module ai_parallel_compute_dispatcher #(
         .dst_stride(desc_dst_stride), .batch_count(desc_batch_count),
         .head_count(desc_head_count), .macro_child_fetch(1'b0),
         .queued_dma_allowed(1'b1),
-        .op_valid(), .is_macro(validator_macro), .is_tensor_matrix(),
-        .is_tensor_sfu(), .version_valid(), .dimensions_valid(),
-        .alignment_error(), .descriptor_invalid(descriptor_invalid)
+        .op_valid(validator_op_valid), .is_macro(validator_is_macro),
+        .is_tensor_matrix(validator_is_tensor_matrix),
+        .is_tensor_sfu(validator_is_tensor_sfu),
+        .version_valid(validator_version_valid),
+        .dimensions_valid(validator_dimensions_valid),
+        .alignment_error(validator_alignment_error),
+        .descriptor_invalid(validator_descriptor_invalid)
     );
+    assign macro_op = validator_is_macro;
+    assign descriptor_invalid = validator_descriptor_invalid ||
+                                !validator_op_valid ||
+                                !validator_version_valid ||
+                                !validator_dimensions_valid ||
+                                validator_alignment_error;
 
     function [2:0] engine_for_op;
         input [7:0] op;
@@ -214,16 +223,18 @@ module ai_parallel_compute_dispatcher #(
         end
     endfunction
 
-    wire [2:0] desc_engine = engine_for_op(desc_op);
+    wire [2:0] desc_engine = validator_is_tensor_matrix ? 3'd3 :
+                             validator_is_tensor_sfu ? 3'd4 :
+                             engine_for_op(desc_op);
     wire desc_engine_ready = !engine_active_r[desc_engine] && !engine_busy[desc_engine];
-    wire can_enqueue = fifo_count_r < FIFO_DEPTH;
+    wire can_enqueue = {1'b0, fifo_count_r} < FIFO_DEPTH_LIMIT;
     wire enqueue_from_fetch = issue_state_r == ISSUE_FETCH && fetch_done &&
                               can_enqueue && (abort || aborting_r || fetch_error);
     wire enqueue_from_decode = issue_state_r == ISSUE_DECODE && can_enqueue &&
         (abort || aborting_r || descriptor_invalid ||
          (!dependencies_ready && dependency_wait_cycles_r == 16'hffff) ||
          (dependencies_ready && !macro_op && desc_engine_ready));
-    wire head_entry_ready = fifo_count_r != 0 && fifo_done_r[fifo_head_r];
+    wire head_entry_ready = fifo_count_r != FIFO_COUNT_ZERO && fifo_done_r[fifo_head_r];
     wire head_needs_completion = fifo_completion_required_r[fifo_head_r];
     wire retire_without_cpl = head_entry_ready && !retire_wait_r &&
                               (!head_needs_completion || completion_protected ||
@@ -242,98 +253,119 @@ module ai_parallel_compute_dispatcher #(
     // Signal masks published this cycle: at retirement (default, in CMDQ
     // order) or, in event-on-complete mode, when an engine finishes without
     // error while the queue is not aborting.
-    reg [15:0] early_signal_comb;
-    integer e;
-    always @(*) begin
-        early_signal_comb = 16'd0;
-        for (e = 0; e < 8; e = e + 1)
-            if (engine_active_r[e] && engine_done[e] && !engine_error[e] &&
-                !abort && !aborting_r)
-                early_signal_comb = early_signal_comb |
-                                    fifo_signal_mask_r[engine_fifo_slot_r[e]];
-    end
+    wire [15:0] early_signal_engine [0:7];
+    genvar ge;
+    generate
+        for (ge = 0; ge < 8; ge = ge + 1) begin : gen_early_signal
+            assign early_signal_engine[ge] =
+                (engine_active_r[ge] && engine_done[ge] && !engine_error[ge] &&
+                 !abort && !aborting_r) ?
+                fifo_signal_mask_r[engine_fifo_slot_r[ge]] : 16'd0;
+        end
+    endgenerate
+    wire [15:0] early_signal_comb =
+        early_signal_engine[0] | early_signal_engine[1] |
+        early_signal_engine[2] | early_signal_engine[3] |
+        early_signal_engine[4] | early_signal_engine[5] |
+        early_signal_engine[6] | early_signal_engine[7];
     wire [15:0] event_signal_now = event_on_complete_r ? early_signal_comb :
         (retire_success ? fifo_signal_mask_r[fifo_head_r] : 16'd0);
     assign completion_base = cplq_base;
     assign completion_index = cplq_tail_index;
-    assign busy = queue_active_r || (fifo_count_r != 0) || retire_wait_r ||
+    assign busy = queue_active_r || (fifo_count_r != FIFO_COUNT_ZERO) || retire_wait_r ||
                   (issue_state_r != ISSUE_IDLE);
 
-    task enqueue_error;
-        input [15:0] task_id;
-        input [3:0] code;
-        input [31:0] result_value;
-        input [31:0] cycle_value;
-        input [31:0] element_value;
-        integer slot;
-        begin
-            slot = fifo_tail_r;
-            fifo_task_id_r[slot] <= task_id;
-            fifo_signal_mask_r[slot] <= 16'd0;
-            fifo_completion_required_r[slot] <= (cplq_size != 0);
-            fifo_error_r[slot] <= 1'b1;
-            fifo_error_code_r[slot] <= code;
-            fifo_result_r[slot] <= result_value;
-            fifo_cycles_r[slot] <= cycle_value;
-            fifo_elements_r[slot] <= element_value;
-            fifo_done_r[slot] <= 1'b1;
-            fifo_tail_r <= fifo_tail_r + 1'b1;
-            cmdq_head <= cmdq_head_next;
-            if (!aborting_r && !abort && cmdq_after_next_index != cmdq_tail) begin
-                issue_state_r <= ISSUE_FETCH;
-                fetch_start <= 1'b1;
-                fetch_base <= cmdq_base + (cmdq_after_next_index << 6);
-                fetch_external <= desc_external;
-            end else begin
-                issue_state_r <= ISSUE_IDLE;
-            end
-        end
-    endtask
+    wire fetch_err_abort_fire = (issue_state_r == ISSUE_FETCH) &&
+                                (abort || aborting_r) && fetch_done && can_enqueue;
+    wire fetch_err_bus_fire   = (issue_state_r == ISSUE_FETCH) &&
+                                !(abort || aborting_r) && fetch_done &&
+                                fetch_error && can_enqueue;
+    wire decode_err_abort_fire = (issue_state_r == ISSUE_DECODE) &&
+                                 (abort || aborting_r) && can_enqueue;
+    wire decode_err_desc_fire  = (issue_state_r == ISSUE_DECODE) &&
+                                 !(abort || aborting_r) && descriptor_invalid &&
+                                 can_enqueue;
+    wire decode_err_dep_fire   = (issue_state_r == ISSUE_DECODE) &&
+                                 !(abort || aborting_r) && !descriptor_invalid &&
+                                 !dependencies_ready &&
+                                 (dependency_wait_cycles_r == 16'hffff) &&
+                                 can_enqueue;
+    wire enqueue_err_fire = fetch_err_abort_fire || fetch_err_bus_fire ||
+                            decode_err_abort_fire || decode_err_desc_fire ||
+                            decode_err_dep_fire;
+    wire [3:0] enqueue_err_code =
+        (fetch_err_abort_fire || decode_err_abort_fire) ? ERR_ABORT :
+        fetch_err_bus_fire ? ERR_FETCH :
+        decode_err_desc_fire ? ERR_DESC : ERR_DEPENDENCY;
+    wire [31:0] enqueue_err_result =
+        decode_err_dep_fire ? {16'd0, dependency_events} : 32'd0;
 
-    task accept_descriptor;
-        input [2:0] engine_id;
-        integer slot;
-        begin
-            slot = fifo_tail_r;
-            fifo_task_id_r[slot] <= desc_task_id;
-            fifo_signal_mask_r[slot] <= desc_signal_mask;
-            fifo_completion_required_r[slot] <= (cplq_size != 0);
-            fifo_error_r[slot] <= 1'b0;
-            fifo_error_code_r[slot] <= 4'd0;
-            fifo_result_r[slot] <= 32'd0;
-            fifo_cycles_r[slot] <= 32'd0;
-            fifo_elements_r[slot] <= 32'd0;
-            fifo_done_r[slot] <= 1'b0;
-            engine_fifo_slot_r[engine_id] <= fifo_tail_r;
-            engine_active_r[engine_id] <= 1'b1;
-            {launch_valid, launch_op, launch_task_id, launch_src0, launch_src1,
-             launch_dst, launch_length, launch_m, launch_n, launch_k,
-             launch_shift, launch_activation, launch_bias_base,
-             launch_bias_enable, launch_flags, launch_aux0,
-             launch_src0_stride, launch_src1_stride, launch_dst_stride,
-             launch_batch_count, launch_head_count} <=
-            {1'b1, desc_op, desc_task_id, desc_src0, desc_src1, desc_dst,
-             desc_length, desc_m, desc_n, desc_k, desc_shift, desc_activation,
-             desc_bias_base, desc_bias_enable, desc_flags, desc_aux0,
-             desc_src0_stride, desc_src1_stride, desc_dst_stride,
-             desc_batch_count == 16'd0 ? 16'd1 : desc_batch_count,
-             desc_head_count == 16'd0 ? 16'd1 : desc_head_count};
-            fifo_tail_r <= fifo_tail_r + 1'b1;
-            cmdq_head <= cmdq_head_next;
-            dependency_wait_cycles_r <= 16'd0;
-            if (!aborting_r && !abort && cmdq_after_next_index != cmdq_tail) begin
-                issue_state_r <= ISSUE_FETCH;
-                fetch_start <= 1'b1;
-                fetch_base <= cmdq_base + (cmdq_after_next_index << 6);
-                fetch_external <= desc_external;
-            end else begin
-                issue_state_r <= ISSUE_IDLE;
-            end
+    wire accept_desc_fire = (issue_state_r == ISSUE_DECODE) &&
+                            !(abort || aborting_r) && !descriptor_invalid &&
+                            dependencies_ready && !macro_op &&
+                            can_enqueue && desc_engine_ready;
+    wire next_fetch_after_enqueue = !aborting_r && !abort &&
+                                    (cmdq_after_next_index != cmdq_tail);
+
+    wire idle_submit_cond = (issue_state_r == ISSUE_IDLE) && !queue_active_r &&
+                            (fifo_count_r == FIFO_COUNT_ZERO) && !retire_wait_r &&
+                            submit && scheduler_ready;
+    wire idle_submit_empty_err = idle_submit_cond && (cmdq_size != 0) &&
+                                 (cmdq_head_index == cmdq_tail);
+    wire idle_submit_cpl_err   = idle_submit_cond && (cmdq_size != 0) &&
+                                 (cmdq_head_index != cmdq_tail) &&
+                                 (cplq_size != 0) && !completion_available;
+    wire idle_submit_fetch_fire = idle_submit_cond && (cmdq_size != 0) &&
+                                  (cmdq_head_index != cmdq_tail) &&
+                                  !((cplq_size != 0) && !completion_available);
+    wire idle_active_drain_abort = (issue_state_r == ISSUE_IDLE) && queue_active_r &&
+                                   (abort || aborting_r) &&
+                                   (fifo_count_r == FIFO_COUNT_ZERO) && !retire_wait_r;
+    wire idle_active_fetch_fire  = (issue_state_r == ISSUE_IDLE) && queue_active_r &&
+                                   !(abort || aborting_r) && (cmdq_size != 0) &&
+                                   (cmdq_head_index != cmdq_tail) && can_enqueue;
+    wire macro_handoff_fire = (issue_state_r == ISSUE_DECODE) &&
+                              !(abort || aborting_r) && !descriptor_invalid &&
+                              dependencies_ready && macro_op &&
+                              (fifo_count_r == FIFO_COUNT_ZERO) && !retire_wait_r &&
+                              !completion_busy;
+
+    wire [FIFO_DEPTH-1:0]    slot_eng_done;
+    wire [FIFO_DEPTH-1:0]    slot_eng_err;
+    wire [FIFO_DEPTH*4-1:0]  slot_eng_err_code_flat;
+    wire [FIFO_DEPTH*32-1:0] slot_eng_result_flat;
+    wire [FIFO_DEPTH*32-1:0] slot_eng_cycles_flat;
+    wire [FIFO_DEPTH*32-1:0] slot_eng_elements_flat;
+
+    genvar gs;
+    generate
+        for (gs = 0; gs < FIFO_DEPTH; gs = gs + 1) begin : gen_slot_retire
+            localparam [PTR_W-1:0] SLOT_IDX = gs;
+            wire [7:0] match_e = {
+                engine_active_r[7] && engine_done[7] && (engine_fifo_slot_r[7] == SLOT_IDX),
+                engine_active_r[6] && engine_done[6] && (engine_fifo_slot_r[6] == SLOT_IDX),
+                engine_active_r[5] && engine_done[5] && (engine_fifo_slot_r[5] == SLOT_IDX),
+                engine_active_r[4] && engine_done[4] && (engine_fifo_slot_r[4] == SLOT_IDX),
+                engine_active_r[3] && engine_done[3] && (engine_fifo_slot_r[3] == SLOT_IDX),
+                engine_active_r[2] && engine_done[2] && (engine_fifo_slot_r[2] == SLOT_IDX),
+                engine_active_r[1] && engine_done[1] && (engine_fifo_slot_r[1] == SLOT_IDX),
+                engine_active_r[0] && engine_done[0] && (engine_fifo_slot_r[0] == SLOT_IDX)
+            };
+            wire [2:0] sel_e = match_e[7] ? 3'd7 : match_e[6] ? 3'd6 : match_e[5] ? 3'd5 :
+                               match_e[4] ? 3'd4 : match_e[3] ? 3'd3 :
+                               match_e[2] ? 3'd2 : match_e[1] ? 3'd1 : 3'd0;
+            assign slot_eng_done[gs] = |match_e;
+            assign slot_eng_err[gs]  = engine_error[sel_e] || abort || aborting_r;
+            assign slot_eng_err_code_flat[gs*4 +: 4] = engine_error[sel_e] ?
+                engine_error_code[sel_e*4 +: 4] :
+                ((abort || aborting_r) ? ERR_ABORT : 4'd0);
+            assign slot_eng_result_flat[gs*32 +: 32]   = engine_result[sel_e*32 +: 32];
+            assign slot_eng_cycles_flat[gs*32 +: 32]   = engine_cycles[sel_e*32 +: 32];
+            assign slot_eng_elements_flat[gs*32 +: 32] = engine_elements[sel_e*32 +: 32];
         end
-    endtask
+    endgenerate
 
     integer i;
-    integer head_slot;
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             issue_state_r <= ISSUE_IDLE;
@@ -343,7 +375,7 @@ module ai_parallel_compute_dispatcher #(
             dependency_wait_cycles_r <= 16'd0;
             fifo_head_r <= {PTR_W{1'b0}};
             fifo_tail_r <= {PTR_W{1'b0}};
-            fifo_count_r <= {(PTR_W+1){1'b0}};
+            fifo_count_r <= FIFO_COUNT_ZERO;
             event_on_complete_r <= 1'b0;
             engine_active_r <= 8'd0;
             fetch_start <= 1'b0;
@@ -400,41 +432,99 @@ module ai_parallel_compute_dispatcher #(
             for (i = 0; i < 8; i = i + 1)
                 engine_fifo_slot_r[i] <= {PTR_W{1'b0}};
         end else begin
-            fetch_start <= 1'b0;
-            launch_valid <= 1'b0;
-            completion_start <= 1'b0;
-            event_valid <= 1'b0;
-            legacy_handoff <= 1'b0;
+            legacy_handoff <= macro_handoff_fire;
 
-            if (cmdq_head_load)
+            if (enqueue_err_fire || accept_desc_fire)
+                cmdq_head <= cmdq_head_next;
+            else if (cmdq_head_load)
                 cmdq_head <= cmdq_head_seed;
             else if (sync_legacy_state && !busy)
                 cmdq_head <= legacy_cmdq_head;
-            if (cplq_tail_load)
+
+            if (dequeue_fire && retire_complete_cpl)
+                cplq_tail <= cplq_tail_next;
+            else if (cplq_tail_load)
                 cplq_tail <= cplq_tail_seed;
             else if (sync_legacy_state && !busy)
                 cplq_tail <= legacy_cplq_tail;
-            if (sync_legacy_state && !busy)
-                dependency_events <= legacy_dependency_events;
 
-            if (abort)
+            if (idle_submit_fetch_fire || idle_active_drain_abort)
+                aborting_r <= 1'b0;
+            else if (abort)
                 aborting_r <= 1'b1;
 
-            // Latch every engine result before considering FIFO retirement.
-            // The slot pointer is unique while that engine is active.
+            if (dequeue_fire)
+                retire_wait_r <= 1'b0;
+            else if (retire_start_cpl)
+                retire_wait_r <= 1'b1;
+
+            if (enqueue_err_fire || accept_desc_fire)
+                fifo_tail_r <= fifo_tail_r + 1'b1;
+
+            if (dequeue_fire)
+                fifo_head_r <= fifo_head_r + 1'b1;
+
             for (i = 0; i < 8; i = i + 1) begin
-                if (engine_active_r[i] && engine_done[i]) begin
-                    head_slot = engine_fifo_slot_r[i];
-                    fifo_done_r[head_slot] <= 1'b1;
-                    fifo_error_r[head_slot] <= engine_error[i] || abort || aborting_r;
-                    fifo_error_code_r[head_slot] <= engine_error[i] ?
-                        engine_error_code[i*4 +: 4] :
-                        ((abort || aborting_r) ? ERR_ABORT : 4'd0);
-                    fifo_result_r[head_slot] <= engine_result[i*32 +: 32];
-                    fifo_cycles_r[head_slot] <= engine_cycles[i*32 +: 32];
-                    fifo_elements_r[head_slot] <= engine_elements[i*32 +: 32];
+                if (accept_desc_fire && ({29'd0, desc_engine} == i)) begin
+                    engine_fifo_slot_r[i] <= fifo_tail_r;
+                    engine_active_r[i] <= 1'b1;
+                end else if (engine_active_r[i] && engine_done[i]) begin
                     engine_active_r[i] <= 1'b0;
                 end
+            end
+
+            for (i = 0; i < FIFO_DEPTH; i = i + 1) begin
+                if (enqueue_err_fire && ({{(32-PTR_W){1'b0}}, fifo_tail_r} == i)) begin
+                    fifo_task_id_r[i] <= desc_task_id;
+                    fifo_signal_mask_r[i] <= 16'd0;
+                    fifo_completion_required_r[i] <= (cplq_size != 0);
+                    fifo_error_r[i] <= 1'b1;
+                    fifo_error_code_r[i] <= enqueue_err_code;
+                    fifo_result_r[i] <= enqueue_err_result;
+                    fifo_cycles_r[i] <= 32'd0;
+                    fifo_elements_r[i] <= 32'd0;
+                    fifo_done_r[i] <= 1'b1;
+                end else if (accept_desc_fire && ({{(32-PTR_W){1'b0}}, fifo_tail_r} == i)) begin
+                    fifo_task_id_r[i] <= desc_task_id;
+                    fifo_signal_mask_r[i] <= desc_signal_mask;
+                    fifo_completion_required_r[i] <= (cplq_size != 0);
+                    fifo_error_r[i] <= 1'b0;
+                    fifo_error_code_r[i] <= 4'd0;
+                    fifo_result_r[i] <= 32'd0;
+                    fifo_cycles_r[i] <= 32'd0;
+                    fifo_elements_r[i] <= 32'd0;
+                    fifo_done_r[i] <= 1'b0;
+                end else begin
+                    if (dequeue_fire && ({{(32-PTR_W){1'b0}}, fifo_head_r} == i))
+                        fifo_done_r[i] <= 1'b0;
+                    else if (slot_eng_done[i])
+                        fifo_done_r[i] <= 1'b1;
+
+                    if (slot_eng_done[i]) begin
+                        fifo_error_r[i] <= slot_eng_err[i];
+                        fifo_error_code_r[i] <= slot_eng_err_code_flat[i*4 +: 4];
+                        fifo_result_r[i] <= slot_eng_result_flat[i*32 +: 32];
+                        fifo_cycles_r[i] <= slot_eng_cycles_flat[i*32 +: 32];
+                        fifo_elements_r[i] <= slot_eng_elements_flat[i*32 +: 32];
+                    end
+                end
+            end
+
+            if (accept_desc_fire) begin
+                {launch_valid, launch_op, launch_task_id, launch_src0, launch_src1,
+                 launch_dst, launch_length, launch_m, launch_n, launch_k,
+                 launch_shift, launch_activation, launch_bias_base,
+                 launch_bias_enable, launch_flags, launch_aux0,
+                 launch_src0_stride, launch_src1_stride, launch_dst_stride,
+                 launch_batch_count, launch_head_count} <=
+                {1'b1, desc_op, desc_task_id, desc_src0, desc_src1, desc_dst,
+                 desc_length, desc_m, desc_n, desc_k, desc_shift, desc_activation,
+                 desc_bias_base, desc_bias_enable, desc_flags, desc_aux0,
+                 desc_src0_stride, desc_src1_stride, desc_dst_stride,
+                 desc_batch_count == 16'd0 ? 16'd1 : desc_batch_count,
+                 desc_head_count == 16'd0 ? 16'd1 : desc_head_count};
+            end else begin
+                launch_valid <= 1'b0;
             end
 
             if (retire_start_cpl) begin
@@ -445,24 +535,42 @@ module ai_parallel_compute_dispatcher #(
                                          fifo_error_code_r[fifo_head_r] : 4'd0;
                 completion_result <= fifo_result_r[fifo_head_r];
                 completion_elements <= fifo_elements_r[fifo_head_r];
-                retire_wait_r <= 1'b1;
+            end else begin
+                completion_start <= 1'b0;
             end
 
-            if (dequeue_fire) begin
-                fifo_done_r[fifo_head_r] <= 1'b0;
-                fifo_head_r <= fifo_head_r + 1'b1;
-                retire_wait_r <= 1'b0;
-                if (retire_complete_cpl)
-                    cplq_tail <= cplq_tail_next;
-
+            if (idle_submit_empty_err) begin
                 event_valid <= 1'b1;
-                event_error <= retire_without_cpl && head_needs_completion ?
+                event_error <= 1'b1;
+                event_error_code <= ERR_EMPTY;
+            end else if (idle_submit_cpl_err) begin
+                event_valid <= 1'b1;
+                event_error <= 1'b1;
+                event_error_code <= completion_protected ? ERR_PROT : ERR_CPL;
+            end else if (dequeue_fire) begin
+                event_valid <= 1'b1;
+                event_error <= (retire_without_cpl && head_needs_completion) ?
                                1'b1 : fifo_error_r[fifo_head_r];
-                event_error_code <= retire_without_cpl && head_needs_completion ?
+                event_error_code <= (retire_without_cpl && head_needs_completion) ?
                                     ERR_PROT : fifo_error_code_r[fifo_head_r];
                 event_result <= fifo_result_r[fifo_head_r];
                 event_cycles <= fifo_cycles_r[fifo_head_r];
                 event_elements <= fifo_elements_r[fifo_head_r];
+            end else begin
+                event_valid <= 1'b0;
+            end
+
+            if (idle_submit_fetch_fire || idle_active_fetch_fire) begin
+                fetch_start <= 1'b1;
+                fetch_base <= cmdq_base + (cmdq_head_index << 6);
+                fetch_external <= desc_external;
+            end else if ((enqueue_err_fire || accept_desc_fire) &&
+                         next_fetch_after_enqueue) begin
+                fetch_start <= 1'b1;
+                fetch_base <= cmdq_base + (cmdq_after_next_index << 6);
+                fetch_external <= desc_external;
+            end else begin
+                fetch_start <= 1'b0;
             end
 
             if (sync_legacy_state && !busy)
@@ -475,45 +583,25 @@ module ai_parallel_compute_dispatcher #(
 
             case ({(enqueue_from_fetch || enqueue_from_decode), dequeue_fire})
                 2'b10: fifo_count_r <= fifo_count_r + 1'b1;
-                2'b01: fifo_count_r <= fifo_count_r - 1'b1;
+                2'b01: fifo_count_r <= (fifo_count_r != FIFO_COUNT_ZERO) ?
+                                       (fifo_count_r - 1'b1) : FIFO_COUNT_ZERO;
                 default: fifo_count_r <= fifo_count_r;
             endcase
 
             case (issue_state_r)
                 ISSUE_IDLE: begin
-                    if (!queue_active_r && fifo_count_r == 0 && !retire_wait_r &&
-                        submit && scheduler_ready) begin
-                        if (cmdq_size != 0 && cmdq_head_index == cmdq_tail) begin
-                            event_valid <= 1'b1;
-                            event_error <= 1'b1;
-                            event_error_code <= ERR_EMPTY;
-                        end else if (cmdq_size != 0 && cplq_size != 0 &&
-                                     !completion_available) begin
-                            event_valid <= 1'b1;
-                            event_error <= 1'b1;
-                            event_error_code <= completion_protected ? ERR_PROT : ERR_CPL;
-                        end else if (cmdq_size != 0) begin
-                            queue_active_r <= 1'b1;
-                            aborting_r <= 1'b0;
-                            event_on_complete_r <= event_on_complete;
-                            issue_state_r <= ISSUE_FETCH;
-                            fetch_start <= 1'b1;
-                            fetch_base <= cmdq_base + (cmdq_head_index << 6);
-                            fetch_external <= desc_external;
-                        end
+                    if (idle_submit_fetch_fire) begin
+                        queue_active_r <= 1'b1;
+                        event_on_complete_r <= event_on_complete;
+                        issue_state_r <= ISSUE_FETCH;
                     end else if (queue_active_r) begin
                         if (abort || aborting_r) begin
-                            if (fifo_count_r == 0 && !retire_wait_r) begin
+                            if (fifo_count_r == FIFO_COUNT_ZERO && !retire_wait_r)
                                 queue_active_r <= 1'b0;
-                                aborting_r <= 1'b0;
-                            end
                         end else if (cmdq_size != 0 && cmdq_head_index != cmdq_tail &&
-                                     can_enqueue && !abort) begin
+                                     can_enqueue) begin
                             issue_state_r <= ISSUE_FETCH;
-                            fetch_start <= 1'b1;
-                            fetch_base <= cmdq_base + (cmdq_head_index << 6);
-                            fetch_external <= desc_external;
-                        end else if (fifo_count_r == 0 && !retire_wait_r &&
+                        end else if (fifo_count_r == FIFO_COUNT_ZERO && !retire_wait_r &&
                                      cmdq_head_index == cmdq_tail) begin
                             queue_active_r <= 1'b0;
                         end
@@ -523,14 +611,16 @@ module ai_parallel_compute_dispatcher #(
                 ISSUE_FETCH: begin
                     if (abort || aborting_r) begin
                         if (fetch_done && can_enqueue) begin
-                            enqueue_error(desc_task_id, ERR_ABORT, 32'd0, 32'd0, 32'd0);
-                            if (fifo_count_r == 0 && !retire_wait_r)
+                            issue_state_r <= next_fetch_after_enqueue ?
+                                             ISSUE_FETCH : ISSUE_IDLE;
+                            if (fifo_count_r == FIFO_COUNT_ZERO && !retire_wait_r)
                                 queue_active_r <= 1'b1;
                         end
                     end else if (fetch_done) begin
                         if (fetch_error) begin
                             if (can_enqueue)
-                                enqueue_error(desc_task_id, ERR_FETCH, 32'd0, 32'd0, 32'd0);
+                                issue_state_r <= next_fetch_after_enqueue ?
+                                                 ISSUE_FETCH : ISSUE_IDLE;
                         end else begin
                             issue_state_r <= ISSUE_DECODE;
                             dependency_wait_cycles_r <= 16'd0;
@@ -541,26 +631,29 @@ module ai_parallel_compute_dispatcher #(
                 ISSUE_DECODE: begin
                     if (abort || aborting_r) begin
                         if (can_enqueue)
-                            enqueue_error(desc_task_id, ERR_ABORT, 32'd0, 32'd0, 32'd0);
+                            issue_state_r <= next_fetch_after_enqueue ?
+                                             ISSUE_FETCH : ISSUE_IDLE;
                     end else if (descriptor_invalid) begin
                         if (can_enqueue)
-                            enqueue_error(desc_task_id, ERR_DESC, 32'd0, 32'd0, 32'd0);
+                            issue_state_r <= next_fetch_after_enqueue ?
+                                             ISSUE_FETCH : ISSUE_IDLE;
                     end else if (!dependencies_ready) begin
                         if (dependency_wait_cycles_r == 16'hffff) begin
                             if (can_enqueue)
-                                enqueue_error(desc_task_id, ERR_DEPENDENCY,
-                                              {16'd0, dependency_events}, 32'd0, 32'd0);
+                                issue_state_r <= next_fetch_after_enqueue ?
+                                                 ISSUE_FETCH : ISSUE_IDLE;
                         end else begin
                             dependency_wait_cycles_r <= dependency_wait_cycles_r + 16'd1;
                         end
                     end else if (macro_op) begin
-                        if (fifo_count_r == 0 && !retire_wait_r && !completion_busy) begin
-                            legacy_handoff <= 1'b1;
+                        if (fifo_count_r == FIFO_COUNT_ZERO && !retire_wait_r && !completion_busy) begin
                             queue_active_r <= 1'b0;
                             issue_state_r <= ISSUE_IDLE;
                         end
                     end else if (can_enqueue && desc_engine_ready) begin
-                        accept_descriptor(desc_engine);
+                        dependency_wait_cycles_r <= 16'd0;
+                        issue_state_r <= next_fetch_after_enqueue ?
+                                         ISSUE_FETCH : ISSUE_IDLE;
                     end
                 end
                 default: issue_state_r <= ISSUE_IDLE;
