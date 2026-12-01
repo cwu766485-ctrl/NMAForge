@@ -58,10 +58,12 @@ class ai_accel_env extends uvm_env;
         compute_monitor.ap.connect(compute_scoreboard.analysis_export);
         compute_monitor.ap.connect(axi4_ledger.compute_imp);
         compute_monitor.ap.connect(compute_coverage.analysis_export);
+        compute_monitor.ap.connect(reset_fault_agent.driver.compute_imp);
         axi4_ledger.legacy_expect_dma_read_error = scoreboard.expect_dma_read_error;
         axil_agent.monitor.ap.connect(stress_cov.axil_imp);
         axi4_agent.monitor.ap.connect(stress_cov.axi4_imp);
         compute_monitor.ap.connect(stress_cov.compute_imp);
+        reset_fault_agent.ap.connect(stress_cov.rf_imp);
 
         // Connect RAL frontdoor + explicit predictor
         reg_model.axil_map.set_sequencer(axil_agent.sequencer, reg_adapter);

@@ -9,6 +9,7 @@ class ai_crv_system_test extends ai_base_test;
     function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         uvm_config_db#(uvm_active_passive_enum)::set(this, "env.axi4_agent", "is_active", UVM_ACTIVE);
+        uvm_config_db#(bit)::set(this, "env.compute_scoreboard", "strict_golden_mode", 1'b1);
     endfunction
 
     task run_phase(uvm_phase phase);

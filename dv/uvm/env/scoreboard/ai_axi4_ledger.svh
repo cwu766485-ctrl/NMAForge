@@ -1,9 +1,12 @@
-// Always-on, per-ID AXI4 Transaction Ledger (Figure 6 P0-3).
+// Always-on, per-ID AXI4 Transaction Ledger (Figure 6 P0-3, hardened).
 // Tracks accepted AR/AW/W bursts per AXI ID without test-specific bypass flags:
 // - Verifies 4 KiB boundary legality and beat size (<= 128-bit) on every AR/AW.
 // - Enforces strict per-ID R/B ordering while permitting legal cross-ID OoO.
 // - Checks exact beat count vs RLAST/WLAST and detects orphan/duplicate R or B.
-// - Validates RRESP/BRESP against per-transaction expected error policy via sys_vif.
+// - Enforces strict B-after-WLAST ordering via per-write data_complete tracking
+//   (catches illegal early B responses before WLAST).
+// - Performs bidirectional RRESP/BRESP checking (catches both unexpected errors
+//   and missed expected errors when OKAY is returned) with fault-token accounting.
 // - Verifies reset drain accounting and zero leaked/undrained bursts at end-of-test.
 `uvm_analysis_imp_decl(_ledger_axi4)
 `uvm_analysis_imp_decl(_ledger_compute)
@@ -21,11 +24,22 @@ class ai_axi4_ledger extends uvm_component;
     } axi_rd_txn_t;
 
     typedef struct {
+        int unsigned seq_id;
         bit [3:0]    id;
         bit [63:0]   addr;
         bit [7:0]    len;
         bit [2:0]    size;
+        bit          aw_accepted;
+        int unsigned w_beats_received;
+        bit          wlast_seen;
+        bit          data_complete;
+        bit          b_received;
     } axi_wr_txn_t;
+
+    typedef struct {
+        int unsigned seq_id;
+        bit [3:0]    id;
+    } aw_w_ref_t;
 
     uvm_analysis_imp_ledger_axi4    #(ai_axi4_observed_item, ai_axi4_ledger)  axi4_imp;
     uvm_analysis_imp_ledger_compute #(ai_compute_cluster_obs, ai_axi4_ledger) compute_imp;
@@ -37,10 +51,11 @@ class ai_axi4_ledger extends uvm_component;
 
     axi_rd_txn_t ar_q[16][$];
     bit [3:0]    ar_order_q[$];
-    axi_wr_txn_t aw_w_q[$];
+    aw_w_ref_t   aw_w_q[$];
     int unsigned w_pending_beats_q[$];
     axi_wr_txn_t b_q[16][$];
     int unsigned w_cur_beats;
+    int unsigned next_wr_seq_id;
     bit          reset_active_prev;
 
     int unsigned ar_accepted;
@@ -50,6 +65,7 @@ class ai_axi4_ledger extends uvm_component;
     int unsigned aw_accepted;
     int unsigned wr_completed;
     int unsigned wr_error_resps;
+    int unsigned fault_tokens_consumed;
     int unsigned reset_dropped_rd;
     int unsigned reset_dropped_wr;
     int unsigned ledger_errors;
@@ -66,50 +82,48 @@ class ai_axi4_ledger extends uvm_component;
         void'(uvm_config_db#(bit)::get(this, "", "legacy_expect_dma_read_error", legacy_expect_dma_read_error));
     endfunction
 
-    protected function automatic bit beat_matches_injected_read_error(
+    // Bidirectional expected RRESP for a specific beat of an accepted AR burst.
+    protected function automatic bit [1:0] expected_read_resp(
         axi_rd_txn_t txn,
-        int unsigned beat_idx,
-        bit [1:0]    obs_resp
+        int unsigned beat_idx
     );
         bit [63:0] beat_addr;
         int unsigned beat_word_lo, beat_word_hi;
-        if (legacy_expect_dma_read_error && obs_resp == 2'b10)
-            return 1'b1;
         if (sys_vif == null || !sys_vif.allow_m_axi_error)
-            return 1'b0;
-        if (obs_resp !== sys_vif.inject_read_resp_code)
-            return 1'b0;
-        if (sys_vif.inject_read_error_id >= 0)
-            return (txn.id == sys_vif.inject_read_error_id[3:0]);
+            return 2'b00;
+        if (sys_vif.inject_read_error_id >= 0) begin
+            if (txn.id == sys_vif.inject_read_error_id[3:0])
+                return sys_vif.inject_read_resp_code;
+            return 2'b00;
+        end
         if (sys_vif.inject_read_error_word >= 0) begin
             beat_addr    = txn.addr + (64'(beat_idx) << txn.size);
             beat_word_lo = int'(beat_addr >> 2);
             beat_word_hi = beat_word_lo + ((1 << txn.size) >> 2) - 1;
             if (beat_word_hi < beat_word_lo) beat_word_hi = beat_word_lo;
-            return (sys_vif.inject_read_error_word >= int'(beat_word_lo) &&
-                    sys_vif.inject_read_error_word <= int'(beat_word_hi));
+            if (sys_vif.inject_read_error_word >= int'(beat_word_lo) &&
+                sys_vif.inject_read_error_word <= int'(beat_word_hi))
+                return sys_vif.inject_read_resp_code;
+            return 2'b00;
         end
-        return 1'b1;
+        return 2'b00;
     endfunction
 
-    protected function automatic bit write_matches_injected_error(
-        axi_wr_txn_t txn,
-        bit [1:0]    obs_resp
-    );
+    // Bidirectional expected BRESP for an accepted AW burst.
+    protected function automatic bit [1:0] expected_write_resp(axi_wr_txn_t txn);
         bit [63:0] end_addr;
         int unsigned wr_word_lo, wr_word_hi;
         if (sys_vif == null || !sys_vif.allow_m_axi_error)
-            return 1'b0;
-        if (obs_resp !== sys_vif.inject_write_resp_code)
-            return 1'b0;
+            return 2'b00;
         if (sys_vif.inject_write_error_word >= 0) begin
-            end_addr   = txn.addr + ((64'(txn.len) + 1) << txn.size) - 1;
+            end_addr   = txn.addr + ((64'(txn.len) + 1) << txn.size) - 64'd1;
             wr_word_lo = int'(txn.addr >> 2);
             wr_word_hi = int'(end_addr >> 2);
-            return (sys_vif.inject_write_error_word >= int'(wr_word_lo) &&
-                    sys_vif.inject_write_error_word <= int'(wr_word_hi));
+            if (sys_vif.inject_write_error_word >= int'(wr_word_lo) &&
+                sys_vif.inject_write_error_word <= int'(wr_word_hi))
+                return sys_vif.inject_write_resp_code;
         end
-        return 1'b1;
+        return 2'b00;
     endfunction
 
     function void write_ledger_compute(ai_compute_cluster_obs obs);
@@ -137,8 +151,12 @@ class ai_axi4_ledger extends uvm_component;
         bit [63:0]   end_addr;
         axi_rd_txn_t rtxn;
         axi_wr_txn_t wtxn;
+        aw_w_ref_t   wref;
         int unsigned expected_beats;
         int unsigned pending_beats;
+        bit [1:0]    exp_resp;
+        int          idx;
+        bit          found_wr;
 
         case (tr.kind)
             AXI_AR: begin
@@ -166,20 +184,30 @@ class ai_axi4_ledger extends uvm_component;
                 if (ar_q[tr.id].size() == 0) begin
                     ledger_errors++;
                     `uvm_error("AXI_LEDGER_R_ORPHAN", $sformatf(
-                        "Observed R beat with no outstanding AR for rid=%0d last=%0b resp=%0b",
+                        "Observed R beat with no outstanding AR for rid=%0d last=%0b resp=%02b",
                         tr.id, tr.last, tr.resp))
                     return;
                 end
                 rtxn = ar_q[tr.id][0];
+                exp_resp = expected_read_resp(rtxn, rtxn.beats_seen);
                 if (tr.resp != 2'b00) begin
                     rd_error_beats++;
                     rtxn.err_seen = 1'b1;
-                    if (!beat_matches_injected_read_error(rtxn, rtxn.beats_seen, tr.resp)) begin
+                end
+                if (!legacy_expect_dma_read_error) begin
+                    if (tr.resp !== exp_resp) begin
                         ledger_errors++;
-                        `uvm_error("AXI_LEDGER_RRESP_UNEXPECTED", $sformatf(
-                            "Unexpected non-OKAY RRESP=%02b rid=%0d addr=0x%016h beat=%0d/%0d",
-                            tr.resp, tr.id, rtxn.addr, rtxn.beats_seen, int'(rtxn.len) + 1))
+                        `uvm_error("AXI_LEDGER_RRESP_MISMATCH", $sformatf(
+                            "Bidirectional RRESP mismatch rid=%0d addr=0x%016h beat=%0d/%0d got=%02b exp=%02b",
+                            tr.id, rtxn.addr, rtxn.beats_seen, int'(rtxn.len) + 1, tr.resp, exp_resp))
+                    end else if (exp_resp != 2'b00) begin
+                        fault_tokens_consumed++;
                     end
+                end else if (tr.resp != 2'b00 && tr.resp != 2'b10) begin
+                    ledger_errors++;
+                    `uvm_error("AXI_LEDGER_RRESP_UNEXPECTED", $sformatf(
+                        "Unexpected legacy RRESP=%02b rid=%0d addr=0x%016h",
+                        tr.resp, tr.id, rtxn.addr))
                 end
                 rtxn.beats_seen++;
                 expected_beats = int'(rtxn.len) + 1;
@@ -195,9 +223,9 @@ class ai_axi4_ledger extends uvm_component;
                     if (ar_order_q.size() > 0) begin
                         if (ar_order_q[0] != tr.id)
                             rd_ooo_completions++;
-                        foreach (ar_order_q[idx]) begin
-                            if (ar_order_q[idx] == tr.id) begin
-                                ar_order_q.delete(idx);
+                        foreach (ar_order_q[i]) begin
+                            if (ar_order_q[i] == tr.id) begin
+                                ar_order_q.delete(i);
                                 break;
                             end
                         end
@@ -222,10 +250,15 @@ class ai_axi4_ledger extends uvm_component;
                         "AW burst crosses 4KiB boundary: awid=%0d addr=0x%016h end=0x%016h len=%0d size=%0d",
                         tr.id, tr.addr, end_addr, tr.len, tr.size))
                 end
-                wtxn = '{id: tr.id, addr: tr.addr, len: tr.len, size: tr.size};
-                b_q[tr.id].push_back(wtxn);
+                wtxn = '{seq_id: next_wr_seq_id++, id: tr.id, addr: tr.addr,
+                         len: tr.len, size: tr.size, aw_accepted: 1'b1,
+                         w_beats_received: 0, wlast_seen: 1'b0,
+                         data_complete: 1'b0, b_received: 1'b0};
                 if (w_pending_beats_q.size() > 0) begin
                     pending_beats = w_pending_beats_q.pop_front();
+                    wtxn.w_beats_received = pending_beats;
+                    wtxn.wlast_seen       = 1'b1;
+                    wtxn.data_complete    = 1'b1;
                     if (pending_beats !== (int'(tr.len) + 1)) begin
                         ledger_errors++;
                         `uvm_error("AXI_LEDGER_WLAST_MISMATCH", $sformatf(
@@ -233,20 +266,39 @@ class ai_axi4_ledger extends uvm_component;
                             tr.id, tr.addr, pending_beats, int'(tr.len) + 1))
                     end
                 end else begin
-                    aw_w_q.push_back(wtxn);
+                    wref = '{seq_id: wtxn.seq_id, id: tr.id};
+                    aw_w_q.push_back(wref);
                 end
+                b_q[tr.id].push_back(wtxn);
             end
 
             AXI_W: begin
                 w_cur_beats++;
                 if (tr.last) begin
                     if (aw_w_q.size() > 0) begin
-                        wtxn = aw_w_q.pop_front();
-                        if (w_cur_beats !== (int'(wtxn.len) + 1)) begin
+                        wref = aw_w_q.pop_front();
+                        found_wr = 1'b0;
+                        foreach (b_q[wref.id][idx]) begin
+                            if (b_q[wref.id][idx].seq_id == wref.seq_id) begin
+                                b_q[wref.id][idx].w_beats_received = w_cur_beats;
+                                b_q[wref.id][idx].wlast_seen       = 1'b1;
+                                b_q[wref.id][idx].data_complete    = 1'b1;
+                                if (w_cur_beats !== (int'(b_q[wref.id][idx].len) + 1)) begin
+                                    ledger_errors++;
+                                    `uvm_error("AXI_LEDGER_WLAST_MISMATCH", $sformatf(
+                                        "WLAST beat count mismatch awid=%0d addr=0x%016h got=%0d exp=%0d",
+                                        wref.id, b_q[wref.id][idx].addr,
+                                        w_cur_beats, int'(b_q[wref.id][idx].len) + 1))
+                                end
+                                found_wr = 1'b1;
+                                break;
+                            end
+                        end
+                        if (!found_wr) begin
                             ledger_errors++;
-                            `uvm_error("AXI_LEDGER_WLAST_MISMATCH", $sformatf(
-                                "WLAST beat count mismatch awid=%0d addr=0x%016h got=%0d exp=%0d",
-                                wtxn.id, wtxn.addr, w_cur_beats, int'(wtxn.len) + 1))
+                            `uvm_error("AXI_LEDGER_W_ORPHAN_SEQ", $sformatf(
+                                "WLAST matched seq_id=%0d awid=%0d already retired before WLAST",
+                                wref.seq_id, wref.id))
                         end
                     end else begin
                         w_pending_beats_q.push_back(w_cur_beats);
@@ -264,14 +316,22 @@ class ai_axi4_ledger extends uvm_component;
                     return;
                 end
                 wtxn = b_q[tr.id].pop_front();
-                if (tr.resp != 2'b00) begin
+                if (!wtxn.data_complete || !wtxn.wlast_seen) begin
+                    ledger_errors++;
+                    `uvm_error("AXI_LEDGER_EARLY_B_BEFORE_WLAST", $sformatf(
+                        "Illegal early B response before WLAST: bid=%0d addr=0x%016h w_beats=%0d/%0d",
+                        tr.id, wtxn.addr, wtxn.w_beats_received, int'(wtxn.len) + 1))
+                end
+                exp_resp = expected_write_resp(wtxn);
+                if (tr.resp != 2'b00)
                     wr_error_resps++;
-                    if (!write_matches_injected_error(wtxn, tr.resp)) begin
-                        ledger_errors++;
-                        `uvm_error("AXI_LEDGER_BRESP_UNEXPECTED", $sformatf(
-                            "Unexpected non-OKAY BRESP=%02b bid=%0d addr=0x%016h",
-                            tr.resp, tr.id, wtxn.addr))
-                    end
+                if (tr.resp !== exp_resp) begin
+                    ledger_errors++;
+                    `uvm_error("AXI_LEDGER_BRESP_MISMATCH", $sformatf(
+                        "Bidirectional BRESP mismatch bid=%0d addr=0x%016h got=%02b exp=%02b",
+                        tr.id, wtxn.addr, tr.resp, exp_resp))
+                end else if (exp_resp != 2'b00) begin
+                    fault_tokens_consumed++;
                 end
                 wr_completed++;
             end
@@ -309,9 +369,9 @@ class ai_axi4_ledger extends uvm_component;
     function void report_phase(uvm_phase phase);
         super.report_phase(phase);
         `uvm_info("AXI_LEDGER_SUMMARY", $sformatf(
-            "ar=%0d rd_done=%0d ooo_rd=%0d rd_err_beats=%0d aw=%0d wr_done=%0d wr_err=%0d reset_dropped_rd=%0d reset_dropped_wr=%0d errors=%0d",
+            "ar=%0d rd_done=%0d ooo_rd=%0d rd_err_beats=%0d aw=%0d wr_done=%0d wr_err=%0d fault_tokens=%0d reset_dropped_rd=%0d reset_dropped_wr=%0d errors=%0d",
             ar_accepted, rd_completed, rd_ooo_completions, rd_error_beats,
-            aw_accepted, wr_completed, wr_error_resps,
+            aw_accepted, wr_completed, wr_error_resps, fault_tokens_consumed,
             reset_dropped_rd, reset_dropped_wr, ledger_errors), UVM_LOW)
     endfunction
 endclass

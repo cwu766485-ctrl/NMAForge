@@ -1,5 +1,56 @@
 # Project update log
 
+## UVM Platform Deep Audit Remediation (7 Issues: P0-1..P0-5 & P1-1..P1-2) — 2026-12-01
+
+Resolved all 7 verification-platform audit findings on `integration/nmaforge-v1.6_uvm_platform`
+(VCS `V-2023.12-SP1_Full64`, pre-layout RTL):
+
+- **P0-1 (Full-Tensor Golden Prediction) & P1-1 (Bit-Exact IEEE-754 FP16/BF16)**:
+  - Upgraded `dv/uvm/env/model/ai_accel_reference_model.svh` to return `ai_expected_result`
+    containing `completion_result`, `element_count`, `skip_reason`, and the full
+    `expected_writes[$]` list across INT8 VDOT (`0x10`), multi-row INT8 GEMV (`0x11`),
+    CNM Banked VDOT (`0x20`), BF16/FP16 Dot (`0x50`/`0x51`), and multi-word KV Cache
+    Write/Read (`0x43`/`0x44`, honoring `cache_offset = aux0[15:0]*src0_stride + aux0[31:16]*src1_stride`).
+  - Replaced `shortreal` with pure integer-arithmetic bit-exact IEEE-754 FP16/BF16 -> FP32
+    multiply and FP32 sequential add (canonical qNaN `0x7FC0_0000`, signed zero, Inf,
+    gradual underflow/subnormals, RNE) matching `dv/block/compute/fp/model/fp_reference.py`.
+- **P0-2 (Dual Independent Memory Images + Strict CRV Mode)**:
+  - Split `dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh` into independent
+    `expected_mem_byte` (updated only by legal Host/DMA writes and independent Golden Model
+    commits, never DUT compute writes) vs `model_byte` (`Observed Memory`), checking every
+    expected output word (`GOLDEN_TENSOR_MISSING_WRITE` / `GOLDEN_TENSOR_MISMATCH`) on both
+    completion and no-CPLQ retirement.
+  - Added `strict_golden_mode` (enabled in `ai_crv_system_test.svh`), failing immediately
+    (`GOLDEN_STRICT_SKIP`) if any CRV task prediction is skipped.
+- **P0-3 (Bidirectional AXI4 Ledger & B-after-WLAST Ordering)**:
+  - Upgraded `dv/uvm/env/scoreboard/ai_axi4_ledger.svh` with bidirectional `RRESP`/`BRESP`
+    checking (`AXI_LEDGER_RRESP_MISMATCH`, `AXI_LEDGER_BRESP_MISMATCH`) + `fault_tokens_consumed`
+    accounting, and strict per-write `B`-after-`WLAST` sequencing (`AXI_LEDGER_EARLY_B_BEFORE_WLAST`).
+- **P0-4 (True Concurrent CRV) & P0-5 (Event-Triggered Reset/Fault Agent)**:
+  - Connected `compute_monitor.ap` to `ai_reset_fault_driver.compute_imp` in
+    `dv/uvm/env/ai_reset_fault_agent.svh` & `dv/uvm/env/ai_accel_env.svh`, adding Monitor
+    event triggers (`RF_TRIG_DESC_FETCH`, `RF_TRIG_ENGINE_LAUNCH`, `RF_TRIG_SPAD_READ`,
+    `RF_TRIG_RESULT_WB`, `RF_TRIG_CPL_WORD`, `RF_TRIG_ENGINE_BUSY`).
+  - Upgraded `dv/uvm/tests/sequences/ai_crv_workload_seq.svh` with wider shapes (`k_words<=6`,
+    `m_size<=6`, INT8 `-32..31`, rich IEEE-754 FP16/BF16 pools including signed zero, subnormals,
+    and RNE fractions), concurrent `fork...join` telemetry polling during multi-engine compute,
+    and two event-triggered mid-flight resets (`RF_COLD_RESET` on `RF_TRIG_ENGINE_LAUNCH` and
+    `RF_WARM_RESET` on `RF_TRIG_CPL_WORD` word 2).
+- **P1-2 (SPEC-Backed Legal Cross Matrix & Structured Semantic Coverage)**:
+  - Added SPEC-backed `ignore_bins` to `cx_fault_engine_recovery` in
+    `dv/uvm/env/coverage/ai_system_stress_coverage.svh` excluding architecturally impossible
+    fault×engine×recovery combinations, plus passive Monitor/Reset-Agent-driven
+    `crv_workload_cg` and `reset_phase_cg`.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_crv_system`: PASS (`0/0/0`, `rounds=10 tasks=23`,
+    `golden_checks=20 tensor_words=36 golden_skips=0`, `event_triggered_resets=2`,
+    `partial_reset=1`, `AXI_LEDGER_SUMMARY errors=0`, `crv_workload=96.5%`, `reset_phase=59.5%`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_7issues_cov`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across all 23 UVM tests (`0/0/0`;
+    `p1_stress_s1`: `fault_tokens=4 errors=0`, `cross_3d=13.59%`, `boundary=100.0%`;
+    merged DUT-only URG: `SCORE=71.22%`, `LINE=79.28%`, `COND=73.82%`, `TOGGLE=68.97%`,
+    `FSM=38.66%`, `BRANCH=72.07%`, `GROUP=94.49%` across 13 groups with 0 unhit groups).
+
 ## Sprint 2 & 3 UVM Architecture Upgrade: Unified Golden Model, Reset/Fault Agent, and System CRV Generator — 2026-12-01
 
 Completed Sprint 2 (`Unified Golden Model`) and Sprint 3 (`Reset/Fault Agent` +

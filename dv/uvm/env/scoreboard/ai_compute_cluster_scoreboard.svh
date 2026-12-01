@@ -27,10 +27,14 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         int unsigned issue_sequence;
     } task_lifecycle_t;
 
-    // The model is byte addressed so host byte strobes and 128-bit line
-    // strobes are represented exactly. A request snapshots expected data at
-    // acceptance, before later writes can alter the reference image.
+    // Dual independent memory images (P0-2):
+    // - model_byte        : Observed Memory (tracks actual accepted SPAD writes).
+    // - expected_mem_byte : Expected Memory (updated ONLY by legal Host/DMA writes
+    //                       and Independent Golden Model expected_writes[$], never
+    //                       by DUT compute writes, preventing cross-op error propagation).
     bit [7:0] model_byte[longint unsigned];
+    bit [7:0] expected_mem_byte[longint unsigned];
+    ai_expected_result expected_by_seq[int unsigned];
     pending_memory_read_t pending_memory_reads[0:5][$];
     pending_memory_read_t pending_cnm_lane_reads[0:3][$];
 
@@ -78,6 +82,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned task_no_cpl_retired;
     int unsigned task_identity_launches_matched;
     int unsigned golden_result_checks;
+    int unsigned golden_tensor_word_checks;
+    int unsigned golden_skips;
+    bit          strict_golden_mode;
     ai_accel_reference_model ref_model;
     task_lifecycle_t task_queue[$];
     bit completion_record_active;
@@ -116,6 +123,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         mutation_kind = "";
         mutation_caught = 1'b0;
         void'($value$plusargs("CL_MUTATION=%s", mutation_kind));
+        void'(uvm_config_db#(bit)::get(this, "", "strict_golden_mode", strict_golden_mode));
     endfunction
 
     function void note_mutation_caught(input string checker_name);
@@ -167,9 +175,39 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         task_descriptors_seen++;
     endfunction
 
+    function void write_expected_word(
+        input bit [31:0] addr,
+        input bit [31:0] data,
+        input bit [3:0] strobe
+    );
+        longint unsigned byte_addr;
+        int b;
+        byte_addr = longint'(addr & 32'hffff_fffc);
+        for (b = 0; b < 4; b++) begin
+            if (strobe[b])
+                expected_mem_byte[byte_addr + b] = data[b*8 +: 8];
+        end
+    endfunction
+
+    function automatic bit read_observed_word(
+        input bit [31:0] addr,
+        output bit [31:0] data
+    );
+        longint unsigned byte_addr;
+        int b;
+        byte_addr = longint'(addr & 32'hffff_fffc);
+        data = 32'd0;
+        for (b = 0; b < 4; b++) begin
+            if (!model_byte.exists(byte_addr + b))
+                return 1'b0;
+            data[b*8 +: 8] = model_byte[byte_addr + b];
+        end
+        return 1'b1;
+    endfunction
+
     function void match_task_launch(ai_compute_cluster_obs obs);
         int index;
-        ai_golden_pred_t pred;
+        ai_expected_result exp;
         if (!obs.launch_valid) return;
         // Prefer exact (task_id + opcode) identity matching for concurrent
         // same-opcode tasks; fall back to opcode matching only when task_id is invalid.
@@ -180,15 +218,25 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_queue[index].task_id_valid &&
                 task_queue[index].task_id == obs.launch_task_id) begin
                 task_queue[index].launch_seen = 1'b1;
-                pred = ref_model.predict_from_spad(
-                    model_byte, obs.launch_op, obs.launch_src0, obs.launch_src1,
-                    obs.launch_dst, obs.launch_length, obs.launch_m, obs.launch_n,
-                    obs.launch_k, obs.launch_shift, obs.launch_activation,
-                    obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags);
-                if (pred.supported) begin
+                exp = ref_model.predict_full_tensor(
+                    expected_mem_byte, obs.launch_task_id, obs.launch_op,
+                    obs.launch_src0, obs.launch_src1, obs.launch_dst,
+                    obs.launch_length, obs.launch_m, obs.launch_n, obs.launch_k,
+                    obs.launch_shift, obs.launch_activation,
+                    obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags,
+                    obs.launch_aux0, obs.launch_src0_stride, obs.launch_src1_stride);
+                if (exp.supported) begin
                     task_queue[index].pred_valid    = 1'b1;
-                    task_queue[index].pred_result   = pred.result;
-                    task_queue[index].pred_elements = pred.elements;
+                    task_queue[index].pred_result   = exp.completion_result;
+                    task_queue[index].pred_elements = exp.element_count;
+                    expected_by_seq[task_queue[index].issue_sequence] = exp;
+                end else begin
+                    golden_skips++;
+                    if (strict_golden_mode) begin
+                        `uvm_error("GOLDEN_STRICT_SKIP", $sformatf(
+                            "Strict CRV mode forbids skipped prediction: task_id=0x%04h op=0x%02h reason=%s",
+                            obs.launch_task_id, obs.launch_op, exp.skip_reason))
+                    end
                 end
                 task_launches_seen++;
                 task_identity_launches_matched++;
@@ -207,6 +255,32 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         end
     endfunction
 
+    function void verify_and_commit_full_tensor(input int unsigned seq_id, input bit [15:0] tid, input bit [7:0] op);
+        ai_expected_result exp;
+        ai_expected_mem_write_t wr;
+        bit [31:0] actual_word;
+        if (!expected_by_seq.exists(seq_id)) return;
+        exp = expected_by_seq[seq_id];
+        if (exp != null && exp.supported) begin
+            foreach (exp.expected_writes[w]) begin
+                wr = exp.expected_writes[w];
+                golden_tensor_word_checks++;
+                if (!read_observed_word(wr.addr, actual_word)) begin
+                    `uvm_error("GOLDEN_TENSOR_MISSING_WRITE", $sformatf(
+                        "task_id=0x%04h op=0x%02h expected output word[%0d] at addr=0x%08h (exp=0x%08h) was not written to SPAD",
+                        tid, op, w, wr.addr, wr.data))
+                end else if (actual_word !== wr.data) begin
+                    `uvm_error("GOLDEN_TENSOR_MISMATCH", $sformatf(
+                        "task_id=0x%04h op=0x%02h output word[%0d] addr=0x%08h got=0x%08h exp=0x%08h",
+                        tid, op, w, wr.addr, actual_word, wr.data))
+                end
+                // Commit independent Golden output to Expected Memory (never DUT output)
+                write_expected_word(wr.addr, wr.data, wr.strb);
+            end
+        end
+        expected_by_seq.delete(seq_id);
+    endfunction
+
     function void retire_no_completion_task(ai_compute_cluster_obs obs);
         task_lifecycle_t item;
         if (!obs.event_valid) return;
@@ -219,6 +293,12 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             `uvm_error("TASK_EVENT_WITHOUT_LAUNCH", $sformatf(
                 "no-CPLQ successful task_id=0x%04h opcode=0x%02h retired without observed engine launch",
                 item.task_id, item.opcode))
+        end
+        if (!obs.event_error && item.pred_valid) begin
+            golden_result_checks++;
+            verify_and_commit_full_tensor(item.issue_sequence, item.task_id, item.opcode);
+        end else if (expected_by_seq.exists(item.issue_sequence)) begin
+            expected_by_seq.delete(item.issue_sequence);
         end
         task_no_cpl_retired++;
     endfunction
@@ -276,7 +356,10 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             end
             completion_expected_words[2] = item.pred_result;
             completion_expected_words[3] = item.pred_elements;
+            verify_and_commit_full_tensor(item.issue_sequence, obs.completion_task_id, item.opcode);
         end else begin
+            if (expected_by_seq.exists(item.issue_sequence))
+                expected_by_seq.delete(item.issue_sequence);
             completion_expected_words[2] = obs.completion_result;
             completion_expected_words[3] = obs.completion_elements;
         end
@@ -517,6 +600,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (completion_tail_check_pending)
                 task_tail_checks_reset++;
             task_queue.delete();
+            expected_by_seq.delete();
             completion_record_active = 1'b0;
             completion_tail_check_pending = 1'b0;
             for (client = 0; client < 6; client++) begin
@@ -654,9 +738,11 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             end
         end
 
-        // Host writes initialize/update the independent reference image.
-        if (obs.host_valid && obs.host_write && obs.host_access_ok)
+        // Host writes initialize/update BOTH Observed Memory and Expected Memory.
+        if (obs.host_valid && obs.host_write && obs.host_access_ok) begin
             write_model_word(obs.host_addr, obs.host_wdata, obs.host_wstrb);
+            write_expected_word(obs.host_addr, obs.host_wdata, obs.host_wstrb);
+        end
 
         // All scalar scheduler clients share the arbiter's selected 32-bit
         // request bus. Their ready lines differ but the address/data owner is
@@ -664,6 +750,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         if (obs.selected_spad_valid && obs.selected_spad_ready &&
             obs.selected_spad_write && obs.selected_spad_access_ok) begin
             write_model_word(obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
+            // DMA writes (client 4) also update Expected Memory; compute writes do NOT.
+            if (obs.request_client == 3'd4)
+                write_expected_word(obs.selected_spad_addr, obs.selected_spad_wdata, 4'hf);
             if (obs.request_client == 3'd2) begin
                 accepted_engine_mask = obs.engine_req_valid & obs.engine_req_ready;
                 if ($countones(accepted_engine_mask) != 1)
@@ -691,10 +780,15 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             end
             if ((obs.request_client == 3'd2) && obs.engine_busy[3])
                 write_engine_hits[3]++;
-            for (lane = 0; lane < 4; lane++)
+            for (lane = 0; lane < 4; lane++) begin
                 write_model_word(obs.selected_line_addr + (lane * 4),
                                  obs.selected_line_wdata[lane*32 +: 32],
                                  obs.selected_line_wstrb[lane*4 +: 4]);
+                if (obs.request_client == 3'd4)
+                    write_expected_word(obs.selected_line_addr + (lane * 4),
+                                        obs.selected_line_wdata[lane*32 +: 32],
+                                        obs.selected_line_wstrb[lane*4 +: 4]);
+            end
         end
 
         if (obs.selected_banked_valid && obs.selected_banked_ready &&
@@ -817,9 +911,10 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             pending_reads[0], pending_reads[1], pending_reads[2],
             pending_reads[3], pending_reads[4], pending_reads[5]), UVM_LOW)
         `uvm_info("CLUSTER_TASK_LIFECYCLE", $sformatf(
-            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d golden_checks=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
+            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d golden_checks=%0d tensor_words=%0d golden_skips=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
             task_epoch, task_descriptors_seen, task_launches_seen,
             task_identity_launches_matched, golden_result_checks,
+            golden_tensor_word_checks, golden_skips,
             task_completions_started, task_completions_retired,
             task_no_cpl_retired,
             task_completion_word_writes, task_resets_abandoned,

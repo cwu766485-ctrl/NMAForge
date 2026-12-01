@@ -4,6 +4,7 @@
 `uvm_analysis_imp_decl(_stress_axil)
 `uvm_analysis_imp_decl(_stress_axi4)
 `uvm_analysis_imp_decl(_stress_compute)
+`uvm_analysis_imp_decl(_stress_rf)
 
 typedef enum int {
     P1_FAULT_NONE           = 0,
@@ -40,9 +41,12 @@ class ai_system_stress_coverage extends uvm_component;
     uvm_analysis_imp_stress_axil #(ai_axil_item, ai_system_stress_coverage) axil_imp;
     uvm_analysis_imp_stress_axi4 #(ai_axi4_observed_item, ai_system_stress_coverage) axi4_imp;
     uvm_analysis_imp_stress_compute #(ai_compute_cluster_obs, ai_system_stress_coverage) compute_imp;
+    uvm_analysis_imp_stress_rf #(ai_reset_fault_item, ai_system_stress_coverage) rf_imp;
 
     int unsigned fault_samples;
     int unsigned boundary_samples;
+    int unsigned crv_launch_samples;
+    int unsigned reset_phase_samples;
     bit observed_status_error;
     bit observed_axi_error;
     bit [6:0] observed_engine_error;
@@ -117,10 +121,100 @@ class ai_system_stress_coverage extends uvm_component;
             bins sw_abort     = {P1_REC_SW_ABORT};
             bins warm_reset   = {P1_REC_WARM_RESET};
         }
+        // P1-2: SPEC-backed legal cross matrix excluding architecturally impossible
+        // fault x engine x recovery combinations.
         cx_fault_engine_recovery: cross cp_fault, cp_engine, cp_recovery {
-            ignore_bins na_decerr_abort = binsof(cp_fault.axi_decerr) && binsof(cp_recovery.sw_abort);
-            ignore_bins na_ill_abort    = binsof(cp_fault.illegal_op) && binsof(cp_recovery.sw_abort);
-            ignore_bins na_slverr_abort = binsof(cp_fault.axi_slverr) && binsof(cp_recovery.sw_abort);
+            ignore_bins na_decerr_abort      = binsof(cp_fault.axi_decerr) && binsof(cp_recovery.sw_abort);
+            ignore_bins na_ill_abort         = binsof(cp_fault.illegal_op) && binsof(cp_recovery.sw_abort);
+            ignore_bins na_slverr_abort      = binsof(cp_fault.axi_slverr) && binsof(cp_recovery.sw_abort);
+            // AXI SLVERR/DECERR only occur on AXI4 master paths (dma, fetch), never SPAD compute engines
+            ignore_bins na_axi_err_compute   = (binsof(cp_fault.axi_slverr) || binsof(cp_fault.axi_decerr)) &&
+                                               (binsof(cp_engine.scalar) || binsof(cp_engine.fp) ||
+                                                binsof(cp_engine.cnm) || binsof(cp_engine.matrix) ||
+                                                binsof(cp_engine.sfu) || binsof(cp_engine.cnn) ||
+                                                binsof(cp_engine.kv));
+            // Illegal opcode is rejected at command decoder (scalar domain) before engine dispatch
+            ignore_bins na_ill_non_scalar    = binsof(cp_fault.illegal_op) && !binsof(cp_engine.scalar);
+            // Compute watchdog applies to compute engines, not DMA or descriptor fetch
+            ignore_bins na_wdog_non_compute  = binsof(cp_fault.watchdog) &&
+                                               (binsof(cp_engine.dma) || binsof(cp_engine.fetch));
+            // SPAD protection and parity faults cannot originate from external DDR fetch
+            ignore_bins na_spad_fault_fetch  = (binsof(cp_fault.prot_violation) || binsof(cp_fault.parity_error)) &&
+                                               binsof(cp_engine.fetch);
+            // SW abort applies to running engines/DMA, not single descriptor fetch
+            ignore_bins na_abort_fetch       = binsof(cp_fault.sw_abort) && binsof(cp_engine.fetch);
+        }
+    endgroup
+
+    // P1-2: Structured semantic coverage for randomized compute workloads (passive Monitor-driven)
+    covergroup crv_workload_cg with function sample(
+        bit [7:0]  op,
+        bit [15:0] k_val,
+        bit [15:0] m_val,
+        bit [4:0]  shift_val,
+        bit [1:0]  act_val,
+        bit        bias_val
+    );
+        option.per_instance = 1;
+        cp_opcode: coverpoint op {
+            bins int8_vdot = {8'h10};
+            bins int8_gemv = {8'h11};
+            bins cnm_vdot  = {8'h20};
+            bins bf16_dot  = {8'h50};
+            bins fp16_dot  = {8'h51};
+            bins kv_cache  = {8'h43};
+        }
+        cp_k_bucket: coverpoint k_val {
+            bins k_one   = {16'd1};
+            bins k_small = {[16'd2:16'd3]};
+            bins k_large = {[16'd4:16'd16]};
+        }
+        cp_m_bucket: coverpoint m_val {
+            bins m_single = {16'd1};
+            bins m_multi  = {[16'd2:16'd16]};
+        }
+        cp_shift: coverpoint (shift_val != 5'd0) {
+            bins zero    = {1'b0};
+            bins nonzero = {1'b1};
+        }
+        cp_act: coverpoint act_val {
+            bins none  = {2'd0};
+            bins relu  = {2'd1};
+            bins relu6 = {2'd2};
+        }
+        cp_bias: coverpoint bias_val {
+            bins off = {1'b0};
+            bins on  = {1'b1};
+        }
+        cx_op_k: cross cp_opcode, cp_k_bucket;
+        cx_gemv_m: cross cp_opcode, cp_m_bucket {
+            ignore_bins non_gemv_multi = !binsof(cp_opcode.int8_gemv) && binsof(cp_m_bucket.m_multi);
+        }
+    endgroup
+
+    // P1-2: Structured coverage for event-triggered reset phases
+    covergroup reset_phase_cg with function sample(
+        ai_rf_cmd_e     cmd_k,
+        ai_rf_trigger_e trig_k,
+        bit             ev_fired
+    );
+        option.per_instance = 1;
+        cp_cmd: coverpoint cmd_k {
+            bins warm_reset = {RF_WARM_RESET};
+            bins cold_reset = {RF_COLD_RESET};
+        }
+        cp_trig_phase: coverpoint trig_k {
+            bins immediate     = {RF_TRIG_IMMEDIATE};
+            bins desc_fetch    = {RF_TRIG_DESC_FETCH};
+            bins engine_launch = {RF_TRIG_ENGINE_LAUNCH};
+            bins spad_read     = {RF_TRIG_SPAD_READ};
+            bins result_wb     = {RF_TRIG_RESULT_WB};
+            bins cpl_word      = {RF_TRIG_CPL_WORD};
+            bins engine_busy   = {RF_TRIG_ENGINE_BUSY};
+        }
+        cp_ev_fired: coverpoint ev_fired {
+            bins immediate_or_timeout = {1'b0};
+            bins monitor_event_fired  = {1'b1};
         }
     endgroup
 
@@ -151,9 +245,20 @@ class ai_system_stress_coverage extends uvm_component;
         super.new(name, parent);
         p1_fault_recovery_cg = new();
         p1_boundary_cg       = new();
+        crv_workload_cg      = new();
+        reset_phase_cg       = new();
         axil_imp             = new("axil_imp", this);
         axi4_imp             = new("axi4_imp", this);
         compute_imp          = new("compute_imp", this);
+        rf_imp               = new("rf_imp", this);
+    endfunction
+
+    function void write_stress_rf(ai_reset_fault_item tr);
+        if (tr == null) return;
+        if (tr.cmd inside {RF_WARM_RESET, RF_COLD_RESET}) begin
+            reset_phase_samples++;
+            reset_phase_cg.sample(tr.cmd, tr.trig_kind, tr.triggered_by_event);
+        end
     endfunction
 
     function void write_stress_axil(ai_axil_item tr);
@@ -273,6 +378,17 @@ class ai_system_stress_coverage extends uvm_component;
         observed_engine_error |= obs.engine_error & (obs.engine_busy | obs.engine_done);
         if (obs.launch_valid) begin
             observed_task_id = obs.launch_task_id;
+            if (obs.launch_op inside {8'h10, 8'h11, 8'h20, 8'h50, 8'h51, 8'h43}) begin
+                crv_launch_samples++;
+                crv_workload_cg.sample(
+                    obs.launch_op,
+                    (obs.launch_op == 8'h11) ? obs.launch_k : obs.launch_length,
+                    obs.launch_m,
+                    obs.launch_shift,
+                    obs.launch_activation,
+                    obs.launch_bias_enable
+                );
+            end
             case (obs.launch_op)
                 8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15: begin
                     observed_engine_launch[0] = 1'b1;
@@ -436,13 +552,15 @@ class ai_system_stress_coverage extends uvm_component;
 
     function void report_phase(uvm_phase phase);
         super.report_phase(phase);
-        if (fault_samples > 0 || boundary_samples > 0) begin
+        if (fault_samples > 0 || boundary_samples > 0 || crv_launch_samples > 0 || reset_phase_samples > 0) begin
             `uvm_info("P1_STRESS_COVERAGE", $sformatf(
-                "monitor_validated_fault_samples=%0d boundary_samples=%0d fault_engine_recovery_cg=%.1f%% cross_3d_cov=%.2f%% boundary_cov=%.1f%%",
-                fault_samples, boundary_samples,
+                "fault_samples=%0d boundary_samples=%0d crv_launches=%0d reset_phases=%0d | fault_cg=%.1f%% cross_3d=%.2f%% boundary=%.1f%% crv_workload=%.1f%% reset_phase=%.1f%%",
+                fault_samples, boundary_samples, crv_launch_samples, reset_phase_samples,
                 p1_fault_recovery_cg.get_inst_coverage(),
                 p1_fault_recovery_cg.cx_fault_engine_recovery.get_inst_coverage(),
-                p1_boundary_cg.get_inst_coverage()), UVM_LOW)
+                p1_boundary_cg.get_inst_coverage(),
+                crv_workload_cg.get_inst_coverage(),
+                reset_phase_cg.get_inst_coverage()), UVM_LOW)
         end
     endfunction
 endclass

@@ -9,6 +9,7 @@ class ai_compute_cluster_obs extends uvm_sequence_item;
     bit [1:0] launch_activation;
     bit launch_bias_enable;
     bit [7:0] launch_flags;
+    bit [31:0] launch_aux0, launch_src0_stride, launch_src1_stride;
     bit [6:0] engine_busy;
     bit [6:0] engine_done;
     bit [6:0] engine_error;
