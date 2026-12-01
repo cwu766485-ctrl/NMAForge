@@ -21,6 +21,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         bit task_id_valid;
         bit expects_completion;
         bit launch_seen;
+        bit pred_valid;
+        bit [31:0] pred_result;
+        bit [31:0] pred_elements;
         int unsigned issue_sequence;
     } task_lifecycle_t;
 
@@ -74,6 +77,8 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned task_tail_commit_checks;
     int unsigned task_no_cpl_retired;
     int unsigned task_identity_launches_matched;
+    int unsigned golden_result_checks;
+    ai_accel_reference_model ref_model;
     task_lifecycle_t task_queue[$];
     bit completion_record_active;
     bit completion_tail_check_pending;
@@ -96,6 +101,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         int lane;
         super.new(name, parent);
         require_memory_traffic = 1'b1;
+        ref_model = ai_accel_reference_model::type_id::create("ref_model");
         analysis_export = new("analysis_export", this);
         for (client = 0; client < 6; client++) pending_reads[client] = 0;
         for (lane = 0; lane < 4; lane++) begin
@@ -163,6 +169,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
 
     function void match_task_launch(ai_compute_cluster_obs obs);
         int index;
+        ai_golden_pred_t pred;
         if (!obs.launch_valid) return;
         // Prefer exact (task_id + opcode) identity matching for concurrent
         // same-opcode tasks; fall back to opcode matching only when task_id is invalid.
@@ -173,6 +180,16 @@ class ai_compute_cluster_scoreboard extends uvm_component;
                 task_queue[index].task_id_valid &&
                 task_queue[index].task_id == obs.launch_task_id) begin
                 task_queue[index].launch_seen = 1'b1;
+                pred = ref_model.predict_from_spad(
+                    model_byte, obs.launch_op, obs.launch_src0, obs.launch_src1,
+                    obs.launch_dst, obs.launch_length, obs.launch_m, obs.launch_n,
+                    obs.launch_k, obs.launch_shift, obs.launch_activation,
+                    obs.launch_bias_base, obs.launch_bias_enable, obs.launch_flags);
+                if (pred.supported) begin
+                    task_queue[index].pred_valid    = 1'b1;
+                    task_queue[index].pred_result   = pred.result;
+                    task_queue[index].pred_elements = pred.elements;
+                end
                 task_launches_seen++;
                 task_identity_launches_matched++;
                 return;
@@ -247,8 +264,22 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         completion_expected_words[0] = {16'd0, obs.completion_task_id};
         completion_expected_words[1] = {24'd0, obs.completion_error_code,
                                         obs.completion_status};
-        completion_expected_words[2] = obs.completion_result;
-        completion_expected_words[3] = obs.completion_elements;
+        if (obs.completion_error_code == 0 && item.pred_valid) begin
+            golden_result_checks++;
+            if (obs.completion_result !== item.pred_result ||
+                obs.completion_elements !== item.pred_elements) begin
+                `uvm_error("GOLDEN_RESULT_MISMATCH", $sformatf(
+                    "task_id=0x%04h op=0x%02h result/elements got=0x%08h/%0d exp=0x%08h/%0d",
+                    obs.completion_task_id, item.opcode,
+                    obs.completion_result, obs.completion_elements,
+                    item.pred_result, item.pred_elements))
+            end
+            completion_expected_words[2] = item.pred_result;
+            completion_expected_words[3] = item.pred_elements;
+        end else begin
+            completion_expected_words[2] = obs.completion_result;
+            completion_expected_words[3] = obs.completion_elements;
+        end
         task_completions_started++;
     endfunction
 
@@ -786,9 +817,9 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             pending_reads[0], pending_reads[1], pending_reads[2],
             pending_reads[3], pending_reads[4], pending_reads[5]), UVM_LOW)
         `uvm_info("CLUSTER_TASK_LIFECYCLE", $sformatf(
-            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
+            "epoch=%0d descriptors=%0d launches=%0d id_matched=%0d golden_checks=%0d completion_starts=%0d retired=%0d no_cpl_retired=%0d words=%0d reset_abandoned=%0d partial_reset=%0d tail_checks=%0d tail_checks_reset=%0d duplicate_descriptors=%0d unmatched_completions=%0d",
             task_epoch, task_descriptors_seen, task_launches_seen,
-            task_identity_launches_matched,
+            task_identity_launches_matched, golden_result_checks,
             task_completions_started, task_completions_retired,
             task_no_cpl_retired,
             task_completion_word_writes, task_resets_abandoned,

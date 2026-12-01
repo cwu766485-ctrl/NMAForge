@@ -2,6 +2,7 @@ class ai_accel_env extends uvm_env;
     `uvm_component_utils(ai_accel_env)
     ai_axil_agent                axil_agent;
     ai_axi4_agent                axi4_agent;
+    ai_reset_fault_agent         reset_fault_agent;
     ai_accel_scoreboard          scoreboard;
     ai_axi4_ledger               axi4_ledger;
     ai_axil_coverage             axil_cov;
@@ -27,6 +28,7 @@ class ai_accel_env extends uvm_env;
         super.build_phase(phase);
         axil_agent         = ai_axil_agent::type_id::create("axil_agent", this);
         axi4_agent         = ai_axi4_agent::type_id::create("axi4_agent", this);
+        reset_fault_agent  = ai_reset_fault_agent::type_id::create("reset_fault_agent", this);
         scoreboard         = ai_accel_scoreboard::type_id::create("scoreboard", this);
         axi4_ledger        = ai_axi4_ledger::type_id::create("axi4_ledger", this);
         axil_cov           = ai_axil_coverage::type_id::create("axil_cov", this);
@@ -69,9 +71,10 @@ class ai_accel_env extends uvm_env;
         axil_agent.monitor.ap.connect(reg_predictor.bus_in);
 
         // Wire virtual sequencer handles
-        vsqr.axil_sqr       = axil_agent.sequencer;
-        vsqr.axi4_slave_sqr = (axi4_agent.is_active == UVM_ACTIVE) ? axi4_agent.slave_sequencer : null;
-        vsqr.reg_model      = reg_model;
-        vsqr.sys_vif        = sys_vif;
+        vsqr.axil_sqr        = axil_agent.sequencer;
+        vsqr.axi4_slave_sqr  = (axi4_agent.is_active == UVM_ACTIVE) ? axi4_agent.slave_sequencer : null;
+        vsqr.reset_fault_sqr = reset_fault_agent.sequencer;
+        vsqr.reg_model       = reg_model;
+        vsqr.sys_vif         = sys_vif;
     endfunction
 endclass

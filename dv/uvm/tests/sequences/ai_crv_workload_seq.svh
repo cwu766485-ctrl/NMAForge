@@ -1,0 +1,387 @@
+// System-level Constrained Random Workload Generator (Figure 6 Sprint 3).
+// Randomizes multi-task descriptor graphs (opcode, shape, post-op shift/act/bias,
+// operand slots, signal/wait dependencies), AXI4 backpressure/OoO profiles,
+// DMA traffic, and mid-run warm reset via ai_reset_fault_agent.
+// Every randomized task is automatically verified by:
+// - Unified Golden Model (ai_accel_reference_model in ai_compute_cluster_scoreboard)
+// - Per-ID AXI4 Transaction Ledger (ai_axi4_ledger)
+// - Task Identity Lifecycle & Completion Transport Checker
+// - Independent Shadow SPAD Memory Scoreboard
+class ai_crv_task_cfg extends uvm_object;
+    rand bit [7:0]  opcode;
+    rand bit [15:0] k_words;
+    rand bit [15:0] m_size;
+    rand bit [4:0]  shift;
+    rand bit [1:0]  activation;
+    rand bit        bias_enable;
+    rand bit [1:0]  src0_slot;
+    rand bit [1:0]  src1_slot;
+    rand bit [1:0]  bias_slot;
+
+    constraint c_opcode_dist {
+        opcode dist {
+            8'h10 := 28, // INT8 VDOT
+            8'h11 := 18, // INT8 GEMV
+            8'h20 := 18, // CNM Banked VDOT
+            8'h51 := 16, // FP16 Dot
+            8'h50 := 12, // BF16 Dot
+            8'h43 := 8   // KV Cache
+        };
+    }
+
+    constraint c_shape_by_op {
+        if (opcode == 8'h10) {
+            k_words inside {[1:4]};
+            m_size == 16'd1;
+        } else if (opcode == 8'h11) {
+            k_words inside {[1:3]};
+            m_size inside {[1:4]};
+        } else if (opcode == 8'h20) {
+            k_words inside {[1:4]};
+            m_size == 16'd1;
+        } else {
+            k_words inside {[1:4]};
+            m_size == 16'd1;
+        }
+    }
+
+    constraint c_postop_by_op {
+        if (opcode inside {8'h10, 8'h11, 8'h20}) {
+            shift inside {[0:3]};
+            activation inside {[0:2]};
+            bias_enable inside {1'b0, 1'b1};
+        } else {
+            shift == 5'd0;
+            activation == 2'd0;
+            bias_enable == 1'b0;
+        }
+    }
+
+    `uvm_object_utils(ai_crv_task_cfg)
+    function new(string name = "ai_crv_task_cfg");
+        super.new(name);
+    endfunction
+endclass
+
+class ai_crv_round_cfg extends uvm_object;
+    rand bit [1:0] ar_gap;
+    rand bit [1:0] aw_gap;
+    rand bit [1:0] r_gap;
+    rand bit [1:0] w_gap;
+    rand bit       jitter;
+    rand bit       ooo_rd;
+    rand bit       use_dep_chain;
+    rand bit       run_bg_dma;
+    rand bit [2:0] dma_words_idx;
+
+    `uvm_object_utils(ai_crv_round_cfg)
+    function new(string name = "ai_crv_round_cfg");
+        super.new(name);
+    endfunction
+endclass
+
+class ai_crv_workload_seq extends uvm_sequence;
+    `uvm_object_utils(ai_crv_workload_seq)
+    `uvm_declare_p_sequencer(ai_accel_virtual_sequencer)
+
+    int unsigned num_rounds = 8;
+
+    function new(string name = "ai_crv_workload_seq");
+        super.new(name);
+    endfunction
+
+    protected task automatic axil_wr(bit [31:0] addr, bit [31:0] data, bit [3:0] strb = 4'hF);
+        ai_axil_item req = ai_axil_item::type_id::create("crv_axil_wr");
+        req.is_write = 1'b1; req.addr = addr; req.data = data; req.strb = strb;
+        start_item(req, -1, p_sequencer.axil_sqr);
+        finish_item(req);
+    endtask
+
+    protected task automatic cfg_axi4(bit [1:0] ar_g, bit [1:0] aw_g, bit [1:0] r_g, bit [1:0] w_g, bit jit, bit ooo);
+        ai_axi4_slave_item item = ai_axi4_slave_item::type_id::create("crv_slv_cfg");
+        item.cmd = AXI4_SLV_CFG;
+        item.arready_gap = ar_g; item.awready_gap = aw_g;
+        item.read_gap = r_g; item.wready_gap = w_g;
+        item.jitter_enable = jit; item.ooo_read_enable = ooo;
+        item.allow_m_axi_error = 1'b0;
+        start_item(item, -1, p_sequencer.axi4_slave_sqr);
+        finish_item(item);
+    endtask
+
+    protected task automatic ddr_wr(int unsigned word_idx, bit [31:0] data);
+        ai_axi4_slave_item item = ai_axi4_slave_item::type_id::create("crv_ddr_wr");
+        item.cmd = AXI4_SLV_WRITE_MEM; item.mem_word_addr = word_idx; item.mem_wdata = data;
+        start_item(item, -1, p_sequencer.axi4_slave_sqr);
+        finish_item(item);
+    endtask
+
+    protected task automatic ddr_rd(int unsigned word_idx, output bit [31:0] data);
+        ai_axi4_slave_item item = ai_axi4_slave_item::type_id::create("crv_ddr_rd");
+        item.cmd = AXI4_SLV_READ_MEM; item.mem_word_addr = word_idx;
+        start_item(item, -1, p_sequencer.axi4_slave_sqr);
+        finish_item(item);
+        data = item.mem_rdata;
+    endtask
+
+    protected task automatic drive_warm_reset(int unsigned delay_c = 6, int unsigned rst_c = 8);
+        ai_reset_fault_item rf = ai_reset_fault_item::type_id::create("crv_warm_rst");
+        rf.cmd = RF_WARM_RESET; rf.delay_cycles = delay_c; rf.reset_cycles = rst_c; rf.clear_ddr = 1'b0;
+        start_item(rf, -1, p_sequencer.reset_fault_sqr);
+        finish_item(rf);
+        p_sequencer.reg_model.reset();
+    endtask
+
+    protected task automatic write_ddr_desc(
+        int unsigned ddr_base_word,
+        int unsigned slot_idx,
+        bit [7:0]    op,
+        bit [15:0]   task_id,
+        bit [31:0]   src0,
+        bit [31:0]   src1,
+        bit [31:0]   bias_base,
+        bit [31:0]   dst,
+        bit [15:0]   m_sz,
+        bit [15:0]   n_sz,
+        bit [15:0]   k_or_len,
+        bit          bias_en,
+        bit [4:0]    shift,
+        bit [1:0]    act,
+        bit [15:0]   wait_mask,
+        bit [15:0]   signal_mask,
+        bit [15:0]   clear_mask,
+        bit [7:0]    ver
+    );
+        int unsigned base_w = ddr_base_word + slot_idx * 16;
+        ddr_wr(base_w +  0, {task_id, 8'd0, op});
+        ddr_wr(base_w +  1, src0);
+        ddr_wr(base_w +  2, src1);
+        ddr_wr(base_w +  3, bias_base);
+        ddr_wr(base_w +  4, dst);
+        ddr_wr(base_w +  5, {n_sz, m_sz});
+        ddr_wr(base_w +  6, {16'd0, k_or_len});
+        ddr_wr(base_w +  7, {31'd0, bias_en});
+        ddr_wr(base_w +  8, 32'd0);
+        ddr_wr(base_w +  9, {25'd0, act, shift});
+        ddr_wr(base_w + 10, 32'd0);
+        ddr_wr(base_w + 11, 32'd0);
+        ddr_wr(base_w + 12, 32'd0);
+        ddr_wr(base_w + 13, 32'd0);
+        ddr_wr(base_w + 14, {signal_mask, wait_mask});
+        ddr_wr(base_w + 15, {clear_mask, 8'd0, ver});
+    endtask
+
+    protected task automatic wait_cmdq_idle(output bit err_seen);
+        uvm_status_e st; uvm_reg_data_t val; int unsigned tries;
+        err_seen = 1'b0;
+        for (tries = 0; tries < 5000; tries++) begin
+            p_sequencer.reg_model.STATUS.read(st, val);
+            if (!val[0] && (val[1] || val[2])) begin
+                err_seen = val[2];
+                return;
+            end
+        end
+        `uvm_fatal("CRV_CMDQ_TIMEOUT", "Timed out waiting for CRV CMDQ batch to finish")
+    endtask
+
+    protected task automatic wait_dma_done(output bit err_seen);
+        uvm_status_e st; uvm_reg_data_t val; int unsigned tries;
+        err_seen = 1'b0;
+        for (tries = 0; tries < 3000; tries++) begin
+            p_sequencer.reg_model.DMA_STATUS.read(st, val);
+            if (!val[0] && (val[1] || val[2])) begin
+                err_seen = val[2];
+                return;
+            end
+        end
+        `uvm_fatal("CRV_DMA_TIMEOUT", "Timed out waiting for CRV DMA transfer")
+    endtask
+
+    protected task automatic seed_spad_operands();
+        int unsigned s, w;
+        bit [15:0] fp16_pool[4] = '{16'h3C00, 16'h4000, 16'h3800, 16'hBC00}; // 1.0, 2.0, 0.5, -1.0
+        bit [15:0] bf16_pool[4] = '{16'h3F80, 16'h4000, 16'h3F00, 16'hBF80}; // 1.0, 2.0, 0.5, -1.0
+        bit [7:0]  b0, b1, b2, b3;
+        int unsigned i0, i1;
+        // 4 INT8/CNM/KV slots (16 words = 64B each) + 4 bias slots (4 words each)
+        for (s = 0; s < 4; s++) begin
+            for (w = 0; w < 16; w++) begin
+                b0 = $urandom_range(0, 6) - 3; b1 = $urandom_range(0, 6) - 3;
+                b2 = $urandom_range(0, 6) - 3; b3 = $urandom_range(0, 6) - 3;
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2000 + s*64 + w*4, {b3, b2, b1, b0});
+                b0 = $urandom_range(0, 6) - 3; b1 = $urandom_range(0, 6) - 3;
+                b2 = $urandom_range(0, 6) - 3; b3 = $urandom_range(0, 6) - 3;
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2200 + s*64 + w*4, {b3, b2, b1, b0});
+            end
+            for (w = 0; w < 4; w++) begin
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2400 + s*16 + w*4, $urandom_range(0, 16) - 8);
+            end
+            // FP16 & BF16 operand slots (4 words = 8 elements each)
+            for (w = 0; w < 4; w++) begin
+                i0 = $urandom_range(0, 3); i1 = $urandom_range(0, 3);
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2600 + s*16 + w*4, {fp16_pool[i1], fp16_pool[i0]});
+                i0 = $urandom_range(0, 3); i1 = $urandom_range(0, 3);
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2700 + s*16 + w*4, {fp16_pool[i1], fp16_pool[i0]});
+                i0 = $urandom_range(0, 3); i1 = $urandom_range(0, 3);
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2800 + s*16 + w*4, {bf16_pool[i1], bf16_pool[i0]});
+                i0 = $urandom_range(0, 3); i1 = $urandom_range(0, 3);
+                axil_wr(CIMFORGE_SPAD_BASE + 32'h2900 + s*16 + w*4, {bf16_pool[i1], bf16_pool[i0]});
+            end
+        end
+    endtask
+
+    protected task automatic init_queues(bit [31:0] ddr_cmdq_addr, bit [31:0] spad_cplq_addr);
+        uvm_status_e st;
+        p_sequencer.reg_model.IRQ_ENABLE.write(st, 32'd1);
+        p_sequencer.reg_model.CMD_BASE.write(st, ddr_cmdq_addr);
+        p_sequencer.reg_model.CMD_HI.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_SIZE.write(st, 32'd4);
+        p_sequencer.reg_model.CMD_HEAD.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_TAIL.write(st, 32'd0);
+        p_sequencer.reg_model.CMD_CTRL.write(st, 32'd1); // External DDR CMDQ
+        p_sequencer.reg_model.CPL_BASE.write(st, spad_cplq_addr);
+        p_sequencer.reg_model.CPL_HI.write(st, 32'd0);
+        p_sequencer.reg_model.CPL_SIZE.write(st, 32'd4);
+        p_sequencer.reg_model.CPL_TAIL.write(st, 32'd0);
+        p_sequencer.reg_model.CPL_HEAD.write(st, 32'd0);
+    endtask
+
+    task body();
+        uvm_status_e   st;
+        bit            err_seen;
+        bit [31:0]     rd_val;
+        int unsigned   r, t, i, slot, next_ptr;
+        int unsigned   tasks_submitted = 0;
+        int unsigned   dma_txns        = 0;
+        int unsigned   warm_resets     = 0;
+        bit [15:0]     tid_seq         = 16'hC001;
+        ai_crv_round_cfg rcfg;
+        ai_crv_task_cfg  tcfg;
+        bit [31:0] src0_a, src1_a, bias_a, dst_a;
+        bit [15:0] wmask, smask, cmask;
+        bit [7:0]  ver;
+        int unsigned dma_len;
+
+        localparam int unsigned DDR_CMDQ_WORD  = 256;  // 0x0400
+        localparam bit [31:0]   DDR_CMDQ_ADDR  = 32'h0000_0400;
+        localparam bit [31:0]   SPAD_CPLQ_ADDR = 32'h0000_6000;
+        localparam int unsigned DDR_DMA_SRC_W  = 1024; // 0x1000
+        localparam int unsigned DDR_DMA_DST_W  = 1280; // 0x1400
+        localparam bit [31:0]   SPAD_DMA_ADDR  = 32'h0000_4000;
+
+        void'($value$plusargs("CRV_ROUNDS=%d", num_rounds));
+        p_sequencer.sys_vif.wait_cycles(12);
+
+        seed_spad_operands();
+        init_queues(DDR_CMDQ_ADDR, SPAD_CPLQ_ADDR);
+        slot = 0;
+
+        for (r = 0; r < num_rounds; r++) begin
+            rcfg = ai_crv_round_cfg::type_id::create($sformatf("rcfg_%0d", r));
+            if (!rcfg.randomize())
+                `uvm_fatal("CRV_RAND_FAIL", "Failed to randomize ai_crv_round_cfg")
+            cfg_axi4(rcfg.ar_gap, rcfg.aw_gap, rcfg.r_gap, rcfg.w_gap, rcfg.jitter, rcfg.ooo_rd);
+
+            // Submit a 3-task constrained-random batch per round (fills 3/4 ring slots)
+            for (t = 0; t < 3; t++) begin
+                tcfg = ai_crv_task_cfg::type_id::create($sformatf("tcfg_%0d_%0d", r, t));
+                if (!tcfg.randomize())
+                    `uvm_fatal("CRV_RAND_FAIL", "Failed to randomize ai_crv_task_cfg")
+
+                case (tcfg.opcode)
+                    8'h51: begin
+                        src0_a = 32'h2600 + tcfg.src0_slot * 16;
+                        src1_a = 32'h2700 + tcfg.src1_slot * 16;
+                        bias_a = 32'd0;
+                        ver    = 8'd7;
+                    end
+                    8'h50: begin
+                        src0_a = 32'h2800 + tcfg.src0_slot * 16;
+                        src1_a = 32'h2900 + tcfg.src1_slot * 16;
+                        bias_a = 32'd0;
+                        ver    = 8'd7;
+                    end
+                    8'h43: begin
+                        src0_a = 32'h2000 + tcfg.src0_slot * 64;
+                        src1_a = 32'h2200 + tcfg.src1_slot * 64;
+                        bias_a = 32'd0;
+                        ver    = 8'd5;
+                    end
+                    default: begin
+                        src0_a = 32'h2000 + tcfg.src0_slot * 64;
+                        src1_a = 32'h2200 + tcfg.src1_slot * 64;
+                        bias_a = 32'h2400 + tcfg.bias_slot * 16;
+                        ver    = 8'd7;
+                    end
+                endcase
+                dst_a = 32'h3000 + t * 32;
+
+                wmask = 16'd0; smask = 16'd0; cmask = 16'd0;
+                if (rcfg.use_dep_chain) begin
+                    if (t == 0) smask = 16'h0001;
+                    if (t == 1) begin wmask = 16'h0001; cmask = 16'h0001; end
+                end
+
+                write_ddr_desc(
+                    DDR_CMDQ_WORD, slot, tcfg.opcode, tid_seq,
+                    src0_a, src1_a, bias_a, dst_a,
+                    tcfg.m_size, 16'd1, tcfg.k_words,
+                    tcfg.bias_enable, tcfg.shift, tcfg.activation,
+                    wmask, smask, cmask, ver);
+                tid_seq++;
+                slot = (slot + 1) & 3;
+                tasks_submitted++;
+            end
+
+            next_ptr = slot;
+            p_sequencer.reg_model.CMD_TAIL.write(st, next_ptr);
+            p_sequencer.reg_model.DOORBELL.write(st, 32'd1);
+            wait_cmdq_idle(err_seen);
+            if (err_seen)
+                `uvm_error("CRV_TASK_ERR", $sformatf("Round %0d CRV task batch returned unexpected error", r))
+
+            p_sequencer.reg_model.CPL_HEAD.write(st, next_ptr);
+            p_sequencer.reg_model.IRQ_STATUS.write(st, 32'd1);
+            p_sequencer.reg_model.STATUS.write(st, 32'h0000_0006);
+
+            // Optional randomized DMA round-trip under the round's AXI4 OoO/jitter profile
+            if (rcfg.run_bg_dma) begin
+                dma_len = (rcfg.dma_words_idx + 1) * 4; // 4..32 words
+                for (i = 0; i < dma_len; i++) begin
+                    ddr_wr(DDR_DMA_SRC_W + i, 32'hD000_0000 + (r << 8) + i);
+                    ddr_wr(DDR_DMA_DST_W + i, 32'd0);
+                end
+                p_sequencer.reg_model.DMA_CFG.write(st, 32'h0000_0400);
+                p_sequencer.reg_model.DMA_EXT.write(st, DDR_DMA_SRC_W * 4);
+                p_sequencer.reg_model.DMA_EXT_HI.write(st, 32'd0);
+                p_sequencer.reg_model.DMA_SPAD.write(st, SPAD_DMA_ADDR);
+                p_sequencer.reg_model.DMA_LEN.write(st, dma_len);
+                p_sequencer.reg_model.DMA_CTRL.write(st, 32'd1);
+                wait_dma_done(err_seen);
+                if (err_seen) `uvm_error("CRV_DMA_LOAD_ERR", $sformatf("Round %0d DMA load error", r))
+                p_sequencer.reg_model.DMA_EXT.write(st, DDR_DMA_DST_W * 4);
+                p_sequencer.reg_model.DMA_CTRL.write(st, 32'd3);
+                wait_dma_done(err_seen);
+                if (err_seen) `uvm_error("CRV_DMA_STORE_ERR", $sformatf("Round %0d DMA store error", r))
+                for (i = 0; i < dma_len; i++) begin
+                    ddr_rd(DDR_DMA_DST_W + i, rd_val);
+                    if (rd_val !== (32'hD000_0000 + (r << 8) + i))
+                        `uvm_error("CRV_DMA_DATA", $sformatf("Round %0d word %0d mismatch got=0x%08h", r, i, rd_val))
+                end
+                dma_txns++;
+            end
+
+            // Mid-run warm reset via standalone Reset/Fault Agent + post-reset re-seed
+            if (r == (num_rounds / 2)) begin
+                drive_warm_reset(6, 8);
+                warm_resets++;
+                seed_spad_operands();
+                init_queues(DDR_CMDQ_ADDR, SPAD_CPLQ_ADDR);
+                slot = 0;
+            end
+        end
+
+        `uvm_info("CRV_WORKLOAD_PASS", $sformatf(
+            "rounds=%0d tasks=%0d dma_roundtrips=%0d warm_resets=%0d (all auto-predicted by Unified Golden Model & AXI4 Ledger)",
+            num_rounds, tasks_submitted, dma_txns, warm_resets), UVM_LOW)
+    endtask
+endclass

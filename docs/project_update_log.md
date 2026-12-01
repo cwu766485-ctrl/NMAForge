@@ -1,5 +1,42 @@
 # Project update log
 
+## Sprint 2 & 3 UVM Architecture Upgrade: Unified Golden Model, Reset/Fault Agent, and System CRV Generator — 2026-12-01
+
+Completed Sprint 2 (`Unified Golden Model`) and Sprint 3 (`Reset/Fault Agent` +
+`Constrained Random Workload Generator`) on `integration/nmaforge-v1.6_uvm_platform`
+(VCS `V-2023.12-SP1_Full64`, pre-layout RTL), completing the full Figure 6
+self-checking CRV UVM architecture:
+
+- **Sprint 2 — Unified Opcode-Dispatched Golden Model (`P1-1`)**:
+  - Exposed full launch descriptor parameters (`launch_{src0,src1,dst,length,m,n,k,shift,activation,bias_base,bias_enable,flags}`)
+    into `ai_compute_cluster_obs.svh` and `ai_compute_cluster_monitor.svh`.
+  - Upgraded `dv/uvm/env/model/ai_accel_reference_model.svh` with `predict_from_spad()`
+    dispatching bit-exact Shadow SPAD prediction for INT8 VDOT (`0x10`), INT8 GEMV (`0x11`),
+    CNM Banked VDOT (`0x20`, 4 banks × `k_words` with `ACT_RELU`), FP16 Dot (`0x51`),
+    BF16 Dot (`0x50`), and KV Cache (`0x43`).
+  - Integrated launch-time snapshot prediction into `dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh`:
+    completion `result` and `elements` are independently checked (`GOLDEN_RESULT_MISMATCH`)
+    and feed `Completion Transport Checker` words `[2:3]` without self-bootstrapping.
+- **Sprint 3 — Standalone Reset/Fault Agent & System CRV Generator (`P1-2`)**:
+  - Added `dv/uvm/env/ai_reset_fault_agent.svh` (`ai_reset_fault_item`, sequencer,
+    driver with TLM analysis port, and agent) wired into `ai_accel_env` and
+    `vsqr.reset_fault_sqr`.
+  - Added `dv/uvm/tests/sequences/ai_crv_workload_seq.svh`,
+    `dv/uvm/tests/e2e/ai_crv_system_test.svh`, and `make -C dv/uvm/sim uvm_crv_system`
+    (also integrated as `crv_s1` in `uvm_p2_dut_cov_regress`), randomizing multi-task
+    descriptor graphs (opcode, shape, post-op shift/activation/bias, operand slots,
+    `signal_mask`/`wait_mask` dependencies), AXI4 stall/OoO profiles, DMA round-trips,
+    and mid-run warm reset via `reset_fault_agent`.
+- **Verification**:
+  - `make -C dv/uvm/sim uvm_crv_system`: PASS (`0/0/0`, 8 rounds / 24 randomized tasks /
+    3 DMA round-trips / 1 warm reset; `golden_checks=24/24`, `id_matched=24/24`,
+    `AXI_LEDGER_SUMMARY errors=0`, `CLUSTER_MEMORY_SCOREBOARD mismatches=0`).
+  - `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=/tmp/nmaforge_p2_sprint23_cov`:
+    **`P2_DUT_ONLY_COV_REGRESS_PASS`** across all 23 UVM tests (`0/0/0`);
+    DUT-only coverage improved across every metric: Line `79.77%` (`+1.38%`),
+    Cond `73.91%` (`+1.75%`), Toggle `69.56%` (`+4.23%`), FSM `39.78%` (`+2.42%`),
+    Branch `72.75%` (`+1.91%`), Group `97.60%` (10/11 groups at `100.00%`).
+
 ## Sprint 1 UVM Platform Hardening: AXI4 Ledger, Task Identity Lifecycle, and Fault Oracle — 2026-12-01
 
 Completed Sprint 1 (P0 credibility upgrades toward the self-checking CRV

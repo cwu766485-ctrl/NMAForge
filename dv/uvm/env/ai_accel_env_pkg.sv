@@ -7,6 +7,7 @@ package ai_accel_env_pkg;
 
     `include "ral/ai_axil_reg_adapter.svh"
     `include "ral/ai_accel_reg_block.svh"
+    `include "ai_reset_fault_agent.svh"
     `include "ai_accel_virtual_sequencer.svh"
     `include "model/ai_accel_reference_model.svh"
     `include "scoreboard/ai_accel_scoreboard.svh"

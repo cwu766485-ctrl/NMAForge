@@ -21,7 +21,7 @@ COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(shell date +
 COMPUTE_CLUSTER_UVM_SEEDS ?= 20261025 20261026 20261027
 COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(shell date +%Y%m%d_%H%M%S)
 
-.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
+.PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
 	rm -rf simv_uvm simv_uvm.daidir csrc
 	$(VCS_UVM) -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm -l uvm_compile.log
@@ -55,6 +55,12 @@ uvm_p1_system_stress:
 	@grep -Eq '\[P1_STRESS_COVERAGE\].*monitor_validated_fault_samples=[1-9][0-9]*.*boundary_samples=[1-9][0-9]*' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: monitor-validated P1 coverage summary missing"; exit 1; }
 	@grep -q '\[P1_SYSTEM_STRESS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 system stress pass marker missing"; exit 1; }
 
+uvm_crv_system:
+	$(MAKE) uvm_run UVM_TEST=ai_crv_system_test
+	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_ai_crv_system_test.log || { echo "ERROR: CRV workload pass marker missing"; exit 1; }
+	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*golden_checks=[1-9][0-9]*' uvm_run_ai_crv_system_test.log || { echo "ERROR: Unified Golden Model did not check CRV results"; exit 1; }
+	@grep -Eq '\[AXI_LEDGER_SUMMARY\].*errors=0' uvm_run_ai_crv_system_test.log || { echo "ERROR: AXI4 Ledger reported errors"; exit 1; }
+
 P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
 P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl
 
@@ -84,6 +90,7 @@ uvm_p2_dut_cov_regress:
 	run_one p0_reactive ai_p0_vseq_reactive_test ""; \
 	run_one p1_stress_s1 ai_p1_system_stress_test "+ntb_random_seed=20261130 +P1_STRESS_ROUNDS=6"; \
 	run_one p1_stress_s2 ai_p1_system_stress_test "+ntb_random_seed=20261201 +P1_STRESS_ROUNDS=6"; \
+	run_one crv_s1 ai_crv_system_test "+ntb_random_seed=20261201 +CRV_ROUNDS=8"; \
 	run=0; for seed in $(MIXED_E2E_COV_SEEDS); do \
 		order=$$((run % 6)); fp16_k=$$((run / 4 + 1)); bf16_k=$$((run % 4 + 1)); \
 		run_one "mixed_e2e_$$seed" ai_mixed_precision_ddr_e2e_test \
