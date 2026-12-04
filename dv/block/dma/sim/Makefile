@@ -10,7 +10,11 @@ TESTS := dma_load_ooo_smoke_test dma_2d_load_test dma_gather_load_test \
 	dma_store_booo_test dma_store_four_booo_test dma_2d_store_test dma_aw_stall_stability_test dma_narrow_load_test \
 	dma_4k_load_test dma_4k_edge_load_test dma_short_tail_store_test dma_abort_read_test dma_read_slverr_test dma_spad_error_drain_test dma_write_slverr_test dma_abort_write_test dma_config_error_test dma_backpressure_test dma_random_stress_test
 
-.PHONY: uvm_compile uvm_run uvm_smoke uvm_regress uvm_negative_check coverage clean
+# Directed store-side scoreboard: a late SPAD fault must drain earlier B
+# responses before done. Not covered by the UVM tests above.
+GATE1_OUT ?= $(CURDIR)/$(COV_ROOT)/output_gate1
+
+.PHONY: uvm_compile uvm_run uvm_smoke uvm_regress uvm_negative_check output_gate1 coverage clean
 
 uvm_compile:
 	$(VCS) -full64 -sverilog -ntb_opts uvm-1.2 -debug_access+all \
@@ -24,7 +28,11 @@ uvm_run: uvm_compile
 uvm_smoke:
 	$(MAKE) uvm_run UVM_TEST=dma_load_ooo_smoke_test
 
-uvm_regress:
+output_gate1:
+	cd ../../../.. && GATE1_OUT=$(GATE1_OUT) bash tools/benchmark/output_dma_gate1/run.sh
+	@grep '^OUTPUT_DMA_GATE1_PASS' $(GATE1_OUT)/run.log
+
+uvm_regress: output_gate1
 	@set -e; for test in $(TESTS); do \
 	  echo "=== DMA UVM $$test ==="; \
 	  $(MAKE) uvm_run UVM_TEST=$$test COV_DIR=$(COV_ROOT)/$$test.vdb; \

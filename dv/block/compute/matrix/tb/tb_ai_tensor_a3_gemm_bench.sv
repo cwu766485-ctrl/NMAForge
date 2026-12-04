@@ -40,8 +40,9 @@ module tb_ai_tensor_a3_gemm_bench;
     begin
       k_words=l; expected_result=4*l;
       mac_active_cycles=0; banked_wait_cycles=0;
-      @(posedge clk); start=1;
-      @(posedge clk); start=0;
+      // Nonblocking: every DUT process must sample the same start value.
+      @(posedge clk); start<=1;
+      @(posedge clk); start<=0;
       wait(done); @(posedge clk);
       if(error || result!==expected_result || elements!==32'd16 ||
          mac_active_cycles!==4*l) begin

@@ -52,7 +52,7 @@ uvm_p1_system_stress:
 	@grep -q '\[P1_DMA_BOUNDARY_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 DMA 4KiB/narrow/OoO marker missing"; exit 1; }
 	@grep -q '\[P1_FAULT_CROSS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 fault x recovery cross marker missing"; exit 1; }
 	@grep -Eq '\[CLUSTER_TASK_LIFECYCLE\].*descriptors=[1-9][0-9]*.*retired=[1-9][0-9]*.*words=[1-9][0-9]*.*tail_checks=[1-9][0-9]*.*duplicate_descriptors=0.*unmatched_completions=0' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 task lifecycle accounting did not close cleanly"; exit 1; }
-	@grep -Eq '\[P1_STRESS_COVERAGE\].*monitor_validated_fault_samples=[1-9][0-9]*.*boundary_samples=[1-9][0-9]*' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: monitor-validated P1 coverage summary missing"; exit 1; }
+	@grep -Eq '\[P1_STRESS_COVERAGE\].*fault_samples=[1-9][0-9]*.*boundary_samples=[1-9][0-9]*' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: monitor-validated P1 coverage summary missing"; exit 1; }
 	@grep -q '\[P1_SYSTEM_STRESS_PASS\]' uvm_run_ai_p1_system_stress_test.log || { echo "ERROR: P1 system stress pass marker missing"; exit 1; }
 
 uvm_crv_system:

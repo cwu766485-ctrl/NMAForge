@@ -1,5 +1,51 @@
 # Project update log
 
+## V1.7 post-merge audit: DMA write-drain regression fixed — 2026-12-04
+
+Re-verification of the V1.7 merge result (`e24005f0`) against the V1.4 parent
+(`f59f886b`). Pre-layout RTL simulation and static evidence only.
+
+- **RTL regression fixed (A10-BUG-010)**, `rtl/dma/ai_axi128_dma.v`: lint
+  commit `5ba77892` dropped the V1.4 (`60f6eefb`) rule that a late SPAD fault
+  must drain earlier accepted write bursts. The DMA could publish `done` while
+  a B response was still pending. Both state transitions are restored.
+- **Gate added**: `tb_output_dma_gate1` caught this but belonged to no
+  regression. `make output_gate1` in `dv/block/dma/sim` now runs it, and
+  `uvm_regress` depends on it. It fails on `e24005f0` (`done before B drain`)
+  and passes 12 cases with the fix.
+- **Testbench and gate repairs, no DUT change**:
+  - `tb_ai_tensor_a3_gemm_bench`: drive `start` nonblocking; it raced with the
+    DUT's split always blocks.
+  - `tb_ai_tensor_matrix_core_random`: replace a removed internal signal.
+  - `tb_ai_cp_uvm`: tie off the new dependency-preload inputs.
+  - CNN/KV multi-seed gate: expect the same 11 cases and QK marker as the
+    single-run gate.
+  - `uvm_p1_system_stress`: match the renamed `fault_samples` log field; a
+    non-zero count is still required.
+- **Passing with the fix** (VCS V-2023.12-SP1_Full64):
+  - DMA `uvm_regress` (19 UVM tests plus gate1), control and command-processor
+    UVM regressions, DMA/SPAD `subsystem_regress`.
+  - `make ai_smoke`; `make ai_comp ai_run AI_RANDOM_CASES=20 AI_SEED=12345`;
+    `ai_cnm_signoff`, `ai_dma_error_stress`, `ai_no_cnm_check`,
+    `ai_qdma_selftest`.
+  - Matrix, SFU and CNN/KV block regressions.
+  - Top UVM `ai_v17_matrix_sfu_qdma_e2e_test`, `uvm_crv_system` and
+    `uvm_p1_system_stress`.
+- **SpyGlass V-2023.12-SP1** (`./run_spyglass_a8.sh all`, 256 words per bank):
+  lint 0 error, **1 warning**, 40 waived; CDC structural 0 error, 0 warning;
+  RDC structural 0 error, 0 warning. The lint warning is the `AsyncResetOtherUse` at
+  `rtl/compute/kv/ai_kv_cache_engine.v:163`. It is also present on unmodified
+  `e24005f0` and remains open.
+- **Remaining branches**: `port-missing-fixes`, `docs/status-benchmark` and
+  `fix/round3-h64` have no RTL, DV or formal commit missing from V1.7. Their
+  remaining commits are November status notes and benchmark evidence for older
+  RTL and were not merged. They stay available as
+  `archive/docs/status-benchmark-20261123`,
+  `archive/fix/round3-h64-checkpoint-monitor-20261123` and the remote branch
+  `integration/port-missing-fixes-20261121`.
+- **Not run**: `uvm_p2_dut_cov_regress`, `uvm_xprop`, VC Formal, dual-clock
+  CDC/RDC, synthesis.
+
 ## UVM Platform v1.7 Full 30/30 Closure: Matrix (`0x30/0x31/0x52/0x53`), Queued DMA (`0x60` + `expand_i4` + Store WDATA), SFU (`0x32..0x39`), CNN (`0x16/0x17`) & Macro Orchestration (`0x40..0x42`) — 2026-12-01
 
 Expanded the unified top-level UVM verification platform on `integration/nmaforge-v1.7` (VCS `V-2023.12-SP1_Full64`, pre-layout RTL) to achieve **30/30 (100%) opcode Golden/Orchestration verification coverage** in `strict_golden_mode=1`:

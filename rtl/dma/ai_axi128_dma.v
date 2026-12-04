@@ -555,7 +555,10 @@ module ai_axi128_dma #(
           if ((state_r == ST_READ) || (state_r == ST_ABORT_READ))
             state_r <= ST_ABORT_READ;
           else
-            state_r <= ST_ERROR;
+            // A later store gather may fail while an earlier accepted
+            // write burst still awaits B. Preserve ERR_SPAD and drain its
+            // response before publishing terminal done.
+            state_r <= (wr_pending_count_r != 3'd0) ? ST_WRITE_DRAIN : ST_ERROR;
         end else begin
           case (state_r)
             ST_IDLE: begin
@@ -830,7 +833,7 @@ module ai_axi128_dma #(
 
             ST_WRITE_DRAIN: begin
               if (wr_pending_count_r == 3'd0)
-                state_r <= (abort || abort_pending_r) ? ST_ERROR : ST_DONE;
+                state_r <= (error || abort || abort_pending_r) ? ST_ERROR : ST_DONE;
               else if (b_resp_fault)
                 state_r <= ST_ERROR;
             end

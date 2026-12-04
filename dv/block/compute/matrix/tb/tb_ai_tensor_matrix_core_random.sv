@@ -430,7 +430,8 @@ module tb_ai_tensor_matrix_core_random;
         watchdog_during_prefetch_seen<=1'b1;
       if(dut.tile_forward_capture_valid && !line_ready)
         tile_forward_backpressure_seen<=1'b1;
-      if(dut.tile_forward_capture_last)
+      if(dut.tile_forward_capture_fire &&
+         (dut.tile_forward_capture_line_index==4'd15))
         tile_forward_last_seen<=1'b1;
       rng<={rng[30:0],rng[31]^rng[21]^rng[1]^rng[0]};
       banked_ready<=force_bank_not_ready ? 1'b0 :

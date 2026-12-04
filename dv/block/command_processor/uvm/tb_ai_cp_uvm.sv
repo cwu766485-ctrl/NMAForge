@@ -84,7 +84,9 @@ module tb_ai_cp_uvm;
     .completion_task_id(vif.completion_task_id),.completion_status(vif.completion_status),.completion_error(vif.completion_error),
     .completion_result(vif.completion_result),.completion_elements(vif.completion_elements),.cmdq_head(vif.cmdq_head),.cplq_tail(vif.cplq_tail),
     .busy(vif.busy),.event_valid(vif.event_valid),.event_error(vif.event_error),.event_error_code(vif.event_error_code),.event_result(vif.event_result),
-    .event_cycles(vif.event_cycles),.event_elements(vif.event_elements),.dependency_events(vif.dependency_events)
+    .event_cycles(vif.event_cycles),.event_elements(vif.event_elements),.dependency_events(vif.dependency_events),
+    // Dispatcher handoff preload; unused when the CP is verified standalone.
+    .dependency_events_load(1'b0),.dependency_events_seed(16'd0)
   );
   assign vif.debug_state_r = u_cp.state_r;
   assign vif.debug_writer_state_r = u_completion_writer.state_r;
