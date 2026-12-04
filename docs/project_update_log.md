@@ -1,5 +1,27 @@
 # Project update log
 
+## V1.7 product lint warning closed: KV register resets — 2026-12-04
+
+- **Fix**, `rtl/compute/kv/ai_kv_cache_engine.v`: 11 registers, including
+  `source_word_r`, sat in an async-reset block without a reset value, which put
+  `aresetn` into their clock-enable logic (`STARC05-1.3.1.3
+  AsyncResetOtherUse`). All now reset to zero. They are loaded before use, so
+  function and cycle behavior are unchanged; the cost is a reset pin on these
+  flops. No waiver or baseline was changed.
+- **SpyGlass V-2023.12-SP1**, product top, 256 words per bank:
+  `./run_spyglass_a8.sh lint` exits 0 with 0 error, **0 warning** and 40 waived
+  (previously 1 warning). `cdc` and `rdc` structural goals: 0 error, 0 warning.
+  This supersedes the open-item note in the entry below.
+- **Simulation, VCS V-2023.12-SP1_Full64, all passing**:
+  - `make -C dv/block/compute/cnn_kv/sim random-latency-run random-latency-regress`
+  - `make ai_smoke` and `make ai_comp ai_run AI_RANDOM_CASES=20 AI_SEED=12345`
+    in `dv/subsystem/top_smoke/sim`
+  - `make uvm_crv_system`, `make uvm_p1_system_stress` and
+    `make uvm_run UVM_TEST=ai_compute_cluster_e2e_test` in `dv/uvm/sim`, each
+    with UVM warning/error/fatal 0/0/0
+- Pre-layout RTL evidence, not sign-off. Dual-clock CDC/RDC, VC Formal and
+  synthesis were not rerun.
+
 ## V1.7 post-merge audit: DMA write-drain regression fixed — 2026-12-04
 
 Re-verification of the V1.7 merge result (`e24005f0`) against the V1.4 parent

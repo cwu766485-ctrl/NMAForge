@@ -160,7 +160,14 @@ module ai_kv_cache_engine(
     end
   end
   always @(posedge clk or negedge resetn) begin
-    if(!resetn) begin state_r<=ST_IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; index_r<=0; end
+    if(!resetn) begin
+      state_r<=ST_IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; index_r<=0;
+      // Reset every register in this block; an omitted one would put resetn
+      // into its clock-enable logic (STARC05-1.3.1.3).
+      write_r<=1'b0; src_r<=32'd0; dst_r<=32'd0; cache_offset_r<=32'd0;
+      watchdog_r<=32'd0; length_r<=16'd0; data_r<=32'd0; source_word_r<=32'd0;
+      token_index_r<=16'd0; scatter_capacity_r<=16'd0; scatter_byte_shift_r<=5'd0;
+    end
     else begin
       done<=0;
       if(state_r==ST_IDLE && start && length!=0 && valid_operation) cycle_count<=0;
