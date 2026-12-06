@@ -1,3 +1,5 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 PYTHON ?= python3.12
 VCS ?= vcs
 SEED ?= 20261013
@@ -97,7 +99,7 @@ accum-run: accum-compile
 ADD16_OUT_DIR ?= /tmp/nmaforge_fp16_bf16_addsub
 ADD16_VECTOR_FILE := $(ADD16_OUT_DIR)/fp16_bf16_addsub_vectors.hex
 ADD16_SIMV := $(ADD16_OUT_DIR)/simv_fp16_bf16_addsub
-ADD16_CODECOV_OUT ?= /tmp/nmaforge_fp16_bf16_addsub_codecov_$(shell date +%Y%m%d_%H%M%S)
+ADD16_CODECOV_OUT ?= /tmp/nmaforge_fp16_bf16_addsub_codecov_$(RUN_STAMP)
 ADD16_CODECOV_SEEDS ?= 20261021 20261022 20261023
 ADD16_CODECOV_SIMV := $(ADD16_CODECOV_OUT)/simv_fp16_bf16_addsub
 ADD16_CODECOV_METRICS := line+cond+fsm+branch
@@ -146,7 +148,7 @@ DOT_CORE_SIMV := $(DOT_CORE_OUT_DIR)/simv_bf16_dot_fp32_core
 DOT_RANDOM_VECTOR_FILE := $(DOT_CORE_OUT_DIR)/bf16_dot_random_vectors.txt
 DOT_RANDOM_COUNT ?= 64
 DOT_RANDOM_SEED ?= $(SEED)
-DOT_CORE_CODECOV_OUT ?= /tmp/nmaforge_bf16_dot_core_codecov_$(shell date +%Y%m%d_%H%M%S)
+DOT_CORE_CODECOV_OUT ?= /tmp/nmaforge_bf16_dot_core_codecov_$(RUN_STAMP)
 DOT_CORE_CODECOV_SEEDS ?= 20261021 20261022 20261023
 DOT_CORE_CODECOV_SIMV := $(DOT_CORE_CODECOV_OUT)/simv_bf16_dot_core
 DOT_CORE_CODECOV_METRICS := line+cond+fsm+branch

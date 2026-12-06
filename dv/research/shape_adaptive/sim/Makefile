@@ -1,3 +1,5 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 REPO_ROOT := $(abspath ../../../..)
 RTL := $(REPO_ROOT)/rtl/research/ai_shape_adaptive_gemv.sv
 TB := $(REPO_ROOT)/dv/research/shape_adaptive/tb_shape_adaptive_gemv.sv
@@ -9,7 +11,7 @@ SUMMARIZER := $(REPO_ROOT)/dv/research/shape_adaptive/sim/collect_ablation.py
 SPAD_SUMMARIZER := $(REPO_ROOT)/dv/research/shape_adaptive/sim/collect_spad_benchmark.py
 SPAD_CSV := $(REPO_ROOT)/benchmark/shape_adaptive_spad_ablation.csv
 SPAD_JSON := $(REPO_ROOT)/benchmark/shape_adaptive_spad_summary.json
-RUN_DIR ?= /tmp/nmaforge_shape_adaptive_$(shell date +%Y%m%d_%H%M%S)
+RUN_DIR ?= /tmp/nmaforge_shape_adaptive_$(RUN_STAMP)
 SEEDS ?= 20261025 20261026 20261027
 VCS ?= vcs
 PYTHON ?= python3.12

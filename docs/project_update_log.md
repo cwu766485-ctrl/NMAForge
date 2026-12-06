@@ -43,6 +43,40 @@ Commands, from the worktree:
 `NMA_VT=MVT NMA_PERIOD_NS=2.5 NMA_DC_CORNER=SSM40 bash syn/asic/run.sh compile r7_top_2p5ns_mvt`,
 then `... run.sh sta r7_top_2p5ns_mvt` and
 `python3 syn/asic/scripts/summarize.py syn/out/r7_top_2p5ns_mvt`.
+## V1.7.1 pre-merge gates — 2026-12-06
+
+Branch `integration/nmaforge-v1.7.1` (250 MHz ASIC configuration) before merging
+to `main`. VCS V-2023.12-SP1, SpyGlass V-2023.12-SP1, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Top-level UVM coverage regression | `make -C dv/uvm/sim uvm_p2_dut_cov_regress` | `P2_DUT_ONLY_COV_REGRESS_PASS` |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` | Pass |
+| Control UVM | `make -C dv/block/control/sim uvm_regress` | 9/9, UVM error/fatal 0 |
+| DMA UVM | `make -C dv/block/dma/sim uvm_regress` | 19/19, UVM error/fatal 0 |
+| Top smoke, seeded, precheck | `make ai_smoke`; `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; `make ai_precheck` | `TEST PASS` |
+| CNM/Matrix focused | `make ai_cnm_signoff` | Pass |
+| CNM-free build | `make ai_no_cnm_check` | `AI_NO_CNM_PASS` |
+| ASIC SRAM wrapper | `bash syn/asic/tb/run_spad_checks.sh` | Pass |
+| FP block suite | `make run dot-core-test dot-core-random-test dot-core-parity-max-test dot-uvm-regress` | Pass; 220/220 bit-exact |
+| SpyGlass lint | `dv/spyglass/run_spyglass_a8.sh lint` | 0 fatal / 0 error / 0 warning; baseline gate pass |
+| Real compute-cluster UVM | `make -C dv/uvm/sim uvm_compute_cluster_regress` | **Fail (existing)**: coverage 80 % |
+
+- Compute-cluster coverage: `matrix_banked_fault_cancel` and `cplq_full` are
+  never hit, so the 100 % applicable-coverage check fails. The same run on
+  `main` (59144409) gives the same 80 %, so the gap predates V1.7.1. All earlier
+  functional markers in the log pass. Stimulus for the two bins is still open;
+  the check was not relaxed.
+- Makefile fix: run directories built from `$(shell date ...)` were
+  re-evaluated on every expansion, so a compile and run that crossed a second
+  boundary used different directories (`simv_uvm: No such file or directory`).
+  Nine Makefiles now evaluate `RUN_STAMP` once per make call.
+- The Matrix accumulator narrowed to 40 bits cannot overflow: `k_words` is 16
+  bits, so one output sums at most 65535 × 4 products of magnitude ≤ 2^14,
+  below 2^32. Results are identical to the 64-bit version.
+- All five RTL source lists (smoke, UVM, SpyGlass, two FPGA Tcl) list the same
+  60 files. Vivado is not installed here, so no FPGA build was run.
+- No Markdown file outside the archive has a broken relative link.
 
 ## Timing changes toward 250 MHz, step 1 — 2026-12-05
 

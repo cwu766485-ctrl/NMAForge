@@ -1,3 +1,5 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 # Run from dv/uvm/sim on the Linux/VCS environment.
 UVM_TEST ?= ai_version_smoke_test
 VCS_HOME ?= /opt/Synopsys/vcs/V-2023.12-SP1
@@ -17,9 +19,9 @@ MIXED_E2E_RANDOM_SEEDS ?= $(shell seq 20261101 20261292)
 MIXED_E2E_RANDOM_OUT ?= /tmp/nmaforge_mixed_precision_e2e_random_$(shell date +%Y%m%d_%H%M%S_%N)
 URG ?= $(VCS_HOME)/bin/urg
 UVM_COV_METRICS ?= line+cond+branch+fsm+assert
-COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(shell date +%Y%m%d_%H%M%S)
+COMPUTE_CLUSTER_UVM_OUT ?= /tmp/nmaforge_real_compute_cluster_uvm_$(RUN_STAMP)
 COMPUTE_CLUSTER_UVM_SEEDS ?= 20261025 20261026 20261027
-COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(shell date +%Y%m%d_%H%M%S)
+COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(RUN_STAMP)
 
 .PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_xprop uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
@@ -70,7 +72,7 @@ uvm_xprop:
 	@grep -q '\[CRV_WORKLOAD_PASS\]' uvm_run_xprop.log || { echo "ERROR: X-prop CRV pass marker missing"; exit 1; }
 	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' uvm_run_xprop.log || { echo "ERROR: UVM warning/error/fatal count is nonzero in uvm_run_xprop.log"; exit 1; }
 
-P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(shell date +%Y%m%d_%H%M%S)
+P2_DUT_COV_OUT ?= /tmp/nmaforge_p2_dut_only_cov_$(RUN_STAMP)
 P2_DUT_COV_METRICS ?= line+cond+branch+fsm+tgl
 
 # P2 aggregate DUT-code / functional-coverage flow: compiles with -cm_hier dut_only_cov.hier

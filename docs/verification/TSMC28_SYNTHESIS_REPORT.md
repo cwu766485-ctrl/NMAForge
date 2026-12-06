@@ -4,7 +4,8 @@
 > path, Matrix staging and other RTL in the current
 > [product baseline](../PRODUCT_BASELINE.md), and its exact source SHA is not
 > recoverable (see the [synthesis audit](OLD_VS_NEW_SYNTHESIS_AUDIT.md)). The
-> V1.7 RTL has not been synthesized. The figures below are unchanged.
+> figures below are unchanged. V1.7.1 results (five-corner PT, 4.0 ns) are in
+> the [product baseline](../PRODUCT_BASELINE.md#9-asic-implementation-status).
 
 ## Result summary
 

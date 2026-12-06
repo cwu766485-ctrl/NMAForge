@@ -1,5 +1,7 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 ROOT := ../../../../..
-RUN_TAG ?= $(shell date +%Y%m%d_%H%M%S)
+RUN_TAG ?= $(RUN_STAMP)
 OUT ?= $(ROOT)/runs/fp_core_formal_$(RUN_TAG)
 VCF ?= vcf
 FORMAL_PROBE_TIMEOUT ?= 150

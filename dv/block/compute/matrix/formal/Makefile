@@ -1,5 +1,7 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 ROOT := ../../../../..
-RUN_TAG ?= $(shell date +%Y%m%d_%H%M%S)
+RUN_TAG ?= $(RUN_STAMP)
 OUT ?= $(ROOT)/runs/matrix_fsm_formal_$(RUN_TAG)
 VCF ?= /opt/Synopsys/vc_formal/V-2023.12-SP2/bin/vcf
 FORMAL_TCL := $(abspath run_fsm_guards.tcl)
