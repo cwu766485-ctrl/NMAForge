@@ -690,7 +690,7 @@ change. No model workload was rerun on this test-only commit. The Digits,
 fixed `conv1x_mini`, and TinyNPU comparison results above remain bound to
 their named source SHAs; trained-weight CNN/Transformer and separated stage
 timing remain **NOT_RUN**. The v2 feature coverage evidence is recorded in the
-[DV report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[DV report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Later Top CMDQ verification provenance — 2026-11-06
 

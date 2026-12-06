@@ -15,6 +15,11 @@ chmod +x run_spyglass_a8.sh
 ./run_spyglass_a8.sh rdc
 ```
 
+Current results and limits are in the
+[static-analysis report](../../docs/verification/STATIC_ANALYSIS_REPORT.md). The
+project analyses 256 words per bank; the product default is 32768 (see the
+[product baseline](../../docs/PRODUCT_BASELINE.md)).
+
 The current architecture has one functional clock, `aclk`, and active-low
 reset `aresetn`.  Expected CDC outcome is no unintentional clock crossing;
 this is not a claim that future PS/DDR/accelerator multi-clock integration is
@@ -27,11 +32,13 @@ Do not waive lint/CDC/RDC findings globally.  Record every accepted finding
 with its rule, instance/path, rationale, owner and review date in a committed
 waiver file.
 
-The team server used for the initial A8 run has the structural CDC/RDC goals,
-but lacks the `Advanced_CDC` and `rdc_adv_checker` license features.  A report
-that says those advanced rules were not run is a tool-coverage limitation, not
-an RTL pass or an RTL violation.  Record it explicitly and re-run the same
-project in an environment with those features before sign-off.
+The initial A8 run was made without the `Advanced_CDC` and `rdc_adv_checker`
+license features. Later runs had them. If a report says that advanced rules were
+not run, treat it as a tool-coverage limitation, not as an RTL pass or an RTL
+violation, and record it explicitly.
+
+`run_spyglass_a8.sh all` runs the lint, CDC and RDC goals but skips the lint
+baseline check. Use the `lint` command for the gate.
 
 The lint command compares the reported warning counts by rule and source file
 against `lint_baseline.json` using `check_lint_baseline.py`; any increase,
@@ -47,4 +54,5 @@ python3 check_lint_baseline.py \
 
 `a8_static.prj` reads `a8_rtl.f`; the independent dual-clock project reads
 `cdc_dual_clock_rtl.f`. Run its structural checks with
-`./run_spyglass_a8.sh dual_cdc`. It is not the shipping single-clock top.
+`./run_spyglass_a8.sh dual_cdc` and `./run_spyglass_a8.sh dual_rdc`. It is not
+the shipping single-clock top.

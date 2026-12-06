@@ -1,6 +1,26 @@
 # Compute-engine verification status
 
-Status date: 2026-10-26. The current worktree completed the expanded
+## V1.7 status (2026-12-04)
+
+Product configuration and dated results: [product baseline](../PRODUCT_BASELINE.md).
+
+| Engine | V1.7 product state | V1.7 top-level evidence | Open |
+|---|---|---|---|
+| Matrix | 16×16 array, 4×4 tile-major operand layout; `0x30/0x31/0x52/0x53`; GEMM accumulate and operand staging | Golden predictors for all four opcodes; block regression passes | Formal guards and block code coverage not recorded on V1.7 RTL |
+| SFU | Legacy FSM plus stream fast path; `0x32..0x39` | Golden predictors for all eight opcodes | `0x32..0x39` block coverage predates the stream path |
+| CNM | Enabled by default (`ENABLE_CNM=1`); `0x20/0x21` | Golden predictors; `ai_cnm_signoff` passes | Independent per-bank stall and multi-fault orders |
+| INT8 scalar | Instantiated | Golden predictors | Code coverage |
+| CNN / KV | Instantiated; `0x16/0x17`, `0x43/0x44` | Golden predictors; block regression passes | Block code coverage not recorded on V1.7 RTL |
+| FP dot | Instantiated; `0x50/0x51`; RTL unchanged since the 2026-11-30 formal run | Golden predictors; 16-seed mixed-precision runs | Full-domain progress bound |
+| Queued DMA | Dispatcher engine 7; `0x60` | DMA predictor, including INT4 expansion and store data | Listed for completeness; not a compute engine |
+
+This is functional evidence, not engine or coverage sign-off. Everything below
+is the **historical 2026-10-21 to 2026-10-26 record**. Its percentages were
+measured on earlier RTL and must not be quoted for V1.7.
+
+## Historical status (2026-10-26)
+
+Status date: 2026-10-26. The worktree of that date completed the expanded
 multi-engine regression, an SFU transition-closure sweep, a focused
 Dispatcher/SPAD-MUX UVM test, Matrix 16×16 dataflow updates, a three-seed
 real-top seven-engine UVM slice, and a focused Matrix FSM convergence run.
@@ -11,7 +31,7 @@ The group/compute aggregate figures below remain the 2026-10-23/24 merge and
 were not recomputed with the current Matrix controller RTL. Matrix's updated
 16×16 controller, focused code coverage, benchmark, and remaining dataflow/PPA
 work are reported separately in the
-[Compute Cluster upgrade roadmap](COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md).
+[Compute Cluster upgrade roadmap](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md).
 
 ## 2026-10-25 P0 Matrix array milestone (historical baseline)
 
@@ -53,7 +73,7 @@ protocol SVA instance; elaboration reports zero errors. **This paragraph is
 the initial 2026-10-25 UVM status and is superseded by the later closeout and
 fixed-SHA replay below.** Broader fault/backpressure combinations and full C1
 closure remain open. Exact source-to-test trace is in the roadmap and
-[Compute Cluster UVM Testplan](COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).
+[Compute Cluster UVM Testplan](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).
 
 The same replay also reran
 `make -C dv/subsystem/top_smoke/sim ai_smoke` (`TEST PASS`) and the Matrix
@@ -70,7 +90,7 @@ prefetch-handoff run were merged with URG. `ai_tensor_matrix_core` reports
 96.45% line / 88.52% condition / 49 of 53 FSM transitions (92.45%) / 95.02%
 branch; all 15 states and all 9 prefetch-FSM transitions were hit. The four
 remaining core transitions are individually classified in the
-[upgrade roadmap](COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md#37-2026-10-26-all-engine-uvm-matrix-fsm-and-decoder-follow-up)
+[upgrade roadmap](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md#37-2026-10-26-all-engine-uvm-matrix-fsm-and-decoder-follow-up)
 as guarded error paths or compile-time-disabled fallback behavior. The child
 `matrix_tile_array` remains partial at 82.35% line / 20.00% condition /
 58.82% branch. This is focused code-coverage closure, not 100% Matrix closure.
@@ -90,7 +110,7 @@ includes DUT, SVA, testbench, and UVM, so it is not a DUT-only coverage number.
 This remains a directed slice. A later 2026-10-26 closeout extended the same
 three-seed test with a byte-addressed reference-memory scoreboard and a
 14-case seeded parity cross; see the exact testpoint/bin/result table in the
-[Compute Cluster UVM testplan](COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md). Broader
+[Compute Cluster UVM testplan](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md). Broader
 opcode/shape crosses, protection × phase combinations, complete REQ coverage,
 and a broad mutation campaign remain open. The compile retains an
 existing `Warning-[TFIPC]` for unconnected optional top protocol-SVA inputs.
@@ -113,7 +133,7 @@ mismatches plus a Matrix Golden fatal; restoring the RTL returned the same
 seed to zero mismatches and zero UVM errors/fatals. This is one targeted
 mutation sensitivity check, not a broad mutation campaign. Exact artifacts
 and the coverage audit are in the
-[clean-SHA evidence record](COMPUTE_CLUSTER_CLEAN_REPLAY_2026-10-26.md).
+[clean-SHA evidence record](../compute_cluster/history/COMPUTE_CLUSTER_CLEAN_REPLAY_2026-10-26.md).
 
 The Matrix core's prefetch-enabled profile remains at 49/53 FSM transitions;
 the four raw misses and a separate prefetch-disabled fallback benchmark are

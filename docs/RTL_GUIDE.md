@@ -1,6 +1,7 @@
 # NMAForge RTL learning and refactoring guide
 
-Status: 2026-09-01. This guide describes the synthesizable RTL currently used
+Status: 2026-09-01; product configuration and current evidence are in the
+[product baseline](PRODUCT_BASELINE.md). This guide describes the synthesizable RTL currently used
 by `rtl/top/ai_accel_top.v`. It is a reading guide, not a replacement for the
 ABI contract in [SPEC.md](spec/SPEC.md) / [SPEC_ZH.md](spec/SPEC_ZH.md).
 
@@ -105,9 +106,9 @@ Avoid merging protocol and register-semantic layers, converting registered
 paths to combinational paths, moving scratchpad arbitration into the top level,
 or using a stylistic cleanup to alter reset or response timing.
 
-## 7. Current regression evidence
+## 7. Historical regression evidence (2026-09-01)
 
-The following runs are recorded for the current public baseline:
+The following runs were recorded for the 2026-09-01 public baseline:
 
 ```bash
 cd dv/block/control/sim
@@ -117,7 +118,7 @@ cd ../../subsystem/top_smoke/sim
 make ai_smoke
 ```
 
-The current 2026-09-01 regression evidence includes the control and DMA UVM
+The 2026-09-01 regression evidence includes the control and DMA UVM
 regressions, the Transformer workload, top smoke, and a seeded 20-case random
 run (`AI_SEED=12345`); the maintainer reported every requested target passing.
 These are strong regression checks, not coverage, formal, post-layout, power

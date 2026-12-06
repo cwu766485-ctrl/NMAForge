@@ -3,9 +3,10 @@
 ## 目的与范围
 
 本文件定义从当前单时钟 `ai_accel_top` 演进到 `ctrl_clk` / `compute_clk`
-双时钟实现时的边界。它不是当前已集成产品功能：截至 2026-09-29，
+双时钟实现时的边界。它不是当前已集成产品功能：截至 2026-12-04（V1.7），
 `ai_accel_top` 仍使用单一 `aclk` 和 `aresetn`，
-`rtl/control/cdc/ai_ctrl_compute_cdc.v` 仅为已验证的 FIFO 原型。
+`rtl/control/cdc/ai_ctrl_compute_cdc.v` 仅为已验证的 FIFO 原型。产品顶层的时钟/复位
+契约见[产品基线](../PRODUCT_BASELINE.md)。
 
 目标是让控制面在 `ctrl_clk`，而 command processor、descriptor fetch、
 DMA、scratchpad、completion writer 和计算引擎在 `compute_clk`。外部 AXI4

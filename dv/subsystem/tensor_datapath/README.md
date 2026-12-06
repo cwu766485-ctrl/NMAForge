@@ -53,7 +53,7 @@ coverage is recorded in the current status report. This is raw partial code
 coverage, not closure or signoff. Detailed per-module metrics, functional
 counts, command, and residual work are in the
 [compute-engine status](../../../docs/verification/COMPUTE_ENGINE_STATUS.md)
-and [2026-10-23 validation record](../../../docs/verification/COMPUTE_ENGINE_BLOCK_VALIDATION_2026-10-23.md).
+and [2026-10-23 validation record](../../../docs/archive/verification_history/COMPUTE_ENGINE_BLOCK_VALIDATION_2026-10-23.md).
 
 At the top level, `ai_parallel_compute_dispatcher` keeps one active command per
 engine: different engines overlap, while CMDQ issue and CPLQ retirement remain
@@ -65,4 +65,4 @@ SPAD Arbiter, or four-bank SRAM verification. Same-cycle Done is supported for
 different engines. Multi-fault × abort × reset combinations, residual raw bins,
 full-domain FP progress proof, and project-wide UVM/formal/LEC/DFT closure
 remain open. See [Compute Cluster SPEC v1.1](../../../docs/spec/COMPUTE_CLUSTER_SPEC_ZH.md)
-and its [UVM Testplan](../../../docs/verification/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).
+and its [UVM Testplan](../../../docs/compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).

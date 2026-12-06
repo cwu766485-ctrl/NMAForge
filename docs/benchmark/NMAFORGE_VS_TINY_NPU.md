@@ -206,7 +206,7 @@ memory paths differ, so the cycle counts are **not** an apples-to-apples
 latency or speedup comparison. They demonstrate exact results for the same
 fixed-weight model and input through both RTLs.
 
-The older `R19` TinyNPU pair in the [historical report](../verification/COMPUTE_CLUSTER_TINYNPU_BENCHMARK_2026-10-27.md)
+The older `R19` TinyNPU pair in the [historical report](../compute_cluster/history/COMPUTE_CLUSTER_TINYNPU_BENCHMARK_2026-10-27.md)
 used a different TinyNPU repository/commit and an earlier NMAForge source SHA.
 Its 8×8 GEMM and padded-GEMM convolution data are retained for provenance only;
 they are not merged into the current pinned-reference CSV.
@@ -231,7 +231,7 @@ they are not merged into the current pinned-reference CSV.
   logs is a normalization assumption only.
 - Compute Cluster v1.0 remains a sign-off candidate, not signed: the final
   audit is 24 PASS-SCOPED / 14 PARTIAL, with unresolved functional closure
-  items documented in the [audit report](../verification/COMPUTE_CLUSTER_V1_FINAL_AUDIT.md).
+  items documented in the [audit report](../compute_cluster/history/COMPUTE_CLUSTER_V1_FINAL_AUDIT.md).
 
 ## R134 current-candidate replay — 2026-10-31
 
@@ -252,7 +252,7 @@ different endpoints and no speedup claim.
 
 The R134 run refreshes the machine-readable CSV/JSON and leaves `REQ-CL-028`
 PARTIAL. The run evidence, exact command, data hashes, and boundary analysis
-are in the [R134 replay report](../verification/COMPUTE_CLUSTER_TINYNPU_REPLAY_R134_2026-10-31.md).
+are in the [R134 replay report](../compute_cluster/history/COMPUTE_CLUSTER_TINYNPU_REPLAY_R134_2026-10-31.md).
 
 ## v2 baseline and experiment-table convention
 

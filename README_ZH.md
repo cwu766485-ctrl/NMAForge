@@ -1,7 +1,8 @@
 # NMAForge —— AXI4 近存张量加速器
 
 [English README](README.md) · [架构说明](docs/architecture/ARCHITECTURE.md) ·
-[中文规格](docs/spec/SPEC_ZH.md) · [验证计划](docs/verification/VPLAN.md) ·
+[中文规格](docs/spec/SPEC_ZH.md) · [产品基线](docs/PRODUCT_BASELINE.md) ·
+[验证计划](docs/verification/VPLAN.md) ·
 [文档索引](docs/README_ZH.md)
 
 > **简短描述：** 基于 AXI4、banked scratchpad 与命令队列的可综合数字近存张量加速器 IP。
@@ -13,29 +14,34 @@ NMAForge 是一个可综合的、全数字近存张量加速器 IP。它**不是
 ## 核心架构
 
 - 32-bit AXI4-Lite 控制面，128-bit AXI4 数据主口。
-- 默认 128 KiB、可选参数化 512 KiB 的四 bank scratchpad；`ai_spad_arbiter` 是唯一仲裁入口，控制面优先。
+- 默认 512 KiB（4 × 128 KiB，可参数化为 128/256 KiB）的四 bank scratchpad；`ai_spad_arbiter` 是唯一仲裁入口，控制面优先。
 - CMDQ/CPLQ、片上/外部 descriptor、依赖 event、四 word 原子 completion、状态和 IRQ。
 - DDR↔scratchpad DMA：1D、2D stride、gather、4 KiB 拆分、最多四笔 tagged read、
   RID/BID 响应归因、窄传输对齐和 abort drain。
-- INT8 VDOT/GEMV/GEMM、4×4 matrix tile、定点 SFU、Conv3x3/DWConv primitive、
-  KV-cache 地址生成。
+- INT8 VDOT/GEMV/GEMM、16×16 物理 INT8 矩阵阵列（操作数仍采用 4×4 tile-major
+  SPAD 布局）、bank-local CNM、定点 SFU、Conv3x3/DWConv primitive、KV-cache 地址生成。
 - 用 descriptor primitive 组合 QKV、QKᵀ、causal Softmax、AV、residual/norm、FFN 的
   Transformer 微工作负载。
+
+产品参数、源码 commit 和带日期的工具结果统一记录在
+[`docs/PRODUCT_BASELINE.md`](docs/PRODUCT_BASELINE.md)。
 
 ## 已有证据与边界
 
 - VCS 顶层 smoke 和 Transformer 微工作负载回归已通过。
-- DMA block UVM 已通过 11 项定向/随机测试：1D/2D/gather、RID/BID 乱序、4 KiB、
-  abort 与 back-pressure。
-- AXI-Lite control block UVM 已通过 6 项测试：reset/ABI、AW/W 分离、WSTRB/error、
-  IRQ/W1C、busy/abort、随机寄存器访问和 RAL frontdoor。
-- 商用 28 nm 库的 pre-layout 综合研究在文档约束下满足 250 MHz；公开报告已经脱敏，
-  见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
+- 顶层 UVM 平台（512 KiB 产品配置）的 24 次运行回归通过，功能覆盖组全部命中；
+  DUT 代码覆盖率与功能覆盖率**尚未收敛**。
+- DMA 与 AXI-Lite control block UVM 回归通过（分别为 19 项和 9 项测试）。
+- 单时钟产品顶层已运行 SpyGlass lint 与结构 CDC/RDC，属于 pre-layout RTL 证据；
+  计数、豁免与限制见[静态分析报告](docs/verification/STATIC_ANALYSIS_REPORT.md)。
+- **历史**商用 28 nm pre-layout 综合研究在文档约束下满足 250 MHz。该结果早于 V1.7
+  RTL，V1.7 尚未综合；公开报告已经脱敏，见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
 - XCZU15EG 的 Vivado 与 bring-up 脚本在仓库中；完整上板仍依赖板卡拥有者私有的
   参考工程和实际硬件。
 
-这不是 ASIC sign-off，也不是生产级 LLM serving 的声明。coverage closure、完整
-CDC/RDC/formal、后布局 ASIC 签核和实板 workload 性能测量仍待完成。
+这不是 ASIC sign-off，也不是生产级 LLM serving 的声明。coverage closure、
+全项目 formal、CDC/RDC 签核、V1.7 RTL 的综合与 STA、后布局 ASIC 签核和实板 workload
+性能测量仍待完成。
 
 ## 目录
 

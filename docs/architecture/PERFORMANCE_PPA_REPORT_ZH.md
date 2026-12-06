@@ -1,5 +1,14 @@
 # NMAForge 性能、带宽、流水与 PPA 基线报告
 
+> **V1.7 说明（2026-12-04）：** 本文是 2026-10-21 的**历史基线**，测量数据保持原样，
+> 不代表 V1.7 产品 RTL。当前产品配置（512 KiB SPAD、16×16 INT8 阵列）见
+> [产品基线](../PRODUCT_BASELINE.md)。文中 “A3.1 4×4 GEMM tile” 是 16×16 阵列接入前的数据；
+> 4×4 现仅指操作数的 tile-major 布局。后续在产品顶层上的周期仿真见
+> [Round 36 GPT-2](../benchmark/NMAFORGE_V1_3_ROUND36_GPT2_ON_PRODUCT_TOP.md)、
+> [Round 35 DeiT](../benchmark/NMAFORGE_V1_3_ROUND35_DEIT_ON_PRODUCT_TOP.md) 与
+> [Round 40 batch decode](../benchmark/NMAFORGE_V1_4_ROUND40_BATCH_DECODE_BANDWIDTH.md)，
+> 其中 tokens/s 按 250 MHz 目标频率换算，不是硅片或 STA 结果。V1.7 RTL 尚无 PPA 数据。
+>
 > 状态汇总：2026-10-21。性能数字保留各自测量日期与约束；`实测`、`推导`、`未测`严格区分。不能把算子级峰值写成端到端吞吐，也不能把历史 pre-layout 结果当成当前 RTL 的 sign-off。
 
 ## 1. 测试与证据边界
@@ -64,8 +73,8 @@ FP busy 窗口内的 MAC/cycle 在 1,024-element workload 中约为 0.646；
 | A2 effective MAC/cycle | `6.692/7.627/7.903` | 实测 |
 | A3.1 effective MAC/cycle | `13.837/15.398/15.845` | 实测 |
 | A3.1 理论 250 MHz 算术吞吐 | `15.845×250M=3.96 GMAC/s≈7.92 GOPS` | 推导 |
-| 端到端 CNN images/s、LLM tokens/s | — | 未测 |
-| 多任务 initiation interval | — | 未测；当前 command processor 主要单任务生命周期串行 |
+| 端到端 CNN images/s、LLM tokens/s | — | 本文日期未测；后续周期仿真见文首链接 |
+| 多任务 initiation interval | — | 本文日期未测；现已支持跨引擎并行派发 |
 
 Latency 公式为 `cycles / Fclk`。例如 A3.1 L=256 在 250 MHz 下约 `1034×4 ns=4.136 µs`，这是算子级 RTL 周期换算，不含真实 DDR 和软件开销。
 
@@ -110,7 +119,7 @@ DMA/计算重叠率 = overlap_cycles / min(dma_cycles, compute_cycles)
 
 当前尚未有同一端到端 Tile workload 的 `dma_cycles/compute_cycles/overlap_cycles/stall_cycles` 快照，因此不能填写重叠率。下一次 benchmark 必须同时记录这五项；不能用算子级 `banked_wait` 冒充 DMA/compute overlap。
 
-## 6. PPA（对应 1.4）
+## 6. 历史 PPA（对应 1.4，非 V1.7 RTL）
 
 条件：TSMC28 TT/0.9 V/25°C，4.0 ns pre-layout DC；32 个真实 SRAM macro。
 
@@ -163,20 +172,20 @@ Q/K/V projection → QKᵀ → Causal Softmax → score×V → RMSNorm
 功能/性能 slice。尚无覆盖完整 CNN 或 Transformer 子图的统一 cycle/byte 表，
 第三层仍是**选定功能通过、端到端性能统计未闭环**。
 
-## 8. 结论与下一步
+## 8. 结论与下一步（截至 2026-10-21）
 
-当前可公开、可面试的结论：
+当时可公开、可面试的结论：
 
 1. A2 bank-local GEMV 在受控 RTL benchmark 中最高约 1.98× 周期收益。
 2. A3.1 4×4 GEMM tile 最高约 3.97× 周期收益，达到约 15.845 MAC/cycle。
 3. 250 MHz TSMC28 pre-layout setup/hold closure 已有证据；面积由 512 KiB SRAM 主导。
 4. 完整 CNN/Transformer 子图的 DMA bytes、端到端 DDR 带宽和 tokens/s 仍需固定 workload 统计。
 
-### 尚未完成的 sweep
+### 尚未完成的 sweep（截至 2026-10-21）
 
 | 实验 | 范围 | 当前状态 |
 |---|---|---|
-| Scratchpad 容量 | 128/256/512 KiB | 目前仅 512 KiB 基线有证据 |
+| Scratchpad 容量 | 128/256/512 KiB | 当时仅 512 KiB 基线有证据；其后三种容量均有功能回归，仍无容量 PPA 对比 |
 | Bank 数量 | 2/4/8 | 目前仅 4-bank；尚无同约束比较 |
 | DC 周期 | 4.0/3.5/3.0/2.5 ns | 4.0 ns pre-layout 有报告；更紧周期需相同工艺库和约束复跑 |
 | CNN/Transformer 子图 | 固定 shape，直接/CMDQ/tile 三模式 | 有功能链；完整统一 cycle/byte 表未闭环 |

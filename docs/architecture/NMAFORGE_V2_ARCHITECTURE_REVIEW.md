@@ -344,7 +344,7 @@ profile coverage remains Line/Condition/FSM/Branch/Assert/Group
 each state, not every supported dimension, alias, fault, or lifecycle
 combination. The entire v2 DV status remains IN PROGRESS and product RTL is
 unchanged. Run command and archive hash are in the [DV closure
-report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Latest real-CMDQ long-K GEMV — 2026-11-06
 
@@ -358,7 +358,7 @@ scoped evidence and does not close global v2 coverage. An attempted K=256
 Top-CMDQ case exceeded the existing `MAX_TASK_CYCLES=2000` testbench bound
 before a Golden result; no checker was relaxed, and K=256 remains open pending
 latency-contract review. Product RTL is unchanged. Exact command and logs-only
-archive hash are in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+archive hash are in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Latest fixed-source verification addendum — 2026-11-06
 
@@ -371,7 +371,7 @@ crosses, and memory/response ownership checks. The Matrix campaigns passed
 the six named GEMV shapes and selected opcode fault/handshake/tile-forward
 bins with independent Golden checks. Descriptor boundary validation passed
 43/43 accepts and 26/26 rejects. Run commands, archive hashes, URG results,
-and scope limits are in the [v2 DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+and scope limits are in the [v2 DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 These replays strengthen the named test evidence but do not close the full
 REQ-V2 RTM. Partial WSTRB was not exercised (the Cluster scoreboard observed
@@ -394,7 +394,7 @@ is Line/Condition/FSM/Branch/Assert/Group `69.65/63.34/45.62/58.03/72.00/79.18%`
 v2 remains IN PROGRESS. The first input attempt used K=1 and ended exactly at
 `2^32`, so it correctly was not treated as a wrap; the committed test uses
 K=17. Product RTL is unchanged. Full command, logs, and archive checksum are
-recorded in [DV closure](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+recorded in [DV closure](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Latest legal 0x52 real-CMDQ replay — 2026-11-06
 
@@ -411,7 +411,7 @@ the new `0x52` and `0x53` Matrix opcodes. The monitor is now corrected; this
 was a verification observability issue, not a product RTL issue. Product RTL
 remains at `cd0a05d8ecd8cfb6c3f39b559788a2531e324b23`. The full command,
 aggregate URG totals, and log archive checksum are in the
-[DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 The 3×5×5 replay closes one legal CMDQ GEMV shape and single-engine response
 drain; the 1×1×1 minimum boundary is tested separately below. Maximum
@@ -443,7 +443,7 @@ Line/Condition/FSM/Branch/Assert/Group is 70.69/68.28/45.99/67.59/72.00/81.26%.
 This proves the maximum descriptor/data point on the Top CMDQ path. Other
 intermediate shapes, tail combinations, fault phases, concurrent response
 ownership, and the v2 RTM remain open. Product RTL was not modified. Exact
-command and log checksum are recorded in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+command and log checksum are recorded in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Concurrent production GEMV + CNM response ownership — 2026-11-06
 
@@ -461,7 +461,7 @@ The focused owner overlap/contention covergroup is 100%. Merged UVM URG is
 Line/Condition/FSM/Branch/Assert/Group
 `70.69/68.25/45.99/67.59/72.00/81.86%`; this does not close overall v2
 coverage. Run ID, exact clean-worktree command, report details, and logs-only
-archive checksum are recorded in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+archive checksum are recorded in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 No product RTL changed; the product RTL SHA remains
 `cd0a05d8ecd8cfb6c3f39b559788a2531e324b23`.
 
@@ -493,7 +493,7 @@ request-hold property non-vacuously and reached its hold/release cover. These
 results are scoped: v2 requirements, 0x53 lifecycle SVA, external response
 ownership and sign-off remain open. Product RTL and benchmark results are
 unchanged. Exact commands, RTM changes and archive checksums are in the [v2 DV
-closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### 0x53 forwarding commit/tag runtime SVA — 2026-11-06
 
@@ -509,7 +509,7 @@ This is runtime assertion evidence on the real Matrix-core simulation, not a
 formal proof of all forwarding lifecycle cases. `REQ-V2-COM-003` remains
 PARTIAL; external fabric response ownership, broader legal fault/reset crosses
 and full v2 sign-off remain open. The exact command and archive checksum are
-recorded in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md). The archived ON/OFF evidence is SHA-256 `92efa5d9763114cc6fdf121d2b22744c06852ff6e9c66072503d054a53656f15`.
+recorded in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md). The archived ON/OFF evidence is SHA-256 `92efa5d9763114cc6fdf121d2b22744c06852ff6e9c66072503d054a53656f15`.
 
 ### Premature-valid SVA and checker-sensitivity mutations — 2026-11-06
 
@@ -529,7 +529,7 @@ by the earlier valid/tag SVA, so the expected checker mapping was updated to
 that direct property. This does not complete mutation closure; all-v2-checker
 mapping, broader legal fault/reset crosses, external response ownership and
 overall v2 DV remain open. Exact commands and evidence archive checksums are
-recorded in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+recorded in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ## Baseline and source audit
 
@@ -658,12 +658,12 @@ The inherited R250 system hierarchy and constraints are summarized in the
 | Trained Digits MLP, R250 vs v2 | R250 `3041355528dffe856e2d5384027c6ee5df5d1b42`; v2 `33e85287fbf37187fccb76e97be6effe888670e9` | Same model, seed and Golden; 352/360 correct and byte-identical RTL logits. CMDQ interval 110,155→34,761 cycles (−68.44%). | Real top RTL with testbench-preloaded behavioral SPAD; timing and byte counters are scoped in the model report. |
 | Paired TinyNPU GEMM/CNN | NMAForge `c3a59f08d8c07a8da973010d0f23d5d6d7eed61b`; TinyNPU `8216c22b762011aa20c05fc2768423fd12dda59d` | Three paired GEMM shapes pass Golden; Tiny engine regression 6/6; same ONNX mini CNN passes Golden on both. GEMM NMA/Tiny-modeled ratios are 1.1391/1.1385/1.0659. | VCS + Verilator RTL simulation; Tiny memory endpoint is modeled, CNN timing windows differ; no general speedup claim. |
 | Paired small-M GEMV | NMAForge `0b1d33704f4895cf48b0f5e1d3f452d61b3df535`; TinyNPU `8216c22b762011aa20c05fc2768423fd12dda59d` | `1×13×17` and `8×16×19` pass Golden. NMA measured cycles 76/158; Tiny direct array 100/100 and serialized modeled endpoint 126/170. | TinyNPU uses padded direct-array mapping and has no tested product GEMV/SPAD path; ratios 0.6032/0.9294 are mixed-boundary only. |
-| Static analysis and Matrix FSM guards | RTL/test `145363ddff5141177421ee7429fc65f78834830d` | SpyGlass lint 0 errors/465 warnings; CDC 0 unsynchronized crossings/2 warnings; targeted Matrix formal 5/5 non-vacuous assertions and 2/2 covers. RDC timed out; PPA not run. | Scope and exact commands are in the [ASIC readiness report](../verification/NMAFORGE_V2_ASIC_READINESS.md). |
+| Static analysis and Matrix FSM guards | RTL/test `145363ddff5141177421ee7429fc65f78834830d` | SpyGlass lint 0 errors/465 warnings; CDC 0 unsynchronized crossings/2 warnings; targeted Matrix formal 5/5 non-vacuous assertions and 2/2 covers. RDC timed out; PPA not run. | Scope and exact commands are in the [ASIC readiness report](../archive/verification_history/NMAFORGE_V2_ASIC_READINESS.md). |
 
 Exact Top/core commands and raw evidence locations are in the [multi-Seed
 replay record](../verification/V2_P2_TILE_FORWARD_MULTISEED_REPLAY_2026-11-05.md).
 Current-SHA GEMV, descriptor, and Matrix core fault run identities are in the
-[v2 DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[v2 DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 The Matrix size sweep and GEMV ablation details are in the [P1 benchmark
 report](../benchmark/NMAFORGE_V2_P1_MATRIX_BENCHMARK.md) and [GEMV
 ablation](../benchmark/NMAFORGE_V2_GEMV_CACHE_PREFETCH_ABLATION.md).
@@ -724,20 +724,20 @@ only after Phase 1 closure or a formally reviewed scope disposition.
 - The IDE worktree `/home/ray/workspace/NMAForge` remains on `feat/shape-adaptive-gemv-v2` at `c290eba7697138a4fcf2cbbac9262264849f0aeb`, with user-owned untracked `novas.conf` and `novas.rc`; neither was touched. A fresh inventory found 204 registered worktrees: 124 present and 80 missing/prunable. Ten other present worktrees contain uncommitted user/generated files, listed in the earlier Phase 0 audit; they were left untouched.
 - Fixed-SHA Top Smoke passes on seeds 20261105/06/07. The new `0x53` legal Matrix+SFU scenario sees 23 accepted SFU SPAD accesses during Matrix consume per seed; source and output-image checks are bit-exact. Logs archive SHA-256: `fb2f2d70128fc919a4d767b11c1257024760a3e9b5019a68b44286cef78662c2`.
 - Current-SHA VCS/URG DUT-only Top coverage (27 module definitions, three Seeds) is 86.75% Line, 77.62% Condition, 44.33% FSM and 84.56% Branch; Matrix core has 15/15 states and 25/55 transitions. The four existing AXI-memory testbench groups are at 0%, and no v2 feature covergroups exist. These results do not close functional coverage or FSM disposition. Coverage archive SHA-256: `691b2e6b5b896a5ec1638796939899ba751a43f1611edc6386dd550bddc052f0`.
-- Exact run IDs, commands and limits are in the [v2 DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md). This increment establishes legal unrelated-region Matrix+SFU concurrency and code-coverage evidence only; it does not establish DMA overwrite handling, full ownership crosses, v2 DV sign-off, ASIC PPA or TinyNPU superiority.
+- Exact run IDs, commands and limits are in the [v2 DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md). This increment establishes legal unrelated-region Matrix+SFU concurrency and code-coverage evidence only; it does not establish DMA overwrite handling, full ownership crosses, v2 DV sign-off, ASIC PPA or TinyNPU superiority.
 
 ## Follow-up functional coverage at `86e0d6c` — 2026-11-05
 
 - Added a VCS functional covergroup for the legal 0x53 Matrix+SFU handoff. Its sampled bins check Matrix/SFU overlap, at least one accepted SFU SPAD access while Matrix consumes, no compute-client attempt to write the tagged source, bit-exact output checks, and overlap × access cross. The Top Smoke gate fails unless this group reaches 100% for the directed scenario.
 - `make ai_smoke AI_RANDOM_CASES=4 AI_SEED=20261105 SEED=20261105` passes. `make ai_compute_cluster_cov AI_CLUSTER_COV_RUN=/tmp/nmaforge_v2_86e0d6c_dut_cov AI_CLUSTER_COV_SEEDS='20261105 20261106 20261107' AI_RANDOM_CASES=4` also passes all three seeds and URG merge. VCS/URG is `V-2023.12-SP1_Full64`.
 - The new group is 100% in each run and merged. The four existing AXI-memory covergroups are 0%, so overall functional-group coverage is 20%. DUT-only Line/Condition/FSM/Branch is 86.75/77.62/44.33/84.56%; Matrix core FSM is 15/15 states and 25/55 transitions. This is scoped coverage, not complete legal-v2 coverage or FSM closure.
-- Test-only commit `86e0d6cbba3187bd1deeb18f664c559b606c878d` (tree `497eaef649c3995c97cb533a9c410417d63ee0de`). No product RTL changed. Coverage archive SHA-256 `eb25d2725fa8e3252c0140d0c7254c3abfc03fd1ef44d1ecbd2283e75becd4f8`; the exact record is in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+- Test-only commit `86e0d6cbba3187bd1deeb18f664c559b606c878d` (tree `497eaef649c3995c97cb533a9c410417d63ee0de`). No product RTL changed. Coverage archive SHA-256 `eb25d2725fa8e3252c0140d0c7254c3abfc03fd1ef44d1ecbd2283e75becd4f8`; the exact record is in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 - `REQ-V2-053-007` remains **PARTIAL** because DMA overwrite, additional engine pairings, held-response ownership, and fault/reset crosses are untested. The aggregate `REQ-V2-COM-004` remains **PARTIAL** because feature-wide bins and residual FSM transitions are open.
 
 ## Follow-up actual DUT mutation replay at `bdfda3c` — 2026-11-05
 
 - The existing UVM mutation harness compiled temporary RTL copies and injected seven real DUT defects: shared-SPAD address, data and response owner; Matrix WSTRB; Completion error code; missing Done; and duplicate Done. Each was caught by its assigned scoreboard/checker (7/7) at seed 20261025; the source worktree remained unchanged.
-- Exact command, VCS version, Run ID, checker names and archive SHA-256 are recorded in the [v2 DV closure RTM](../verification/NMAFORGE_V2_DV_CLOSURE.md). The earlier opcode-core mutation suite separately remains 15/15 across three seeds.
+- Exact command, VCS version, Run ID, checker names and archive SHA-256 are recorded in the [v2 DV closure RTM](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md). The earlier opcode-core mutation suite separately remains 15/15 across three seeds.
 - `REQ-V2-COM-005` remains **PARTIAL**: the selected Completion and engine-owner faults now have direct evidence, while mutation mapping for every new-feature checker and wider fault-phase interactions remain open. No sign-off or RTL behavior change is claimed.
 
 ## Current clean-worktree compatibility replay — 2026-11-06
@@ -750,7 +750,7 @@ cross-engine immutability, and the Matrix/CNM profiling scenario. The simulator
 reported `TEST PASS` and no `ERROR:` lines; the known fixture
 `LOOP-REROLL-ENABLED` compile notice remains. This is a compatibility smoke
 result only; it adds no RTM closure and does not change the identified product
-RTL SHA. Details and checksums are in the [DV closure evidence](../verification/NMAFORGE_V2_DV_CLOSURE.md)
+RTL SHA. Details and checksums are in the [DV closure evidence](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md)
 and [machine record](../../benchmark/v2_top_smoke_clean_839b9af.json).
 
 The same candidate SHA/tree also passes clean-worktree three-seed
@@ -759,7 +759,7 @@ Warning/Error/Fatal. The nine Matrix profile state partitions close, but URG
 functional group coverage is 83.94%, five assertions are uncovered, and only
 one of three cover properties matches. Thus the reproducible baseline is
 stronger, while the remaining v2 DV evidence still prevents full closure. See
-the [DV report](../verification/NMAFORGE_V2_DV_CLOSURE.md), [performance
+the [DV report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md), [performance
 report](../benchmark/NMAFORGE_V2_PERFORMANCE_COMPARISON.md), and [run
 metadata](../../benchmark/v2_clean_cluster_uvm_839b9af.json).
 
@@ -792,7 +792,7 @@ license files, `.env`, `novas.conf`/`novas.rc`, and library/database extensions.
   three-seed URG, 15 opcode-core mutations and seven real Cluster DUT
   mutations ran with VCS `V-2023.12-SP1_Full64`. Current run IDs, commands,
   scoped coverage and caveats are in the
-  [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+  [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 - A follow-up three-seed run at report/test SHA `f340acaa2cdf7c36075473b8bc6fd6dee8e59873`
   passes coordinated reset/epoch checks for the repository's
   `ai_accel_memory_fabric`: DMA reads outstanding, accepted CNM SPAD response
@@ -827,7 +827,7 @@ license files, `.env`, `novas.conf`/`novas.rc`, and library/database extensions.
 - Current-candidate SpyGlass lint completed with 0 errors, 465 warnings and 5
   infos. CDC setup stalled without producing a report; bounded RDC stopped at
   `Ar_resetcross01`. The open reset release contract and wide-mux analysis
-  limitation are detailed in the [ASIC readiness report](../verification/NMAFORGE_V2_ASIC_READINESS.md).
+  limitation are detailed in the [ASIC readiness report](../archive/verification_history/NMAFORGE_V2_ASIC_READINESS.md).
 - A current-HEAD NMAForge replay at docs-only descendant `d1867da` rechecked
   three pinned TinyNPU GEMM vectors and the fixed `conv1x_mini` graph. All
   NMAForge Golden checks pass; the measured/modelled GEMM ratios remain above
@@ -850,7 +850,7 @@ all existing performance/model measurements are unchanged. The covered bins
 do not close all 0x52/0x53 descriptor variants, legal cross-engine fault
 combinations, or system-level assertions. The v2 decision remains a bounded
 candidate, not full DV sign-off; details and archive checksum are in the
-[DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ## Trained CNN demo and compatibility smoke — 2026-11-06
 
@@ -924,7 +924,7 @@ candidate, not full DV sign-off; details and archive checksum are in the
   and [Top compatibility](../../benchmark/v2_top_smoke_compat_f19e929.json).
   Matched workload metrics are in [CSV](../../benchmark/v2_p2_cluster_serial_parallel_f19e929.csv)
   and [JSON](../../benchmark/v2_p2_cluster_serial_parallel_f19e929.json).
-  Full evidence and limits are in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+  Full evidence and limits are in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ## GitHub publication check — 2026-11-06
 
@@ -948,7 +948,7 @@ tile SVA is attempted 3/3 with no failures, and the seven mutation classes are
 caught in all Seeds (21/21). These are scoped core results: full fault-phase-
 reset crosses, external response timing, all-engine ownership pairs, and
 exhaustive checker-to-mutation mapping remain open. The overall v2 RTM stays
-14 PASS-scoped / 8 PARTIAL. Evidence is in the [DV report](../verification/NMAFORGE_V2_DV_CLOSURE.md)
+14 PASS-scoped / 8 PARTIAL. Evidence is in the [DV report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md)
 and [machine record](../../benchmark/v2_opcode_dv_clean_839b9af_3seed.json).
 
 ## Same-SHA mixed UVM coverage merge — `839b9af`
@@ -960,7 +960,7 @@ stall-to-accept cover properties. RTL code Line/Condition/FSM/Branch remains
 `74.15/71.55/47.45/71.14%`; 20/22 assertions have successes and two UVM RAL
 assertions have no attempts. This closes the declared groups in this test
 plan, not all code/FSM bins or v2 requirements: the RTM remains 14
-PASS-scoped / 8 PARTIAL. The exact evidence is in the [DV report](../verification/NMAFORGE_V2_DV_CLOSURE.md)
+PASS-scoped / 8 PARTIAL. The exact evidence is in the [DV report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md)
 and [machine JSON](../../benchmark/v2_clean_urg_19test_839b9af.json).
 
 The subsequent authorized Git push attempt at local commit

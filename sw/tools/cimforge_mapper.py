@@ -2036,7 +2036,7 @@ def main() -> None:
     parser.add_argument("--spad-bytes", type=int, default=128 * 1024)
     parser.add_argument(
         "--svh", type=Path,
-        default=(REPO_ROOT / "verif" / "subsystem" / "top_smoke" /
+        default=(REPO_ROOT / "dv" / "subsystem" / "top_smoke" /
                  "fixtures" / "ai_transformer_workload.svh"),
     )
     parser.add_argument(

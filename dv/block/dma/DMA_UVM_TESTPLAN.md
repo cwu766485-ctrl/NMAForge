@@ -45,7 +45,7 @@ by response arrival order.
 
 ## Four write-ID slot coverage increment (2026-10-18)
 
-On the candidate based on parent `3014be4`, the focused `dma_store_four_booo_test` and full 17-test DMA UVM regression passed on Rocky 8.10 / VCS+URG `V-2023.12-SP1_Full64`; all tests reported warning/error/fatal=`0/0/0`. The test holds four write responses pending, checks IDs `8..11` accepted and `11..8` completed, verifies all 32 DDR words, and requires the B-response window to drain. `ai_smoke` also passed. The write-response tracker now has 100% line and branch coverage in this suite; residual planner conditions and full DMA/V3 coverage disposition remain open. Exact commands, coverage metrics, and limits are in the [run record](../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-dma-four-write-id-slot-coverage-increment).
+On the candidate based on parent `3014be4`, the focused `dma_store_four_booo_test` and full 17-test DMA UVM regression passed on Rocky 8.10 / VCS+URG `V-2023.12-SP1_Full64`; all tests reported warning/error/fatal=`0/0/0`. The test holds four write responses pending, checks IDs `8..11` accepted and `11..8` completed, verifies all 32 DDR words, and requires the B-response window to drain. `ai_smoke` also passed. The write-response tracker now has 100% line and branch coverage in this suite; residual planner conditions and full DMA/V3 coverage disposition remain open. Exact commands, coverage metrics, and limits are in the [run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-dma-four-write-id-slot-coverage-increment).
 
 ## Assertions
 
@@ -68,7 +68,7 @@ coverpoint bins and 5/5 transfer-mode cross bins. This closes only the bins
 currently modeled by `dma_cmd_cg`, not DMA RTL code coverage. The corrected run
 also collected all 11 DMA SVA with non-empty real successes and zero
 failure/incomplete. See the
-[A10 run record](../../../docs/verification/A10_DV_RUN_2026-10-16.md) for the
+[A10 run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-16.md) for the
 merged URG path and updated DUT-only code-coverage values.
 The first focused `dma_spad_error_drain_test` attempt exposed a stale checker
 expectation (`0x1200`); newest-first response ordering makes the first
@@ -113,4 +113,4 @@ DMA suite, URG, and top smoke. That replay also passed and printed `TEST PASS`;
 the evidence is exact-SHA reproducibility for this directed increment, not
 closure of all DMA RTL coverage or V3/A10/V5. Commands, exact coverage, and
 the failure disposition are in the
-[A10 run record](../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-exact-main-dma-planner-edge-replay-at-264230a).
+[A10 run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-exact-main-dma-planner-edge-replay-at-264230a).

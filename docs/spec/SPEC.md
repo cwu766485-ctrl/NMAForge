@@ -135,8 +135,8 @@ bank-local address generation, operand buffering and partial accumulation close
 to each SRAM bank. It is not analog in-SRAM compute: the SRAM bit-cell, bit-line
 and sense amplifier are not redesigned, and there is no ADC/DAC in the IP.
 
-The supported architectural primitives are INT8 VDOT/GEMV/GEMM, 4×4 matrix-tile
-GEMM/batched GEMM, Conv1x1/Conv3x3/depthwise Conv, Q15 Softmax/causal Softmax,
+The supported architectural primitives are INT8 VDOT/GEMV/GEMM, tensor
+GEMM/batched GEMM (4×4 tile-major layout on a 16×16 array), Conv1x1/Conv3x3/depthwise Conv, Q15 Softmax/causal Softmax,
 RMSNorm/LayerNorm, residual, GELU, SiLU, requantization and KV-cache read/write.
 QKV/MHA/FFN are descriptor-composed micro-workloads. They are valuable end-to-end
 RTL integration tests, but are not a claim of a production fused Transformer or
@@ -189,6 +189,9 @@ Source-of-truth files are `rtl/top/ai_accel_top.v`,
 `rtl/memory/ai_scratchpad.v`, and `sw/include/cimforge_regs.h`.
 
 ## Evidence boundary as of 2026-10-17
+
+Historical snapshot. Current configuration and verification status are in the
+[product baseline](../PRODUCT_BASELINE.md).
 
 - Dynamic regression and directed CNM benchmarks are a functional baseline; they
   are not UVM coverage closure.
@@ -247,7 +250,7 @@ now permits one in-flight command per engine while preserving completion
 order; directed Matrix+SFU overlap, same-engine queueing, SPAD response
 ownership, and abort/drain pass. Coverage and formal boundaries are tracked in
 the [compute-engine status page](../verification/COMPUTE_ENGINE_STATUS.md) and
-[interaction run record](../verification/COMPUTE_ENGINE_INTERACTION_FOLLOWUP_2026-10-23.md).
+[interaction run record](../archive/verification_history/COMPUTE_ENGINE_INTERACTION_FOLLOWUP_2026-10-23.md).
 
 See [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHESIS_REPORT.md),
 [ARCHITECTURE.md](../architecture/ARCHITECTURE.md) and [VPLAN.md](../verification/VPLAN.md) for conditions,

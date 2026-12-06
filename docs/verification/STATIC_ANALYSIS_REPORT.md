@@ -1,6 +1,42 @@
 # NMAForge RTL 静态分析报告
 
-## 固定 v2 候选复查（2026-11-05，source/test SHA `410b81d`）
+## V1.7 当前状态（2026-12-04）
+
+本节是唯一的当前结果，产品配置见[产品基线](../PRODUCT_BASELINE.md)。后续各节均为**历史记录**，
+其中的“当前”“最终”指各节自己的日期，计数不适用于 V1.7。
+
+环境为 SpyGlass V-2023.12-SP1，在 commit `ac761b9a0caed09228edb990b95c253cb12d8066` 的干净导出上运行
+`dv/spyglass/a8_static.prj`（`GuideWare/2023.12/block/rtl_handoff`、`VCS` 行为 RAM、仅供分析的
+`SPAD_WORDS_PER_BANK=256`）。
+
+| Goal | Fatal | Error | Warning | Info | 判定 |
+|---|---:|---:|---:|---:|---|
+| Product `lint/lint_rtl` | 0 | 0 | **1** | 3 | 另有 40 条 warning 由 `a8_lint_waivers.swl` 豁免；基线为 0，`run_spyglass_a8.sh lint` **退出码为 1**，lint 未清零 |
+| Product `cdc/cdc_setup` | 0 | 0 | 0 | 9 | 约束与 elaboration 完成 |
+| Product `cdc/cdc_verify_struct` | 0 | 0 | 0 | 55 | 单时钟域结构检查 |
+| Product `rdc/rdc_verify_struct` | 0 | 0 | 0 | 49 | 单复位域结构检查，`report_all_reset_cross no` |
+
+**未关闭的 lint 项：** `STARC05-1.3.1.3 AsyncResetOtherUse`。工具在
+`rtl/compute/cnm/ai_bank_local_controller.v:84` 报告，实际端点是
+`rtl/compute/kv/ai_kv_cache_engine.v:163` 的 `source_word_r_reg[0].EN`。`source_word_r` 在带异步复位的
+过程块中写入，但没有复位赋值，因此 `aresetn` 进入其使能逻辑。需要修改 RTL 或经评审后精确豁免；本轮只更新
+文档，未处理。
+
+**与更新日志的差异：** `docs/project_update_log.md` 中 commit `5ba77892` 的条目写为 0 warning。本机当日保留的
+报告和本次重跑均为 1 条 warning，以本节为准。`run_spyglass_a8.sh all` 不执行基线检查，不能用它的退出码判断
+lint 是否通过。
+
+**边界：**
+
+- 这是 pre-layout RTL 结构证据，不是 lint/CDC/RDC sign-off。未覆盖 512 KiB 行为阵列、SRAM 宏或网表。
+- `aresetn` 同步释放是集成侧契约，本分析不验证集成侧电路。
+- 双时钟实验路径最近一次运行为 2026-11-30（第 2 节），V1.7 上未重跑。CDC RTL 未变，但该 filelist 中的
+  descriptor validator 与 command processor 已变化。
+- [`lint_disposition.csv`](../../dv/spyglass/lint_disposition.csv) 记录 v1.5 的处置，尚未按 V1.7 的 40 条豁免更新。
+
+## 历史记录
+
+## 历史 v2 候选复查（2026-11-05，source/test SHA `410b81d`）
 
 VCS 候选回归完成后，使用 SpyGlass V-2023.12-SP1 对当前 A8 project
 重新执行 lint。命令为
@@ -22,7 +58,7 @@ waivers。Lint 工具执行通过，但没有达到 warning closure。完整摘�
 （规则 385/478、约 6.1 GB RSS）后退出码 124，无 RDC 结论。此前同日完成的
 结构 CDC 报告仍标出一个 `Reset_sync04` 和一个 `FLAT_504`，但不冒充本次重跑。
 其 RTL/约束定位与 disposition 见
-[`NMAFORGE_V2_ASIC_READINESS.md`](NMAFORGE_V2_ASIC_READINESS.md)。
+[`NMAFORGE_V2_ASIC_READINESS.md`](../archive/verification_history/NMAFORGE_V2_ASIC_READINESS.md)。
 
 ## 历史 v2 候选复查（2026-11-05，source/test SHA `145363d`）
 
@@ -41,13 +77,13 @@ waivers。Lint 工具执行通过，但没有达到 warning closure。完整摘�
 但最初未被 `a8_static.prj` 读取。修正 SpyGlass project source list，并将仅供
 分析的 `mthresh` 设为 16385 后，lint 已消除 black-box/unsynthesized 错误；
 没有修改产品 RTL 或屏蔽规则。完整工具、命令和边界见
-[`NMAFORGE_V2_ASIC_READINESS.md`](NMAFORGE_V2_ASIC_READINESS.md)。
+[`NMAFORGE_V2_ASIC_READINESS.md`](../archive/verification_history/NMAFORGE_V2_ASIC_READINESS.md)。
 
 Lint/CDC 的完整 RTL view 仍是当前 project 的 256-word/bank 行为 RAM 配置，
 不是 512 KiB SRAM 宏映射、综合或物理 sign-off。SpyGlass reports 和数据库
 保留在本机忽略目录，没有提交。
 
-## 1. 范围与结论
+## 1. 历史范围与结论（2026-11-30，v1.5）
 
 本报告覆盖 `ai_accel_top` 的公开 SpyGlass project `dv/spyglass/a8_static.prj`、
 双时钟实验路径 `dv/spyglass/cdc_dual_clock.prj` 以及补充 VC Formal 数据保持证明
@@ -61,7 +97,7 @@ Lint/CDC 的完整 RTL view 仍是当前 project 的 256-word/bank 行为 RAM �
 - Dual-Clock `cdc/cdc_verify`：**`Ac_conv01 = 0`、4/4 `Ac_conv04` PROVED、2/2 `Ac_cdc01a` PROVED、0 Failed**，2 条有界 `Ac_datahold01a` 由 VC Formal V-2023.12-SP2 **12/12 无界 `PROVEN` + 6/6 `COVERED`** 补充闭环；
 - Dual-Clock `rdc/rdc_verify_struct`：**0 Error、0 Warning**（保留 `report_all_reset_cross yes`，仅对两块无复位 FIFO 存储阵列设置精确 `reset_filter_path`）。
 
-## 2. 当前运行（2026-11-30 全面收敛）
+## 2. 历史运行（2026-11-30，v1.5）
 
 环境为 Rocky Linux 8.10、SpyGlass V-2023.12-SP1、VCS V-2023.12-SP1_Full64、VC Formal V-2023.12-SP2。
 Product Top 项目使用 `GuideWare/2023.12/block/rtl_handoff`、`VCS` 行为 RAM 与 `SPAD_WORDS_PER_BANK=256`
@@ -121,7 +157,7 @@ PATH=/opt/Synopsys/spyglass/V-2023.12-SP1/SPYGLASS_HOME/bin:$PATH bash ./run_spy
 
 RDC 的停滞记录来自 clean pushed SHA `ff1e3bb`；之后的零扩展修正没有改动 reset 路径。
 该次尝试不能算作 pass、fail 或 license error。完整结果、源版本边界和日志路径见
-[2026-10-20 验证记录](A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md)。
+[2026-10-20 验证记录](../archive/verification_history/A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md)。
 
 ## 4. 运行入口
 
@@ -132,7 +168,7 @@ cd dv/spyglass
 ./run_spyglass_a8.sh rdc
 ```
 
-以下是 2026-08-10 保存结果，仅作历史记录；应以第 2 节的 2026-11-29 重跑结果作为当前状态：
+以下是 2026-08-10 保存结果，仅作历史记录；当前状态见本文开头的 V1.7 一节：
 
 ## 5. 历史结果摘要（2026-08-10）
 
@@ -167,13 +203,13 @@ CDC 报告显示：
 `Ar_resetcross_matrix01` 也因 license/`rdc_adv_checker` 未运行。故报告只能写成
 “基础结构结果无 crossing，完整 CDC/RDC 尚未收口”。
 
-## 6. Closure 门槛
+## 6. V1.7 Closure 门槛
 
-1. 修复或正式 disposition P0/P1 lint 项；
-2. 统一 `aresetn` 的 reset release 策略，并重新跑 CDC/RDC；
-3. 在具备 `Advanced_CDC` 和 `rdc_adv_checker` 的环境重跑同一 project；
-4. 对剩余 warning 建立窄 waiver（rule、instance/path、理由、owner、日期）；
-5. 保存 lint/CDC/RDC summary、waiver 和版本/commit，确认 source list 一致。
+1. 修复或正式 disposition 剩余的 `AsyncResetOtherUse`，使 `run_spyglass_a8.sh lint` 退出码为 0；
+2. 按 V1.7 的 40 条豁免更新 `lint_disposition.csv`，补齐理由、owner 和复审日期；
+3. 在集成层验证 `aresetn` 同步释放契约；
+4. 如继续使用双时钟实验路径，在 V1.7 RTL 上重跑 `dual_cdc`、`dual_rdc` 与 VC Formal 数据保持证明；
+5. SRAM wrapper 确定后，用实际存储配置重跑 lint/CDC/RDC，并保存 summary、waiver 与 commit。
 
 在上述条件满足前，不能使用“lint 0 error，因此 CDC/RDC 通过”作为 sign-off 表述。
 

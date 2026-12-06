@@ -1,5 +1,15 @@
 # NMAForge SpyGlass lint 分类
 
+## 2026-12-04 V1.7 状态
+
+V1.7（commit `ac761b9a`）产品顶层 lint 为 0 Fatal、0 Error、**1 条上报 Warning**、40 条豁免、3 Info。
+`lint_baseline.json` 为 0，因此 `./run_spyglass_a8.sh lint` 退出码为 1。剩余项为
+`STARC05-1.3.1.3 AsyncResetOtherUse`，端点是 `rtl/compute/kv/ai_kv_cache_engine.v:163` 的 `source_word_r`，
+尚未修复或豁免。证据与边界见[静态分析报告](../../docs/verification/STATIC_ANALYSIS_REPORT.md)。
+
+以下各节是历史记录，计数（包括 2026-11-30 的 0 Warning / 21 Waived）只适用于各自日期的 RTL；
+`lint_disposition.csv` 同样停留在 v1.5 状态。
+
 ## 2026-11-30 Lint / CDC / RDC 全面收敛结案
 
 - **工具与分析边界**：SpyGlass V-2023.12-SP1、VCS V-2023.12-SP1_Full64、VC Formal V-2023.12-SP2；
@@ -314,7 +324,7 @@ smoke、20-case seeded top 均通过。剩余 warning 分类如下：
 setup 0 error/0 warning/9 infos；结构检查 0 error/1 `Reset_sync04` warning/37 infos，
 unsynchronized crossing 与 convergence 均为 0。RDC 在 clean pushed SHA `ff1e3bb`
 停于 `Ar_resetcross01` 约 3:49 后终止，没有 RDC 结果。完整记录见
-[`A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md`](../../docs/verification/A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md)。
+[`A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md`](../../docs/archive/verification_history/A10_DV_RUN_2026-10-20_CURRENT_SNAPSHOT_REFRESH.md)。
 
 ## 历史运行记录（2026-09-17）
 

@@ -1,7 +1,8 @@
 # NMAForge verification plan
 
-Status: 2026-10-28 · Product baseline: A10 / ABI v7.4 · Top:
-`rtl/top/ai_accel_top.v`
+Status: 2026-12-04 · Product baseline: V1.7, A10 / ABI v7.4 · Top:
+`rtl/top/ai_accel_top.v` · Configuration and dated tool results:
+[PRODUCT_BASELINE.md](../PRODUCT_BASELINE.md)
 
 This document defines the verification layers and acceptance rules. The
 [A10 RTM](A10_DV_RTM.md) owns current A10 workstream status and requirement
@@ -33,7 +34,23 @@ block/subsystem acceptance rows. Do not copy dated run logs into this plan.
 | Top | `ai_accel_top`, AXI-Lite software model, DDR model, command/completion path | Observable result/status/completion, reset/abort behavior, seeded workload |
 | Sign-off support | Formal, lint/CDC/RDC, LEC, DFT, synthesis, STA/PPA and board | Tool-specific constraints, reviewed warnings/residuals, reproducible artifacts |
 
-## Current status and next closure work
+## Current status and next closure work (V1.7)
+
+| Area | State | Open before closure |
+|---|---|---|
+| Top-level UVM platform | 24-run regression passes at the 512 KiB product configuration; all 25 functional groups are hit; 27 opcodes have a golden predictor and the three macro opcodes an orchestration check | DUT code coverage (FSM is the weakest metric), the functional groups below 100%, and golden skips outside the strict test |
+| Block UVM | Control, DMA, command-processor, Matrix, SFU and CNN/KV regressions recorded on V1.7 | The FP block suite has no recorded V1.7 run |
+| Lint / CDC / RDC | Structural product-top goals complete on V1.7 RTL | See the [static-analysis report](STATIC_ANALYSIS_REPORT.md) for the open item and limits |
+| VC Formal | Selected block properties proven on pre-V1.7 RTL | Rerun every harness whose RTL changed in the V1.7 merge (Matrix, dispatcher, SPAD arbiter, command processor) and the Matrix proofs that back the FSM coverage waivers |
+| Synthesis, STA, LEC, DFT, power | Not run on V1.7 RTL | Run the plan in [PRE_SYNTHESIS_DECISIONS.md](PRE_SYNTHESIS_DECISIONS.md) |
+
+Numbers and evidence locations are in the product baseline. A hit functional
+group or an opcode with a predictor is not coverage closure.
+
+## Historical status (2026-10-28 candidate)
+
+The rest of this section describes the RTL of that date and is kept for
+traceability. It is not the V1.7 status.
 
 **2026-10-28 exact-candidate status:** candidate
 `c0832e5c822de1a03f82751d5ff8f831d0addb98` passed detached clean-worktree
@@ -52,9 +69,9 @@ separately hits `ST_MAC→ST_A_REQ`; the two guard/invariant paths still lack
 formal unreachable proof. Partial Line WSTRB semantics, broad legal fault ×
 phase × engine × Abort/Reset crosses, and approved P0 error/reset contracts
 remain open. The 38-row RTM is still 23 PASS-SCOPED, 13 PARTIAL, 2 BLOCKED_SPEC;
-CL-DV-v1.0 remains on hold. See the [Execution RTM](COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md),
-[Readiness Report](COMPUTE_CLUSTER_DV_SIGNOFF_READINESS_2026-10-27.md), and
-[Compute Cluster testplan](COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).
+CL-DV-v1.0 remains on hold. See the [Execution RTM](../compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md),
+[Readiness Report](../compute_cluster/history/COMPUTE_CLUSTER_DV_SIGNOFF_READINESS_2026-10-27.md), and
+[Compute Cluster testplan](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md).
 
 The exact-candidate Matrix benchmark assumes one-cycle behavioral SPAD and
 250 MHz only for normalized GOPS arithmetic; it is not SRAM timing or PPA.
@@ -63,8 +80,8 @@ four-task queued execution remains 1,696→1,137 cycles (1.492×). The report do
 not claim direct TinyNPU speedup because workload and memory/timer boundaries
 are not matched.
 
-The 2026-10-21 [compute run record](COMPUTE_ENGINE_BLOCK_VALIDATION_2026-10-21.md)
-and [clean replay record](COMPUTE_CLUSTER_CLEAN_REPLAY_2026-10-26.md) remain
+The 2026-10-21 [compute run record](../archive/verification_history/COMPUTE_ENGINE_BLOCK_VALIDATION_2026-10-21.md)
+and [clean replay record](../compute_cluster/history/COMPUTE_CLUSTER_CLEAN_REPLAY_2026-10-26.md) remain
 historical evidence. The 86-descriptor Transformer is a fixed-weight functional
 test, not a pretrained-model accuracy comparison. Current RTL ASIC PPA remains
 unmeasured.
@@ -96,7 +113,9 @@ passed; it does not cover the full A10 workstream.
 | Command processor UVM | `make -C dv/block/command_processor/uvm regress` |
 | Control UVM | `make -C dv/block/control/sim uvm_regress` |
 | DMA UVM | `make -C dv/block/dma/sim uvm_regress` |
-| SpyGlass | `cd dv/spyglass && ./run_spyglass_a8.sh {lint|cdc|rdc|all}` |
+| Top-level UVM platform, DUT-only coverage | `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=<outside-tree-dir>` |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` |
+| SpyGlass | `cd dv/spyglass && ./run_spyglass_a8.sh {lint\|cdc\|rdc\|all\|dual_cdc\|dual_rdc}` |
 | VC Formal compute-cluster serial dispatch | `make -C dv/subsystem/tensor_datapath/formal run` |
 
 Use private PDK/SRAM inputs only from the approved EDA environment. Keep

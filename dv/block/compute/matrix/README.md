@@ -61,8 +61,10 @@ does not force internal states or unowned responses. The separate
 three-seed no-prefetch regression covers the compile-time fallback profile.
 Run logs: `/tmp/nmaforge_matrix_fsm_signoff_20261028/vc_formal.log`.
 
-The 8×8/16×16 block accepts complete A and B vectors at its local-buffer
-interface. It does not yet implement large-tile address generation, SPAD
-prefetch, bank arbitration, or descriptor integration. The 4×4 core remains
-the only matrix configuration in the current top command path. See the
-[upgrade roadmap and requirement trace](../../../../docs/verification/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md).
+The standalone `ai_tensor_matrix_array` block accepts complete A and B vectors
+at its local-buffer interface. Large-tile address generation, SPAD prefetch and
+descriptor integration are owned by `ai_tensor_matrix_core`, which the product
+top instantiates with the default `ARRAY_SIZE=16`. The 4×4 tile-major form is
+the operand data layout, not the physical array size; `ARRAY_SIZE=4/8` are
+block-level configurations. See the
+[upgrade roadmap and requirement trace](../../../../docs/compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md).

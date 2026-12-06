@@ -84,7 +84,8 @@ third-party assets, generated VCS/Vivado/SpyGlass/DC directories, waveforms,
 coverage databases, and signoff reports copied from private environments.
 When adding or moving RTL, update all applicable lists:
 `dv/subsystem/top_smoke/sim/ai_accel.f`, `dv/uvm/sim/ai_accel_uvm.f`,
-`dv/spyglass/a8_rtl.f`, and both FPGA `ai_accel_rtl.tcl` files.
+`dv/spyglass/a8_rtl.f`, both FPGA `ai_accel_rtl.tcl` files, and
+`filelists/*.f` (root-relative; see `filelists/README.md`).
 
 # Debug and Review Policy
 

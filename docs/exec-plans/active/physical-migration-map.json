@@ -10,6 +10,7 @@
     {"from":"uvm_verif","to":"dv/uvm","role":"shared UVM","action":"move","consumers":["UVM filelists","block UVM filelists","docs"],"validation":["all filelist entries resolve","Linux VCS rerun required"],"status":"completed"},
     {"from":"syn","role":"ASIC flow and private foundry overlay boundary","action":"retain_protected","reason":"existing DC entry paths and private PDK/SRAM variables require EDA validation before relocation","status":"completed"},
     {"from":"fpga","role":"Vivado and board flow","action":"retain_protected","reason":"tool-constrained Tcl hierarchy and external board collateral","status":"completed"},
-    {"from":"generated simulator and EDA caches","to":"runs/legacy","role":"generated artifacts","action":"retain_protected","reason":"preserved outside canonical source paths; runs is ignored and outputs are reproducible","status":"completed"}
+    {"from":"generated simulator and EDA caches","to":"runs/legacy","role":"generated artifacts","action":"retain_protected","reason":"preserved outside canonical source paths; runs is ignored and outputs are reproducible","status":"completed"},
+    {"from":"docs/verification/{A10_DV_RUN,A10_DV_CLEAN,A10_DV_SOURCE,A10_DV_BASELINE,COMPUTE_CLUSTER,COMPUTE_ENGINE,NMAFORGE_V}* dated records","to":"docs/archive/verification_history/","role":"historical verification evidence","action":"move","consumers":["RTM and documentation links"],"validation":["only link paths changed in moved files","python3 tools/verify_compute_cluster_rtm.py","documentation link scan"],"status":"completed"}
   ]
 }

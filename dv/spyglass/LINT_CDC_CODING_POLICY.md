@@ -5,8 +5,8 @@
 This policy covers the Product Top lint/CDC projects and the experimental dual-clock
 command-path CDC project using SpyGlass V-2023.12-SP1. The Product Top report uses
 `VCS` behavioral memory and the analysis-only `SPAD_WORDS_PER_BANK=256` override. It is
-not full-capacity SRAM signoff evidence. RDC is tracked separately and was not run for
-the Round 2 closure.
+not full-capacity SRAM signoff evidence. RDC is tracked separately in
+[RDC_STATUS_ZH.md](../../docs/verification/RDC_STATUS_ZH.md).
 
 ## Sequential coding
 
@@ -74,4 +74,4 @@ and Dual-Clock RDC warnings, and formally proved the dual-clock Gray and data-ho
 - Dual-Clock `rdc/rdc_verify_struct`: **0 Error, 0 Warning** (keeping `report_all_reset_cross yes`
   with exact `reset_filter_path` on `command_fifo.mem` and `completion_fifo.mem`).
 These results remain pre-layout / pre-signoff RTL evidence (`SPAD_WORDS_PER_BANK=256`, `VCS`
-behavioral RAM). See `docs/verification/NMAFORGE_V15_CDC_LINT_FINAL_CLOSURE.md` for full details.
+behavioral RAM). See `docs/archive/verification_history/NMAFORGE_V15_CDC_LINT_FINAL_CLOSURE.md` for full details.

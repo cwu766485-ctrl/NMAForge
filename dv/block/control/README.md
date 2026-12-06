@@ -91,7 +91,7 @@ assertions without attempts are UVM RAL internals. `ai_accel_regs` line/
 condition/toggle/branch is now 100.00%/85.09%/30.14%/98.51%; its earlier
 50.73%/60.53%/12.23%/25.25% numbers are superseded. Condition/branch outcomes
 and low toggle coverage still need review; this does not close all Control
-coverage or overall A10 sign-off. See [the exact run record](../../../docs/verification/A10_DV_RUN_2026-10-16.md).
+coverage or overall A10 sign-off. See [the exact run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-16.md).
 
 
 ### Descriptor-validator boundary test
