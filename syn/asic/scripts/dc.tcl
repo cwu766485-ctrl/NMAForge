@@ -10,7 +10,8 @@ set std_db  $::env(NMA_STD_DB_$corner)
 set sram_db $::env(NMA_SRAM_DB_$corner)
 file mkdir $out/reports $out/netlist $out/WORK
 
-set_app_var target_library [list $std_db]
+# NMA_STD_DB_<corner> may list several libraries (multi-Vt: SVT and LVT).
+set_app_var target_library $std_db
 set_app_var synthetic_library [list dw_foundation.sldb]
 set_app_var link_library [concat * $target_library $sram_db $synthetic_library]
 set_app_var search_path [concat $search_path $repo]
@@ -83,6 +84,10 @@ if {$::env(NMA_STAGE) eq "elab"} { exit 0 }
 source $::env(NMA_SDC)
 set_max_fanout 32 [current_design]
 set_fix_multiple_port_nets -all -buffer_constants
+# With multi-Vt libraries, recover leakage on paths that do not need LVT.
+if {[llength $std_db] > 1} {
+    if {[catch {set_max_leakage_power 0} msg]} { puts "NMA_WARN leakage constraint: $msg" }
+}
 group_path -name REG2REG -from [all_registers -clock_pins] -to [all_registers -data_pins]
 group_path -name IN  -from [remove_from_collection [all_inputs] [get_ports $::env(NMA_CLK)]]
 group_path -name OUT -to [all_outputs]

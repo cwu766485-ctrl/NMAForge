@@ -1,5 +1,49 @@
 # Project update log
 
+## 400 MHz (2.5 ns) pre-layout setup closure, research branch — 2026-12-06
+
+Branch `research/nmaforge-v1.7.1-400mhz` (not merged). ASIC configuration
+(`ENABLE_CNM=0`), TSMC28 HPC+ 7T, DC V-2023.12-SP1 compiled at the
+ssg 0.81 V −40 °C corner with SVT plus LVT libraries (`NMA_VT=MVT`); PT
+V-2023.12-SP2 at five corners. Ideal clock, zero wire load, 0.15 ns setup
+uncertainty, I/O delay 30 % of the period. No false paths, multicycle paths
+or disabled timing were added. Pre-layout evidence only, not signoff.
+
+RTL changes:
+
+- `ai_mixed_precision_dot_fp32_core`: product register before the FP32
+  accumulator; the result write waits until the last product has been accumulated.
+- `ai_tensor_sfu_core`: GELU, SiLU and normalization results are registered
+  for one cycle before they are written back.
+- `syn/asic`: optional multi-Vt target library and leakage constraint.
+
+| Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+|---|---:|---:|---:|---:|---:|
+| Setup WNS (ns) | +0.000 | +0.076 | +0.480 | +0.595 | +0.569 |
+| Setup violations | 0 | 0 | 0 | 0 | 0 |
+
+- Area 1,717,093 µm² (standard cells 396,016; +1.2 % compared with the 4 ns run).
+  About 26 % of the leaf cells are LVT. Design-rule (DRC) violations: 0.
+- Vectorless power 81.8 mW at the DC corner (4 ns run: 51.1 mW). Leakage
+  at a hot corner has not been analysed.
+- Hold: register-to-register hold fails at 2 endpoints, worst −0.06 ns. The large hold totals
+  come from asynchronous-reset removal checks with an ideal clock and an
+  ideal reset (the 4 ns run fails the same check). They are left for
+  clock-tree synthesis and the reset tree.
+- Untested setup endpoints: 3,554, the same as the 4 ns run.
+
+Verification after the RTL changes, all PASS: FP `make run`, dot-core,
+dot-core-random, dot-core-parity-max and dot-uvm-regress tests (220/220);
+SFU random-latency, stream-equiv and act-modes regressions; `make ai_smoke`;
+`make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`. SpyGlass lint
+(`dv/spyglass/run_spyglass_a8.sh lint`, lint/lint_rtl): 0 fatals, 0 errors,
+0 warnings reported (40 waived warnings, 3 infos); the baseline gate passes with 0 increases.
+
+Commands, from the worktree:
+`NMA_VT=MVT NMA_PERIOD_NS=2.5 NMA_DC_CORNER=SSM40 bash syn/asic/run.sh compile r7_top_2p5ns_mvt`,
+then `... run.sh sta r7_top_2p5ns_mvt` and
+`python3 syn/asic/scripts/summarize.py syn/out/r7_top_2p5ns_mvt`.
+
 ## Timing changes toward 250 MHz, step 1 — 2026-12-05
 
 Pre-layout STA of the 5 ns full top (DC at ssg 125C) showed every module about 0.8 ns short at

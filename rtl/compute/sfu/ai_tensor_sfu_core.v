@@ -463,6 +463,25 @@ module ai_tensor_sfu_core #(
         .gelu_q8_8_value(gelu_output), .silu_q8_8_value(silu_output)
     );
 
+    // GELU/SiLU (64-bit product, divide by a constant) and the normalization
+    // multiply are registered before output_word_r. ST_VEC_POST spends one
+    // settle cycle when it produces an output word (400 MHz).
+    reg [31:0] gelu_post_r, silu_post_r, norm_post_r;
+    reg post_ready_r;
+    wire post_needs_wait = !(is_normalization && !rms_normalize_phase_r);
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            gelu_post_r <= 32'd0; silu_post_r <= 32'd0; norm_post_r <= 32'd0;
+            post_ready_r <= 1'b0;
+        end else begin
+            gelu_post_r <= gelu_piecewise_output;
+            silu_post_r <= silu_piecewise_output;
+            norm_post_r <= normalization_output;
+            post_ready_r <= (state_r == ST_VEC_POST) && post_needs_wait &&
+                            !post_ready_r;
+        end
+    end
+
     always @(*) begin
         spad_valid=1'b0; spad_write=1'b0; spad_addr=0; spad_wdata=output_word_r;
         if (s_busy) begin
@@ -825,7 +844,7 @@ module ai_tensor_sfu_core #(
                         (x_r*(x_r+32'sd768));
                     state_r<=ST_VEC_POST;
                 end
-                ST_VEC_POST: begin
+                ST_VEC_POST: if (!post_needs_wait || post_ready_r) begin
                     if (is_normalization) begin
                         if (!rms_normalize_phase_r) begin
                             sum_sq_r<=sum_sq_r+vector_product_r;
@@ -837,13 +856,12 @@ module ai_tensor_sfu_core #(
                                         ST_LN_VAR_REQ : ST_RMS_SUM_REQ;
                             end
                         end else begin
-                            output_word_r <= normalization_output;
+                            output_word_r <= norm_post_r;
                             state_r<=ST_VEC_WRITE;
                         end
                     end else begin
                         output_word_r <= (op_r == OP_GELU_Q8_8) ?
-                                         gelu_piecewise_output :
-                                         silu_piecewise_output;
+                                         gelu_post_r : silu_post_r;
                         state_r<=ST_VEC_WRITE;
                     end
                 end

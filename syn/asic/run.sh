@@ -55,7 +55,7 @@ fi
     echo "commit=$(git -C "$NMA_REPO" rev-parse HEAD)"
     echo "rtl_dirty=$(git -C "$NMA_REPO" status --porcelain -- rtl | grep -cE '\.(v|sv|svh)$' || true)"
     echo "rtl_sha256=$(cd "$NMA_REPO" && cat $(sed -n 's#^\.\./\.\./##p' dv/spyglass/a8_rtl.f) syn/asic/rtl/ai_*_asic.v | sha256sum | cut -d' ' -f1)"
-    echo "stage=$NMA_STAGE top=$NMA_TOP params=$NMA_PARAMS period_ns=$NMA_PERIOD_NS corner=$NMA_DC_CORNER compile_opts=$NMA_COMPILE_OPTS"
+    echo "stage=$NMA_STAGE top=$NMA_TOP params=$NMA_PARAMS period_ns=$NMA_PERIOD_NS corner=$NMA_DC_CORNER vt=${NMA_VT:-SVT} compile_opts=$NMA_COMPILE_OPTS"
     echo "tool=$(readlink -f "$(command -v dc_shell)" | grep -oE '[A-Z]-20[0-9.]+(-SP[0-9]+)?' | head -1)"
     echo "started=$(date -u +%FT%TZ)"
 } > manifest.txt
