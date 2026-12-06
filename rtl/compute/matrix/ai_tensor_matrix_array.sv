@@ -45,7 +45,11 @@ module ai_tensor_matrix_array #(
     // one B value per PE rather than the GEMM column-broadcast vector. This
     // second view shares the same multipliers and accumulator bank.
     reg [ARRAY_SIZE*ARRAY_SIZE*8-1:0] operand_b_matrix_buffer [0:1];
-    reg signed [63:0] accumulator [0:RESULT_COUNT-1];
+    // Accumulators are cleared for every output tile, so one accumulator sees at
+    // most 65535 K words * 4 lanes of |product| <= 2^14, i.e. |sum| < 2^32.
+    // 40 bits leave a factor of 128 of margin; readers get the 64-bit extension.
+    localparam integer ACC_WIDTH = 40;
+    reg signed [ACC_WIDTH-1:0] accumulator [0:RESULT_COUNT-1];
     wire signed [15:0] product [0:RESULT_COUNT-1];
     integer index;
 
@@ -67,7 +71,9 @@ module ai_tensor_matrix_array #(
             end
         end
         for (acc_index = 0; acc_index < RESULT_COUNT; acc_index = acc_index + 1) begin : g_accumulator_export
-            assign accumulator_vector[acc_index*64 +: 64] = accumulator[acc_index];
+            assign accumulator_vector[acc_index*64 +: 64] =
+                {{(64-ACC_WIDTH){accumulator[acc_index][ACC_WIDTH-1]}},
+                 accumulator[acc_index]};
         end
     endgenerate
 
@@ -82,7 +88,7 @@ module ai_tensor_matrix_array #(
             operand_b_matrix_buffer[1] <=
                 {ARRAY_SIZE*ARRAY_SIZE*8{1'b0}};
             for (index = 0; index < RESULT_COUNT; index = index + 1)
-                accumulator[index] <= 64'sd0;
+                accumulator[index] <= {ACC_WIDTH{1'b0}};
         end else begin
             if (buffer_write_valid) begin
                 operand_a_buffer[buffer_write_bank] <= buffer_write_a;
@@ -93,11 +99,11 @@ module ai_tensor_matrix_array #(
 
             if (clear_accumulators) begin
                 for (index = 0; index < RESULT_COUNT; index = index + 1)
-                    accumulator[index] <= 64'sd0;
+                    accumulator[index] <= {ACC_WIDTH{1'b0}};
             end else if (mac_enable) begin
                 for (index = 0; index < RESULT_COUNT; index = index + 1)
                     accumulator[index] <= accumulator[index] +
-                        {{48{product[index][15]}}, product[index]};
+                        {{(ACC_WIDTH-16){product[index][15]}}, product[index]};
             end
         end
     end
@@ -108,7 +114,8 @@ module ai_tensor_matrix_array #(
     always @* begin
         selected_accumulator = 64'sd0;
         if (result_index < RESULT_COUNT)
-            selected_accumulator = accumulator[result_index];
+            selected_accumulator = {{(64-ACC_WIDTH){accumulator[result_index][ACC_WIDTH-1]}},
+                                    accumulator[result_index]};
 
         biased_value = selected_accumulator +
                        {{32{result_bias[31]}}, result_bias};

@@ -18,7 +18,7 @@ verification roles:
 
 ## Latest write-response slot result (2026-10-18)
 
-`dma_store_four_booo_test` holds all four write responses pending, then returns IDs newest-first (`11,10,9,8`) after accepting `8,9,10,11`. The scoreboard checks all 32 DDR words and confirms the response window drains. The focused test, all 17 DMA UVM tests, URG merge, and top `ai_smoke` passed on Rocky 8.10 / VCS+URG `V-2023.12-SP1_Full64`; per-test UVM warning/error/fatal was `0/0/0`. URG gives `ai_dma_write_response_tracker` 100% line and branch coverage, while condition coverage remains 66.67%; reachable burst-planner edge cases and broader V3 closure remain open. Artifacts are local under `/tmp/nmaforge_a10_dma_write4_3014be4_20261018/`. See the [A10 run record](../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-dma-four-write-id-slot-coverage-increment).
+`dma_store_four_booo_test` holds all four write responses pending, then returns IDs newest-first (`11,10,9,8`) after accepting `8,9,10,11`. The scoreboard checks all 32 DDR words and confirms the response window drains. The focused test, all 17 DMA UVM tests, URG merge, and top `ai_smoke` passed on Rocky 8.10 / VCS+URG `V-2023.12-SP1_Full64`; per-test UVM warning/error/fatal was `0/0/0`. URG gives `ai_dma_write_response_tracker` 100% line and branch coverage, while condition coverage remains 66.67%; reachable burst-planner edge cases and broader V3 closure remain open. Artifacts are local under `/tmp/nmaforge_a10_dma_write4_3014be4_20261018/`. See the [A10 run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-dma-four-write-id-slot-coverage-increment).
 
 ## Test matrix
 
@@ -91,7 +91,7 @@ DUT-only `ai_axi128_dma` line/condition/toggle/FSM/branch coverage was
 `93.48/71.04/36.69/53.57/86.92%`. These values are specific to the cited
 RTL revision and are not a signoff claim. The exact log and assertion
 disposition are recorded in
-[`A10_DV_RUN_2026-10-18_MAIN452.md`](../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md).
+[`A10_DV_RUN_2026-10-18_MAIN452.md`](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md).
 
 ## Exact-main planner-edge result (2026-10-18)
 
@@ -108,4 +108,4 @@ same 19-test suite, URG merge, and smoke were replayed at pushed SHA
 `0/0/0`, random stress scored 20/20, and top `ai_smoke` printed `TEST PASS`.
 This remains a directed slice, not complete DMA coverage or V3/A10/V5 closure.
 Exact commands, assertion disposition, and coverage metrics are in the
-[A10 run record](../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-exact-main-dma-planner-edge-replay-at-264230a).
+[A10 run record](../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-exact-main-dma-planner-edge-replay-at-264230a).

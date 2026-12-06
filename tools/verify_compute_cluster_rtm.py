@@ -115,7 +115,7 @@ def main() -> int:
         "rtm",
         nargs="?",
         type=Path,
-        default=Path("docs/verification/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md"),
+        default=Path("docs/compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md"),
     )
     args = parser.parse_args()
     return 1 if validate(args.rtm) else 0

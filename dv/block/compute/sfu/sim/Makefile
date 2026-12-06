@@ -22,6 +22,7 @@ compile: vectors
 		../../../../../rtl/compute/common/ai_unsigned_divider.v \
 		../../../../../rtl/compute/common/ai_integer_sqrt.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_math.v \
+		../../../../../rtl/memory/ai_sram_1rw.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_stream.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_core.v \
 		../tb/tb_ai_tensor_sfu_random.sv \
@@ -65,6 +66,7 @@ stream-equiv-compile:
 		../../../../../rtl/compute/common/ai_unsigned_divider.v \
 		../../../../../rtl/compute/common/ai_integer_sqrt.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_math.v \
+		../../../../../rtl/memory/ai_sram_1rw.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_stream.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_core.v \
 		../tb/tb_sfu_stream_equiv.sv -o $(EQUIV_OUT)/simv -l $(EQUIV_OUT)/compile.log
@@ -89,6 +91,7 @@ act-modes-regress:
 		../../../../../rtl/compute/common/ai_unsigned_divider.v \
 		../../../../../rtl/compute/common/ai_integer_sqrt.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_math.v \
+		../../../../../rtl/memory/ai_sram_1rw.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_stream.v \
 		../../../../../rtl/compute/sfu/ai_tensor_sfu_core.v \
 		../tb/tb_sfu_stream_equiv.sv ../tb/tb_sfu_act_modes.sv \

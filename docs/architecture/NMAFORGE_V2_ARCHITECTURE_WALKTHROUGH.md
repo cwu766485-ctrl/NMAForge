@@ -121,7 +121,7 @@ From `dv/subsystem/top_smoke/sim`, run `make ai_smoke` with the VCS environment
 configured. The fixed replay recorded for this baseline used VCS
 `V-2023.12-SP1_Full64`, seed `20261106`, and passed normal completion, INT8
 GEMM, `0x52`, and `0x53` smoke cases. Exact invocation and run ID are in the
-[DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Trained CNN
 

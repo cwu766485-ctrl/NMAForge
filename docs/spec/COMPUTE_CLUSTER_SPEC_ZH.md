@@ -6,7 +6,7 @@
 > **基线**：从 NMAForge main commit 6742e227c1f52b5266ea19e034b17f33c583b813 延伸，A10 / ABI v7.4\
 > **设计模块**：rtl/top/fabric/compute/ai_accel_compute_cluster.v\
 > **目的**：约束 Compute Cluster 的功能、时序、对外端口和异常处理，作为 UVM Testplan / Scoreboard / Coverage / SVA 的需求来源。
-> **对应 Testplan**：[COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md](../verification/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)。
+> **对应 Testplan**：[COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)。
 > **Freeze**：v1.1 冻结 REQ-CL-001～028 与 REQ-PC-001～010；v1.2 冻结外部 AXI reset/fabric epoch 边界；v1.3 冻结 SFU 数值合同；v1.4 冻结七类 Engine 的 4-bit Error ABI、同拍错误优先级和可见写回前缀规则；v1.5 冻结 Matrix Line full-strobe/alignment/fallback/protection 合同；v1.6 冻结 Scalar INT8 有符号累加、算术移位、激活和饱和顺序；v1.7 冻结 KV 字节步长对齐、地址溢出拒绝及错误码；v1.8 明确硬件 busy 时软件可推进 CPLQ_HEAD 消费已发布完成项，并解除满队列停顿。未完成的 Engine × Fault × Phase 覆盖仍是验证缺口，不因写入规格而视为通过；接口或可观察行为变化必须升版。
 
 ## 0. 规范用语及适用范围
@@ -181,7 +181,7 @@ Matrix/CNM 同时运行时，回归须分别检查 accepted read response 的 ow
 | core_cycle_count / core_element_count | 32 各 | 任务统计 |
 | matrix_perf_mac_active / matrix_perf_banked_wait | 1 各 | Matrix 的活动/等待观测 |
 
-VCS Matrix controller 另保留每任务 FSM state-cycle、Arbiter stall、响应等待和写回等待计数，供 benchmark 逐任务读取；这些诊断计数不增加软件 CSR 或 descriptor ABI。接受范围和基准结果见[Compute Cluster 升级路线](../verification/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
+VCS Matrix controller 另保留每任务 FSM state-cycle、Arbiter stall、响应等待和写回等待计数，供 benchmark 逐任务读取；这些诊断计数不增加软件 CSR 或 descriptor ABI。接受范围和基准结果见[Compute Cluster 升级路线](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
 
 **[AS-IS]** 完成属性 MUX 的选择优先级：
 
@@ -333,7 +333,7 @@ SPAD 普通写入以 `spad_valid && spad_ready` 为接受；Matrix line 写以�
 | CL-017~019 | 错误/恢复 | Error × State × Recovery，已提交前缀与无幽灵写 | engine × fault_kind × phase |
 | Numeric | 算子数值 | Scalar/CNM/Matrix/SFU/Conv/KV/FP 独立 Golden 与结果 Memory Image | engine × opcode × numeric_class |
 
-**验证状态更新（2026-10-27）**：真实 top 七引擎 UVM、Matrix depth-4 block、prefetch fallback、checker-sensitivity campaign 和 clean-SHA replay 已有运行证据；这不等于所有冻结 Requirement 已关闭。按 **Sequence → Monitor/Scoreboard/SVA → Coverpoint → Test Log** 的逐项结果、OPEN 依赖、精确 SHA 和运行记录见[2026-10-27 S1/S2 签核候选报告](../verification/COMPUTE_CLUSTER_S1_S2_SIGNOFF_CANDIDATE_2026-10-27.md)及[Compute Cluster UVM Testplan](../verification/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)。SPEC 中仍标记 OPEN/BLOCKED 的条款保持未关闭状态。
+**验证状态更新（2026-10-27）**：真实 top 七引擎 UVM、Matrix depth-4 block、prefetch fallback、checker-sensitivity campaign 和 clean-SHA replay 已有运行证据；这不等于所有冻结 Requirement 已关闭。按 **Sequence → Monitor/Scoreboard/SVA → Coverpoint → Test Log** 的逐项结果、OPEN 依赖、精确 SHA 和运行记录见[2026-10-27 S1/S2 签核候选报告](../compute_cluster/history/COMPUTE_CLUSTER_S1_S2_SIGNOFF_CANDIDATE_2026-10-27.md)及[Compute Cluster UVM Testplan](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)。SPEC 中仍标记 OPEN/BLOCKED 的条款保持未关闭状态。
 
 ### 5.1 推荐验证平台边界
 
@@ -448,4 +448,4 @@ Functional Coverage / SVA / URG
 | REQ-PC-009 | **Abort/Drain**：abort 后不再派发未接受的新 descriptor；所有已派发任务均收到 abort，已接受 SPAD 请求/响应按 owner 收尾；任务以 `ERR_ABORT` 或更早已发生的 Engine error 形成一次完成，按 CMDQ 顺序退休。调度器在所有 Engine 和完成项排空前不得报告 idle；未派发的 CMDQ descriptor 留给软件。 | 多 Engine active 时 abort；检查停止新 launch、SPAD owner 无泄漏、完成 FIFO 保序、idle/drain 和随后可恢复运行。 |
 | REQ-PC-010 | **Reset 与恢复**：reset 清除 Engine 活动槽、结果 FIFO、SPAD owner pipeline 和未发布 completion；复位后旧 Done/响应不得污染新 task。若 AXI 外部读/写已接受，必须协调复位加速器与 owning fabric，fabric 丢弃旧 epoch R/B；accelerator-only reset 仅可在 DMA/AXI 通道空闲或已完成显式排空/隔离后执行。 | UVM 在已接受 AR 且 R 延迟时协调复位，检查 fabric read queue/active/RVALID 清空，并在 8 周期安静窗口检查无旧 R、新 AR；再检查 SPAD sentinel 未变及 reset 后新事务恢复。该测试不代表 B 通道或任意外部 fabric 实现的独立证明。 |
 
-**v1.1/v1.2/v1.3/v1.4/v1.5/v1.6/v1.7/v1.8 Freeze Record**：v1.1 冻结 REQ-CL-001～028、REQ-PC-001～010、合法并行任务合同、SPAD owner 及按序 completion 行为；v1.2 冻结外部 AXI reset/fabric epoch 边界；v1.3 冻结 SFU 数值整数公式和约定输入域；v1.4 冻结 Compute Engine Error ABI、同周期优先级和可见写回前缀；v1.5 冻结 Matrix Line full-strobe/alignment/fallback/protection 合同；v1.6 冻结 Scalar INT8 packed Dot 与 post-processing 合同；v1.7 冻结 KV 地址/步长合同；v1.8 明确 busy 时 CPLQ_HEAD 消费推进。SPEC 冻结不等于 UVM、coverage 或最终 Sign-off 已完成。现有 verification evidence 与未闭合项见 [Compute Cluster Testplan](../verification/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)、[Execution RTM](../verification/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md) 和 [Verification Matrix](../../dv/VERIFICATION_MATRIX.md)。
+**v1.1/v1.2/v1.3/v1.4/v1.5/v1.6/v1.7/v1.8 Freeze Record**：v1.1 冻结 REQ-CL-001～028、REQ-PC-001～010、合法并行任务合同、SPAD owner 及按序 completion 行为；v1.2 冻结外部 AXI reset/fabric epoch 边界；v1.3 冻结 SFU 数值整数公式和约定输入域；v1.4 冻结 Compute Engine Error ABI、同周期优先级和可见写回前缀；v1.5 冻结 Matrix Line full-strobe/alignment/fallback/protection 合同；v1.6 冻结 Scalar INT8 packed Dot 与 post-processing 合同；v1.7 冻结 KV 地址/步长合同；v1.8 明确 busy 时 CPLQ_HEAD 消费推进。SPEC 冻结不等于 UVM、coverage 或最终 Sign-off 已完成。现有 verification evidence 与未闭合项见 [Compute Cluster Testplan](../compute_cluster/COMPUTE_CLUSTER_UVM_TESTPLAN_ZH.md)、[Execution RTM](../compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md) 和 [Verification Matrix](../../dv/VERIFICATION_MATRIX.md)。

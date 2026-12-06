@@ -1,64 +1,92 @@
-# NMAForge reusable UVM infrastructure
+# NMAForge top-level UVM platform
 
-`dv/uvm/` owns reusable UVM transaction types, AXI agents, interfaces and
-the original top-level ABI smoke bring-up for the A8 AXI-Lite/128-bit-AXI4
-NMAForge accelerator. `dv/` owns the active block/subsystem verification
-tree and reuses these common protocol assets where appropriate.
+`dv/uvm/` owns the top-level UVM environment for `rtl/top/ai_accel_top.v` and
+the AXI agents, transaction types and interfaces that other suites reuse.
+Block-level environments live in [`dv/block/`](../block/README.md).
+
+The product configuration and the latest dated regression and coverage results
+are in the [product baseline](../../docs/PRODUCT_BASELINE.md). This file
+describes the structure and how to run it.
 
 ## Directory ownership
 
-| Directory | What belongs here | Current status |
-|---|---|---|
-| `agent/` | Reusable UVM transaction types plus AXI4-Lite active and AXI4 passive agents | One class per `.svh`; package files only assemble namespaces |
-| `agent/items/` | `descriptor`、`completion`、AXI-Lite、AXI4 transaction objects | Implemented baseline |
-| `agent/interfaces/` | Synthesizable SystemVerilog bus interfaces used by agent virtual interfaces | Implemented |
-| `env/` | Environment composition, protocol scoreboard, coverage and reference-model adapter | One class per `.svh`; implemented baseline |
-| `tests/` | `base/`、`sequences/`、`smoke/` and later `block/` tests | Version ABI smoke implemented |
-| `tb/` | DUT + behavioural DDR integration only; no checking policy | Implemented |
-| `formal/` | VC Formal harnesses, assumptions, properties and proof logs | Property template only; not proven |
-| `sim/` | VCS file list and build entry points | Version smoke passed in the Linux/VCS environment |
+| Directory | Contents |
+|---|---|
+| `agent/` | AXI4-Lite active agent, AXI4 agent (passive monitor plus reactive slave driver), interfaces and transaction items |
+| `env/` | Environment, virtual sequencer and reset/fault agent |
+| `env/model/` | Descriptor predictor, DMA predictor, reference model and golden-model registry |
+| `env/scoreboard/` | Protocol and compute-cluster scoreboards, AXI4 and write ledgers, fault oracle, IRQ checker |
+| `env/monitor/` | Compute-cluster monitor and semantic event translator |
+| `env/coverage/` | AXI-Lite, AXI4, compute-cluster, system-stress, mixed-precision and platform covergroups |
+| `env/ral/` | Register model and AXI-Lite adapter |
+| `tests/` | `base/`, `smoke/`, `e2e/` tests and their `sequences/` |
+| `tb/` | Top-level testbench and the whitebox bind that feeds the compute monitor |
+| `formal/` | Property template only; see [`formal/README.md`](formal/README.md) |
+| `sim/` | VCS file list, Makefile, DUT coverage hierarchy and coverage exclusions |
 
-## Current testbench wiring
+Package files (`*_pkg.sv`) include their `.svh` classes in dependency order. Do
+not compile the `.svh` files individually.
+
+## Environment
 
 ```text
-ai_version_smoke_test
-  -> ai_version_smoke_seq
-  -> active ai_axil_agent
-  -> rtl/top/ai_accel_top.v
-  -> passive ai_axi4_agent -> scoreboard / functional coverage
-  -> axi_memory_model (same 128-bit DDR behavioural slave used by smoke)
+tests / virtual sequencer
+  ├─ active AXI-Lite agent ──────► ai_accel_top ◄── whitebox bind ── compute monitor
+  ├─ reset/fault agent ──────────►      │
+  └─ AXI4 agent (monitor + reactive slave, DDR image)
+                                        │
+monitors ─► descriptor predictor ─► golden-model registry ─► compute-cluster scoreboard
+         ├► DMA predictor           (expected SPAD image, completion result, write ledger)
+         ├► AXI4 ledger, fault oracle, IRQ checker
+         └► semantic event translator ─► platform coverage
 ```
 
-The AXI-Lite agent is active because software drives the accelerator register
-file.  The AXI4 agent is passive because the accelerator itself is the AXI4
-master; the behavioural DDR model supplies responses.  This preserves the
-actual A8 ownership model: `ai_command_processor` schedules, `ai_axi128_dma`
-owns data movement, and `ai_spad_arbiter` owns scratchpad arbitration.
+- The descriptor predictor decodes the 64-byte ABI v7.4 descriptor from the
+  AXI4 read channel and compares every field with the DUT launch.
+- The golden-model registry predicts full tensor outputs for 26 opcodes. The
+  DMA predictor covers queued DMA `0x60`, and the scoreboard checks the child
+  sequence of the three macro opcodes `0x40`–`0x42`. That is 30 opcodes in total.
+- `strict_golden_mode` turns an opcode without a supported prediction into an
+  error. Only `ai_crv_system_test` and `ai_v17_matrix_sfu_qdma_e2e_test` set it;
+  in other tests such a command is counted in `golden_skips`.
 
-Package files are intentionally small compilation/namespace containers.  For
-example, `ai_accel_uvm_types_pkg.sv` includes one source file for each item;
-the same pattern is used by AXI-Lite/AXI4 agents, environment and tests.  Do
-not compile the `.svh` files individually: VCS compiles the package file, which
-then includes its owned classes in a defined dependency order.
+## SPAD geometry
 
-## Run on the Linux/VCS EDA environment
+`SPAD_KIB` selects the DUT and testbench geometry. The default is `512`, the
+product configuration. `128` and `256` are supported alternatives:
 
 ```bash
-cd <repo>/dv/uvm/sim
-make uvm_compile
-make uvm_smoke
+make -C dv/uvm/sim uvm_smoke               # 512 KiB, product default
+make -C dv/uvm/sim uvm_smoke SPAD_KIB=128  # parameterized alternative
 ```
 
-The default `ai_version_smoke_test` passed in the Linux/VCS environment. The
-active UVM work is now under `dv/block/`: DMA has 11 passing directed/random
-tests and AXI-Lite control has six passing tests. See `dv/VERIFICATION_MATRIX.md`
-for the current evidence boundary.
+## Run targets
 
-## Next additions, in order
+Run from the repository root in the Linux/VCS environment. The test targets check
+that UVM warning, error and fatal counts are zero.
 
-1. Block-level `ai_axi128_dma` environment: AXI4 slave responder plus SPAD BFM;
-2. DMA 1D/2D/gather, 4 KiB, abort and four-outstanding block sequences;
-3. `ai_spad_arbiter` and command/queue/completion subsystem environments;
-4. AXI-Lite RAL, reset/error/IRQ tests at top level;
-5. active/error-injection AXI4 memory responder with RID/RLAST/BID scoreboarding;
-6. CNM/matrix/SFU golden-model adapters, Transformer chain, coverage and formal closure.
+| Target | Purpose |
+|---|---|
+| `make -C dv/uvm/sim uvm_smoke` | Version/ABI register smoke |
+| `make -C dv/uvm/sim uvm_ral_sanity` | RAL hardware-reset and bit-bash checks |
+| `make -C dv/uvm/sim uvm_p0_vseq_reactive` | Out-of-order DMA responses, DECERR and IRQ |
+| `make -C dv/uvm/sim uvm_p1_system_stress` | Queue wrap, completion-queue full, DMA boundaries, fault × recovery |
+| `make -C dv/uvm/sim uvm_crv_system` | Constrained-random workload graphs with strict golden checks |
+| `make -C dv/uvm/sim uvm_run UVM_TEST=ai_v17_matrix_sfu_qdma_e2e_test` | Matrix, SFU, CNN, queued DMA and macro end-to-end, strict golden |
+| `make -C dv/uvm/sim uvm_mixed_precision_ddr_e2e` | Mixed INT8/BF16/FP16 workload from external DDR |
+| `make -C dv/uvm/sim uvm_external_macro_ddr_e2e` | Macro descriptor lists fetched from external DDR |
+| `make -C dv/uvm/sim uvm_compute_cluster_regress` | Multi-seed compute-cluster regression on the real top |
+| `make -C dv/uvm/sim uvm_compute_cluster_mutation` | Checker-sensitivity (DUT mutation) campaign |
+| `make -C dv/uvm/sim uvm_xprop` | Constrained-random test with `-xprop=tmerge` |
+| `make -C dv/uvm/sim uvm_p2_dut_cov_regress P2_DUT_COV_OUT=<dir>` | 24-run regression with merged DUT-only code coverage and functional coverage |
+
+`uvm_p2_dut_cov_regress` fails if a functional group is never hit. It does not
+apply a percentage threshold, so a pass is **not** coverage closure.
+
+## Open items
+
+- DUT code coverage and several functional groups are below target.
+- `ai_compute_cluster_e2e_test` still reports golden skips.
+- `sim/dut_cov_waivers.el` excludes three Matrix FSM items on the strength of
+  formal proofs made before the V1.7 Matrix changes. Rerun those proofs before
+  using the exclusions for closure.

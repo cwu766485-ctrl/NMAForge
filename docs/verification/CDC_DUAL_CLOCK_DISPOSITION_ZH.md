@@ -7,13 +7,32 @@
 `ai_accel_dual_clock_command_path.v`。当前产品顶层 `ai_accel_top` 仍为单
 `aclk` 域；本文不构成产品 CDC/RDC sign-off。
 
+### 最近一次结果（2026-11-30，v1.5 RTL）
+
+工具为 SpyGlass V-2023.12-SP1 与 VC Formal V-2023.12-SP2，逐项处置见
+[`cdc_disposition.csv`](../../dv/spyglass/cdc_disposition.csv)。
+
+| Flow | 结果 |
+|---|---|
+| `cdc/cdc_verify_struct` | 0 error，`Ac_conv01=0`，仍有 4 条 `Ac_conv04` warning（结构模式不执行 Gray 编码检查） |
+| `cdc/cdc_verify` | 4/4 `Ac_conv04` 与 2/2 `Ac_cdc01a` PROVED；2 条 `Ac_datahold01a` 仅有界无反例 |
+| VC Formal 数据保持 | 12/12 PROVEN、6/6 COVERED，补充上述 2 条有界结果 |
+| `rdc/rdc_verify_struct` | 0 error、0 warning、84 info |
+
+**V1.7 上未重跑。** `rtl/control/cdc/` 自该次运行后没有变化，但同一 filelist 中的 descriptor validator 和
+command processor 已变化，引用为 V1.7 证据前需要重跑 `dual_cdc` 与 `dual_rdc`。
+
+### 历史结果（2026-09-29）
+
+下面的 7 条 warning 及逐条表格对应当时的 RTL 和约束，已被上表取代。SVA 与复位要求仍然有效。
+
 2026-09-29 的 `dual_cdc` SpyGlass structural run 结果是 **0 fatal、0 error、
 7 warning、0 unsynchronized crossing**。这 7 条全部来自标准 Gray-pointer
 async FIFO 的结构检查，未使用 waiver。每项都由 `ai_async_fifo_sva.sv` 的
 bound SVA 和 CDC block 回归约束；若 SVA 或 runtime test 失败，应按 RTL 缺陷
 处理，而不能关闭规则。
 
-## 逐条 disposition
+## 历史逐条 disposition（2026-09-29）
 
 | SpyGlass rule / 数量 | 位置 | 根因与 disposition | 对应可执行 SVA |
 |---|---|---|---|
@@ -38,5 +57,5 @@ cd ../../../spyglass && ./run_spyglass_a8.sh dual_cdc
 ```
 
 接受标准：VCS/UVM 无 assertion、UVM error 或 fatal；SpyGlass `unsynchronized
-crossings=0`，且上述 7 条必须与本表逐条相符。若 warning 数量、规则或层次路径
-变化，重新审计后更新本文件。
+crossings=0`，且剩余 warning 与 `cdc_disposition.csv` 逐条相符。若 warning 数量、规则或
+层次路径变化，重新审计后更新该 CSV 与本文件。

@@ -293,8 +293,11 @@ module ai_tensor_matrix_core #(
     integer matrix_col_i;
 
     wire [31:0] row_tile_span = gemv_kfold_r ? 32'd4 : ARRAY_SIZE;
-    wire [31:0] row_tile_origin =
-        {16'd0,row_tile_r} * row_tile_span;
+    // row_tile_span is one of two constants; selecting between constant
+    // products and quotients keeps a variable multiplier/divider out of the
+    // tile-control logic.
+    wire [31:0] row_tile_origin = gemv_kfold_r ?
+        ({16'd0,row_tile_r} * 32'd4) : ({16'd0,row_tile_r} * ARRAY_SIZE);
     wire [31:0] col_tile_origin =
         {16'd0,col_tile_r} * ARRAY_SIZE;
     wire [31:0] rows_remaining = {16'd0,m_r} - row_tile_origin;
@@ -350,11 +353,18 @@ module ai_tensor_matrix_core #(
                                                    prefetch_gemv_k_remaining;
     wire [31:0] prefetch_b_group_count = gemv_kfold_r ?
         prefetch_gemv_k_valid_lanes : b_group_count;
-    wire [31:0] m_tile_count =
-        ({16'd0,m_r} + row_tile_span - 1) / row_tile_span;
+    wire [31:0] m_tile_count = gemv_kfold_r ?
+        (({16'd0,m_r} + 32'd3) / 32'd4) :
+        (({16'd0,m_r} + ARRAY_SIZE - 1) / ARRAY_SIZE);
     wire [31:0] n_tile_count =
         ({16'd0,n_r} + ARRAY_SIZE - 1) / ARRAY_SIZE;
 
+    // Destination advance per row tile: stride times a constant row count.
+    wire [31:0] dst_row_tile_step =
+        fused_linearized_output_r ? (dst_row_stride_r * ARRAY_SIZE) :
+        fused_output_r ? (dst_row_stride_r * (ARRAY_SIZE/4)) :
+        gemv_kfold_r ? (dst_row_stride_r * 32'd4) :
+                       (dst_row_stride_r * ARRAY_SIZE);
     wire [31:0] matrix_tile_span_bytes =
         {16'd0,k_words_r} * ARRAY_GROUPS * 32'd16;
     wire [31:0] banked_word_offset =
@@ -2796,27 +2806,18 @@ module ai_tensor_matrix_core #(
                             row_tile_r <= row_tile_r + 1'b1;
                             col_tile_r <= 16'd0;
                             a_tile_base_r <= a_tile_base_r +
-                                (gemv_kfold_r ? (row_tile_span * gemv_a_row_stride) :
+                                (gemv_kfold_r ? (gemv_a_row_stride << 2) :
                                                 matrix_tile_span_bytes);
                             a_cache_base_r <= a_tile_base_r +
-                                (gemv_kfold_r ? (row_tile_span * gemv_a_row_stride) :
+                                (gemv_kfold_r ? (gemv_a_row_stride << 2) :
                                                 matrix_tile_span_bytes);
                             b_tile_base_r <= b_batch_base_r;
                             dst_row_tile_base_r <= dst_row_tile_base_r +
-                                (dst_row_stride_r *
-                                 (fused_linearized_output_r ? ARRAY_SIZE :
-                                  (fused_requant_output ? ARRAY_SIZE/4 :
-                                   row_tile_span)));
+                                dst_row_tile_step;
                             dst_tile_base_r <= dst_row_tile_base_r +
-                                (dst_row_stride_r *
-                                 (fused_linearized_output_r ? ARRAY_SIZE :
-                                  (fused_requant_output ? ARRAY_SIZE/4 :
-                                   row_tile_span)));
+                                dst_row_tile_step;
                             dst_row_addr_r <= dst_row_tile_base_r +
-                                (dst_row_stride_r *
-                                 (fused_linearized_output_r ? ARRAY_SIZE :
-                                  (fused_requant_output ? ARRAY_SIZE/4 :
-                                   row_tile_span)));
+                                dst_row_tile_step;
                             bias_tile_base_r <= bias_batch_base_r;
                             state_r <= ST_A_REQ;
                         end else if ((instance_r + 1'b1) < instance_count_r) begin

@@ -65,7 +65,7 @@ each residual class to the relevant proof or interface constraint:
 | Write-protection failure in `ST_RUN` (line 110 and the failure-source priority branch) | The write-protection state/exclusivity assertions are proven. |
 | Read issue while both outstanding slots are full and no response retires (the `2'b10` / full-count branch) | `ap_full_outstanding_blocks_unpaired_read` is non-vacuously proven. |
 | Failure-active condition with no recognized error source (missing `else` in the priority chain) | `ap_failure_active_has_a_source` is non-vacuously proven. |
-| RTL line 78 raw condition tuples | In the dedicated single-seed report `(0,1,1,1)` was `Not Covered`; the current three-seed merged `modinfo.txt` shows `(0,1,1,1)` is `Covered` and `(1,0,1,1)` is raw `Not Covered`. The latter has a formal disposition: `ap_write_state_has_valid_write_request` in `ai_fp_core_formal_top.sv` asserts `(state_r==ST_WRITE) |-> (spad_valid && spad_write)` and was non-vacuously proven in the canonical 12/12 assertion run. This dispositions the raw bin via the proven write-state invariant; it does not change the URG bin to covered and depends on that formal proof. The read-side `cp_read_protection_not_write_failure` cover is not the basis for either tuple's status. V1-FP-04 remains open for other raw/formal residuals, including cutoff/progress and parity-to-protection; isolated full-domain parity-to-writeback exclusion is now proven. See the [2026-10-17 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-17.md) and [2026-10-23 writeback proof](#2026-10-23-isolated-full-domain-parity-to-writeback-proof). |
+| RTL line 78 raw condition tuples | In the dedicated single-seed report `(0,1,1,1)` was `Not Covered`; the current three-seed merged `modinfo.txt` shows `(0,1,1,1)` is `Covered` and `(1,0,1,1)` is raw `Not Covered`. The latter has a formal disposition: `ap_write_state_has_valid_write_request` in `ai_fp_core_formal_top.sv` asserts `(state_r==ST_WRITE) |-> (spad_valid && spad_write)` and was non-vacuously proven in the canonical 12/12 assertion run. This dispositions the raw bin via the proven write-state invariant; it does not change the URG bin to covered and depends on that formal proof. The read-side `cp_read_protection_not_write_failure` cover is not the basis for either tuple's status. V1-FP-04 remains open for other raw/formal residuals, including cutoff/progress and parity-to-protection; isolated full-domain parity-to-writeback exclusion is now proven. See the [2026-10-17 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-17.md) and [2026-10-23 writeback proof](#2026-10-23-isolated-full-domain-parity-to-writeback-proof). |
 
 The `pending_error_r` transition bins are separate from these condition/branch
 outcomes. The `ERR_ABORT`, `ERR_CONFIG`, and `ERR_WATCHDOG`
@@ -302,7 +302,7 @@ caused by running the two properties concurrently.
 The short-vector 1..4 parity target was rerun after correcting the harness and
 passed its Makefile gate again: 5/5 selected assertions proven/non-vacuous and
 both parity covers reached at depth 5. Product RTL was unchanged. See the
-[2026-10-17 A10 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-17.md)
+[2026-10-17 A10 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-17.md)
 for exact commands and output paths.
 
 ## Full-domain pair-slot ghost-tag refinement
@@ -534,7 +534,7 @@ audit found no remaining VCF/VC Static/Simon process. This is inconclusive, not
 PASS; it does not close full-domain parity-to-writeback or V1-FP-04. The
 arithmetic stubs mean no arithmetic/result-data claim is made. Product RTL,
 SPEC, and ABI are unchanged. Full evidence is in the
-[2026-10-19 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_COMPOSITION.md).
+[2026-10-19 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_COMPOSITION.md).
 
 ### 2026-10-18 isolated pending-parity final-compute guard
 
@@ -703,7 +703,7 @@ Make target now exits successfully while explicitly printing
 `FINAL_PAIR_ALL_LENGTHS_COVER_TIMED_OUT`; this is an orchestration check, not a
 second full-domain proof. The canonical FP target was also rerun after Tcl
 selector changes and passed its unchanged 12 assertions and 2 covers. Details:
-[2026-10-18 current-main run record](../../../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md).
+[2026-10-18 current-main run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md).
 
 ### Final-ready-pair response-frontier lemma
 
@@ -720,7 +720,7 @@ a non-vacuous antecedent, but timed out first at 180 s and again at 360 s,
 without proof/counterexample. Post-timeout audit found no remaining formal
 processes. Both are inconclusive; do not compose this unproven lemma into a
 full-domain parity disposition. Artifacts and exact commands are in the
-[2026-10-18 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md).
+[2026-10-18 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md).
 
 ### Two-cycle SPAD response contract probes (2026-10-18)
 
@@ -765,7 +765,7 @@ with clean setup:
 This is short-vector evidence only. It does not establish these properties
 for all legal 16-bit lengths or under the unconstrained response-latency model,
 and it does not close V1-FP-04. Exact commands and logs are in the
-[2026-10-18 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-fp-parity-probes-with-two-cycle-spad-response-model).
+[2026-10-18 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-18_MAIN452.md#2026-10-18-fp-parity-probes-with-two-cycle-spad-response-model).
 
 ### 2026-10-19 `ST_WRITE` entry ownership composition
 
@@ -793,7 +793,7 @@ checker was corrected to constrain only the rising edge into `ST_WRITE`; the
 corrected property proves. This was a checker overconstraint, not an RTL bug.
 The entry lemma does not close the parity-to-writeback lifecycle property or
 V1-FP-04. No product RTL, SPEC, ABI, or timing changed. Exact commands and
-results: [2026-10-19 run record](../../../../../docs/verification/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_OWNER.md).
+results: [2026-10-19 run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_OWNER.md).
 
 ### 2026-10-19 high/discovery proof-effort experiments
 
@@ -804,7 +804,7 @@ at 300 s without proof or counterexample. The follow-on covers did not run.
 The installed `V-2023.12-SP2` executable rejects the quick-reference's
 `no_decompose_expensive` value; this stopped before property checking and is
 not a design result. Both timeout runs had no residual formal processes.
-V1-FP-04 remains open. See the [effort experiment run record](../../../../../docs/verification/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_EFFORTS.md).
+V1-FP-04 remains open. See the [effort experiment run record](../../../../../docs/archive/verification_history/A10_DV_RUN_2026-10-19_FP_PARITY_WRITEBACK_EFFORTS.md).
 
 ### 2026-10-23 full 16-bit length parity lifecycle probe
 
@@ -830,7 +830,7 @@ proof times out at 150 seconds. The helper proofs do not establish `ST_WRITE`
 exclusion, so parity-to-writeback closure and V1-FP-04 remained open at this
 stage. The exact
 runs and compute-group interactions are also summarized in the
-[2026-10-23 interaction follow-up](../../../../../docs/verification/COMPUTE_ENGINE_INTERACTION_FOLLOWUP_2026-10-23.md).
+[2026-10-23 interaction follow-up](../../../../../docs/archive/verification_history/COMPUTE_ENGINE_INTERACTION_FOLLOWUP_2026-10-23.md).
 
 ### 2026-10-23 isolated full-domain parity-to-writeback proof
 

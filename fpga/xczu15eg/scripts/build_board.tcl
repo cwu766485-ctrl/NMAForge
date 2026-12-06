@@ -148,7 +148,7 @@ connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins ila_accel/pr
 
 assign_bd_address
 # Reserve a 1 MiB power-of-two aperture: the register page starts at offset 0,
-# and the default 128 KiB scratchpad occupies 0x10000..0x2ffff; optional 512 KiB fits the retained aperture.
+# and this board profile's default 128 KiB scratchpad occupies 0x10000..0x2ffff; the 512 KiB product default fits the retained aperture.
 set ps_data [get_bd_addr_spaces ps8/Data]
 set accel_ctrl_segs [get_bd_addr_segs -of_objects $ps_data -filter {NAME =~ "*accel_0*"}]
 if {[llength $accel_ctrl_segs] != 1} {

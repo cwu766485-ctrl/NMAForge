@@ -1,8 +1,15 @@
 # NMAForge commercial-28-nm pre-layout synthesis evidence
 
+> **Historical result, not V1.7.** This run predates the queued DMA, SFU stream
+> path, Matrix staging and other RTL in the current
+> [product baseline](../PRODUCT_BASELINE.md), and its exact source SHA is not
+> recoverable (see the [synthesis audit](OLD_VS_NEW_SYNTHESIS_AUDIT.md)). The
+> figures below are unchanged. V1.7.1 results (five-corner PT, 4.0 ns) are in
+> the [product baseline](../PRODUCT_BASELINE.md#9-asic-implementation-status).
+
 ## Result summary
 
-The current accelerator RTL was synthesized with a licensed commercial 28 nm
+The accelerator RTL of that date was synthesized with a licensed commercial 28 nm
 standard-cell library and real single-port SRAM macros at nominal PVT
 (TT, 0.9 V, 25 °C). Under a 4.0 ns clock constraint, the recorded Design
 Compiler run met zero setup and hold violations.

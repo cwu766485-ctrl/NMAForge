@@ -1,7 +1,9 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 VCS ?= /opt/Synopsys/vcs/V-2023.12-SP1/bin/vcs
 PYTHON ?= python3.12
 SEED ?= 20261030
-OUT ?= /tmp/nmaforge_scalar_int8_numeric_$(shell date +%Y%m%d_%H%M%S)
+OUT ?= /tmp/nmaforge_scalar_int8_numeric_$(RUN_STAMP)
 VECTORS := $(OUT)/scalar_int8_vectors.txt
 SIMV := $(OUT)/simv
 RTL := ../../../../../rtl/compute/int8/ai_int8_datapath.v \

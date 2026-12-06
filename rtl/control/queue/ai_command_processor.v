@@ -142,7 +142,7 @@ module ai_command_processor(
     wire validator_is_tensor_matrix, validator_is_tensor_sfu;
     wire validator_version_valid, validator_dimensions_valid;
     wire validator_alignment_error;
-    wire macro_op, descriptor_invalid, validator_descriptor_invalid;
+    wire macro_op_comb, descriptor_invalid_comb, validator_descriptor_invalid;
     wire direct_fp_dot_invalid =
         (cfg_length == 16'd0) || (cfg_m != 16'd1) || (cfg_n != 16'd1) ||
         (|cfg_src0[1:0]) || (|cfg_src1[1:0]) || (|cfg_dst[1:0]) ||
@@ -170,14 +170,19 @@ module ai_command_processor(
         .alignment_error(validator_alignment_error),
         .descriptor_invalid(validator_descriptor_invalid)
     );
-    assign macro_op = validator_is_macro &&
+    assign macro_op_comb = validator_is_macro &&
                       !validator_is_tensor_matrix &&
                       !validator_is_tensor_sfu;
-    assign descriptor_invalid = validator_descriptor_invalid ||
+    assign descriptor_invalid_comb = validator_descriptor_invalid ||
                                 !validator_op_valid ||
                                 !validator_version_valid ||
                                 !validator_dimensions_valid ||
                                 validator_alignment_error;
+    // The validator's size arithmetic is registered: ST_DECODE spends one
+    // settle cycle while the fetched descriptor, held by the fetch unit, is
+    // checked; decisions use the registered result afterwards.
+    reg decode_settle_r, macro_op, descriptor_invalid;
+    wire decode_now = (state_r == ST_DECODE) && !decode_settle_r;
     wire dependency_wait_timed_out = (dependency_wait_cycles_r == 16'hffff);
 
     wire tile_compute_start;
@@ -198,7 +203,7 @@ module ai_command_processor(
         (direct_start && scheduler_resources_idle) &&
         !((cfg_op == 8'h50 || cfg_op == 8'h51) && direct_fp_dot_invalid);
     wire decode_ready_to_issue =
-        (state_r == ST_DECODE) && !(abort_pending_r || abort) &&
+        decode_now && !(abort_pending_r || abort) &&
         !descriptor_invalid && dependencies_ready;
     wire decode_launch_fire =
         decode_ready_to_issue && !macro_op && !compute_busy;
@@ -383,7 +388,13 @@ module ai_command_processor(
         macro_cycles_r <= 32'd0;
         macro_elements_r <= 32'd0;
         macro_result_r <= 32'd0;
+        decode_settle_r <= 1'b0;
+        macro_op <= 1'b0;
+        descriptor_invalid <= 1'b0;
       end else begin
+        macro_op <= macro_op_comb;
+        descriptor_invalid <= descriptor_invalid_comb;
+        decode_settle_r <= 1'b0;
         fetch_start <= 1'b0;
         completion_start <= 1'b0;
         event_valid <= 1'b0;
@@ -460,7 +471,7 @@ module ai_command_processor(
           cplq_tail <= pending_tail_r;
         if (state_r == ST_IDLE ||
             (state_r == ST_FETCH && fetch_done && (abort_pending_r || abort)) ||
-            (state_r == ST_DECODE && (abort_pending_r || abort)) ||
+            (decode_now && (abort_pending_r || abort)) ||
             (state_r == ST_RUN && compute_done) ||
             (state_r == ST_TILE && tile_done))
           abort_pending_r <= 1'b0;
@@ -539,11 +550,14 @@ module ai_command_processor(
             end else begin
               dependency_wait_cycles_r <= 16'd0;
               state_r <= ST_DECODE;
+              decode_settle_r <= 1'b1;
             end
           end
 
           ST_DECODE: begin
-            if (abort_pending_r || abort) begin
+            if (decode_settle_r) begin
+              // the validator result is registered this cycle
+            end else if (abort_pending_r || abort) begin
               completion_task_id <= macro_active_r ? macro_parent_task_id_r : desc_task_id;
               queue_run_r <= 1'b0;
               macro_active_r <= 1'b0;

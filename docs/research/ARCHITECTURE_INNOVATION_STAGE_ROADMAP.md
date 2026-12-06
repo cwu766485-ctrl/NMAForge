@@ -69,7 +69,7 @@ sequence includes a DMA response-client read, but issues it outside compute
 busy time. There is no product-path arbiter evidence for simultaneous DMA and
 compute until that gate or descriptor behavior changes under an approved SPEC
 revision. Older Stage A results in
-[`COMPUTE_CLUSTER_STAGE_A_AND_BENCHMARKS_2026-10-26.md`](../verification/COMPUTE_CLUSTER_STAGE_A_AND_BENCHMARKS_2026-10-26.md)
+[`COMPUTE_CLUSTER_STAGE_A_AND_BENCHMARKS_2026-10-26.md`](../compute_cluster/history/COMPUTE_CLUSTER_STAGE_A_AND_BENCHMARKS_2026-10-26.md)
 are historical SHA evidence and are not mixed into this exact-SHA replay's
 numbers. For current legal behavior, A Stage 1 is complete. The real-top run
 shows the data-plane classes and the currently legal compute pair contention;
@@ -302,4 +302,4 @@ The next execution priority is product-candidate Compute Cluster DV Closure,
 not additional innovation RTL. The current published candidate evidence is
 declared-group PASS only: raw hierarchy coverage and 14 RTM partial rows remain
 open. The closure plan and exact commands are in
-[`../verification/COMPUTE_CLUSTER_DV_CLOSURE_PLAN_2026-11-13.md`](../verification/COMPUTE_CLUSTER_DV_CLOSURE_PLAN_2026-11-13.md).
+[`../verification/COMPUTE_CLUSTER_DV_CLOSURE_PLAN_2026-11-13.md`](../compute_cluster/history/COMPUTE_CLUSTER_DV_CLOSURE_PLAN_2026-11-13.md).

@@ -43,8 +43,8 @@ fpga\xczu15eg\scripts\run_board_build.ps1
 `build_board.tcl` creates a fresh block design, assigns a 1 MiB control
 aperture at `0xA0000000`, builds the bitstream, exports an XSA and writes ILA
 probes for IRQ and accelerator-driven AXI handshakes. The aperture includes the
-register page and the default 128 KiB host scratchpad window at offsets
-`0x10000..0x2ffff`.
+register page and the 128 KiB host scratchpad window of the default board
+profile at offsets `0x10000..0x2ffff`.
 
 The historical 512 KiB full-board build used 17,624 LUTs, 19,274 FFs and 152 RAMB36E2,
 closes setup/hold at `+1.625/+0.012 ns`, and produces the bitstream, XSA and
@@ -101,9 +101,12 @@ recovery steps.
   uses a 32-bit-addressable DDR allocation contract, so allocate descriptor and
   data buffers below 4 GiB unless the board integration is upgraded and tested.
 - `ai_scratchpad` uses registered XPM true-dual-port RAM in Vivado synthesis;
-  `+define+VCS` selects the behavioral simulation model. The XCZU15EG
-  default profile is 4 banks x 8192 words x 32 bits = 128 KiB (32768 words/bank selects 512 KiB); the depth is controlled
-  by `ai_accel_top.SPAD_WORDS_PER_BANK`.
+  `+define+VCS` selects the behavioral simulation model. The XCZU15EG scripts
+  default to a board profile of 4 banks x 8192 words x 32 bits = 128 KiB. This
+  differs from the product RTL default of 512 KiB
+  ([product baseline](../../docs/PRODUCT_BASELINE.md)); set the environment
+  variable `SPAD_WORDS_PER_BANK=32768` for synthesis, board build, bare-metal
+  build and JTAG validation to select it.
 - Accepted AXI bursts are never truncated. Abort drains an accepted read to
   `RLAST`; an accepted write completes all W beats and B response first.
 - Do not use a PL-only asynchronous reset during a live PS AXI transaction.

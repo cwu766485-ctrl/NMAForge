@@ -6,6 +6,11 @@ JTAG 临时加载，不会写入 QSPI 或 eMMC。本文是操作手册；截至 
 硬件证据仍是 100 MHz standalone-IP OOC，实现和完整板级端到端验收必须以本手册产生的
 JTAG/UART/ILA 日志为准，不能因脚本存在而视为已通过。
 
+> **V1.7 说明（2026-12-04）：** 下文的 512 KiB 容量与 `VERSION=0x10000008` 来自 A8 时期记录。
+> 当前 RTL 的 `VERSION` 为 `0x1000000a`；板级脚本默认构建 128 KiB profile
+> （`SPAD_INFO=0x00020000`），要使用 512 KiB 产品默认容量，须对综合、板级构建、ELF 生成和
+> JTAG 验证统一设置 `SPAD_WORDS_PER_BANK=32768`。见[产品基线](../PRODUCT_BASELINE.md)。
+
 ## 1. 板卡连接
 
 1. 关闭板卡主电源，将启动拨码 `SW1` 置为 `0000`（PS JTAG）。

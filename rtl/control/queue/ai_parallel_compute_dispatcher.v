@@ -180,8 +180,8 @@ module ai_parallel_compute_dispatcher #(
     wire validator_is_tensor_matrix, validator_is_tensor_sfu;
     wire validator_version_valid, validator_dimensions_valid;
     wire validator_alignment_error;
-    wire macro_op;
-    wire descriptor_invalid, validator_descriptor_invalid;
+    wire macro_op_comb;
+    wire descriptor_invalid_comb, validator_descriptor_invalid;
     ai_descriptor_validator descriptor_validator_u(
         .op(desc_op), .version(desc_version), .src0(desc_src0), .src1(desc_src1),
         .dst(desc_dst), .bias_base(desc_bias_base), .length(desc_length),
@@ -200,8 +200,8 @@ module ai_parallel_compute_dispatcher #(
         .alignment_error(validator_alignment_error),
         .descriptor_invalid(validator_descriptor_invalid)
     );
-    assign macro_op = validator_is_macro;
-    assign descriptor_invalid = validator_descriptor_invalid ||
+    assign macro_op_comb = validator_is_macro;
+    assign descriptor_invalid_comb = validator_descriptor_invalid ||
                                 !validator_op_valid ||
                                 !validator_version_valid ||
                                 !validator_dimensions_valid ||
@@ -223,14 +223,22 @@ module ai_parallel_compute_dispatcher #(
         end
     endfunction
 
-    wire [2:0] desc_engine = validator_is_tensor_matrix ? 3'd3 :
+    wire [2:0] desc_engine_comb = validator_is_tensor_matrix ? 3'd3 :
                              validator_is_tensor_sfu ? 3'd4 :
                              engine_for_op(desc_op);
+    // The validator's size arithmetic is registered: DECODE spends one settle
+    // cycle (decode_settle_r) while the fetched descriptor, which the fetch
+    // unit holds until the next fetch, is checked; decisions use the
+    // registered result in the following cycles.
+    reg decode_settle_r;
+    reg macro_op, descriptor_invalid;
+    reg [2:0] desc_engine;
+    wire decode_now = (issue_state_r == ISSUE_DECODE) && !decode_settle_r;
     wire desc_engine_ready = !engine_active_r[desc_engine] && !engine_busy[desc_engine];
     wire can_enqueue = {1'b0, fifo_count_r} < FIFO_DEPTH_LIMIT;
     wire enqueue_from_fetch = issue_state_r == ISSUE_FETCH && fetch_done &&
                               can_enqueue && (abort || aborting_r || fetch_error);
-    wire enqueue_from_decode = issue_state_r == ISSUE_DECODE && can_enqueue &&
+    wire enqueue_from_decode = decode_now && can_enqueue &&
         (abort || aborting_r || descriptor_invalid ||
          (!dependencies_ready && dependency_wait_cycles_r == 16'hffff) ||
          (dependencies_ready && !macro_op && desc_engine_ready));
@@ -280,12 +288,12 @@ module ai_parallel_compute_dispatcher #(
     wire fetch_err_bus_fire   = (issue_state_r == ISSUE_FETCH) &&
                                 !(abort || aborting_r) && fetch_done &&
                                 fetch_error && can_enqueue;
-    wire decode_err_abort_fire = (issue_state_r == ISSUE_DECODE) &&
+    wire decode_err_abort_fire = decode_now &&
                                  (abort || aborting_r) && can_enqueue;
-    wire decode_err_desc_fire  = (issue_state_r == ISSUE_DECODE) &&
+    wire decode_err_desc_fire  = decode_now &&
                                  !(abort || aborting_r) && descriptor_invalid &&
                                  can_enqueue;
-    wire decode_err_dep_fire   = (issue_state_r == ISSUE_DECODE) &&
+    wire decode_err_dep_fire   = decode_now &&
                                  !(abort || aborting_r) && !descriptor_invalid &&
                                  !dependencies_ready &&
                                  (dependency_wait_cycles_r == 16'hffff) &&
@@ -300,7 +308,7 @@ module ai_parallel_compute_dispatcher #(
     wire [31:0] enqueue_err_result =
         decode_err_dep_fire ? {16'd0, dependency_events} : 32'd0;
 
-    wire accept_desc_fire = (issue_state_r == ISSUE_DECODE) &&
+    wire accept_desc_fire = decode_now &&
                             !(abort || aborting_r) && !descriptor_invalid &&
                             dependencies_ready && !macro_op &&
                             can_enqueue && desc_engine_ready;
@@ -324,7 +332,7 @@ module ai_parallel_compute_dispatcher #(
     wire idle_active_fetch_fire  = (issue_state_r == ISSUE_IDLE) && queue_active_r &&
                                    !(abort || aborting_r) && (cmdq_size != 0) &&
                                    (cmdq_head_index != cmdq_tail) && can_enqueue;
-    wire macro_handoff_fire = (issue_state_r == ISSUE_DECODE) &&
+    wire macro_handoff_fire = decode_now &&
                               !(abort || aborting_r) && !descriptor_invalid &&
                               dependencies_ready && macro_op &&
                               (fifo_count_r == FIFO_COUNT_ZERO) && !retire_wait_r &&
@@ -373,6 +381,10 @@ module ai_parallel_compute_dispatcher #(
             aborting_r <= 1'b0;
             retire_wait_r <= 1'b0;
             dependency_wait_cycles_r <= 16'd0;
+            decode_settle_r <= 1'b0;
+            macro_op <= 1'b0;
+            descriptor_invalid <= 1'b0;
+            desc_engine <= 3'd0;
             fifo_head_r <= {PTR_W{1'b0}};
             fifo_tail_r <= {PTR_W{1'b0}};
             fifo_count_r <= FIFO_COUNT_ZERO;
@@ -588,6 +600,10 @@ module ai_parallel_compute_dispatcher #(
                 default: fifo_count_r <= fifo_count_r;
             endcase
 
+            macro_op <= macro_op_comb;
+            descriptor_invalid <= descriptor_invalid_comb;
+            desc_engine <= desc_engine_comb;
+            decode_settle_r <= 1'b0;
             case (issue_state_r)
                 ISSUE_IDLE: begin
                     if (idle_submit_fetch_fire) begin
@@ -623,13 +639,16 @@ module ai_parallel_compute_dispatcher #(
                                                  ISSUE_FETCH : ISSUE_IDLE;
                         end else begin
                             issue_state_r <= ISSUE_DECODE;
+                            decode_settle_r <= 1'b1;
                             dependency_wait_cycles_r <= 16'd0;
                         end
                     end
                 end
 
                 ISSUE_DECODE: begin
-                    if (abort || aborting_r) begin
+                    if (decode_settle_r) begin
+                        // the validator result is registered this cycle
+                    end else if (abort || aborting_r) begin
                         if (can_enqueue)
                             issue_state_r <= next_fetch_after_enqueue ?
                                              ISSUE_FETCH : ISSUE_IDLE;

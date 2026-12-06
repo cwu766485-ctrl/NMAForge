@@ -1,6 +1,7 @@
 # NMAForge RTL hierarchy
 
-`ai_accel_top.v` is the only chip-IP top.  Every other directory is a
+`ai_accel_top.v` is the only chip-IP top; its default parameters are indexed in
+[`../docs/PRODUCT_BASELINE.md`](../docs/PRODUCT_BASELINE.md).  Every other directory is a
 subsystem with a small number of explicit ownership boundaries; module names
 and ports are unchanged by this directory layout.
 
@@ -22,13 +23,18 @@ rtl/
 └── compute/
     ├── int8/                          # scalar INT8 core and pure datapath
     ├── cnm/                           # bank-local CNM core/controller/PE
-    ├── matrix/                        # 4x4 tensor FSM and datapath
+    ├── matrix/                        # 16x16 array + controller; 4x4 tile-major layout
     ├── sfu/                           # tensor SFU FSM and fixed-point math
     ├── common/                        # divider and square-root units
     ├── cnn/                           # line-buffer convolution primitive
     ├── kv/                            # KV-cache addressing engine
     └── pipeline/                      # load/compute/store tile overlap controller
 ```
+
+Not part of the elaborated product: `control/cdc/` is the experimental
+dual-clock command path (in the source lists, not instantiated by
+`ai_accel_top`), and `research/` holds isolated prototypes that are in no
+product source list.
 
 ## Ownership rules
 

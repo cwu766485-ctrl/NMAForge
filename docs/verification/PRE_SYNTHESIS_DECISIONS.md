@@ -1,5 +1,15 @@
 # Pre-synthesis decision record (Rounds 37–41)
 
+> **V1.7 note (2026-12-04).** The default product configuration is the RTL
+> default in the [product baseline](../PRODUCT_BASELINE.md): 512 KiB SPAD and
+> **CNM enabled**. The `ENABLE_CNM=0` configuration that §3.4 and §4 call
+> "product" is the Round 41 PPA proposal, kept here as a parameterized
+> alternative. Under the V1.7 baseline, run C (`ENABLE_CNM=1`) matches the
+> product configuration and run A measures the CNM-free option. The static-analysis
+> status in §5 is also superseded; see the
+> [static-analysis report](STATIC_ANALYSIS_REPORT.md). None of the runs in §4
+> has been executed.
+
 Status 2026-11-28. This page records:
 
 - the RTL changes since the last commercial-28-nm DC run;
@@ -138,7 +148,7 @@ These numbers also give the tokens/s per mm² that Round 40 left open:
 
 ## 5. Static analysis and verification before or with DC
 
-Static analysis status (see `STATIC_ANALYSIS_REPORT.md`): last lint was 465
+Static analysis status as of 2026-11-28 (superseded): last lint was 465
 warnings, 0 errors, no waivers. Structural CDC: 0 unsynchronized crossings,
 open `Reset_sync04` / `FLAT_504`. RDC has never completed: it stalls in
 `Ar_resetcross01` at 6–15 GB. The `Advanced_CDC` / `rdc_adv_checker`

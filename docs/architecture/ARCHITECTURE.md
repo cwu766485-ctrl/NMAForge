@@ -1,6 +1,7 @@
 # NMAForge 架构说明
 
-**状态：按 2026-10-25 RTL 层次核对。** 本文说明已接入 `ai_accel_top` 的模块所有权与数据流；
+**状态：按 2026-12-04 V1.7 RTL 层次核对。** 产品参数、filelist、源码 commit 与工具状态以
+[产品基线](../PRODUCT_BASELINE.md)为准。本文说明已接入 `ai_accel_top` 的模块所有权与数据流；
 验证收敛、PPA、后布局和板级状态分别以文末链接的专题报告为准。
 
 ## 1. 项目范围
@@ -12,6 +13,18 @@ NMAForge 是单时钟、可综合的全数字 AI 近存加速器 IP：控制面�
 它先将 tile、权重和激活搬入靠近计算单元的四 bank scratchpad，再进行 INT8/定点运算，
 以减少 DDR 往返。这里的 CNM 是全数字 Compute-Near-Memory：不修改 SRAM bit-cell、
 bit-line 或 sense amplifier，不是模拟 CIM/PIM。
+
+### 1.1 产品顶层与实验顶层
+
+| 顶层 / 路径 | 定位 |
+|---|---|
+| `ai_accel_top` | 唯一产品顶层：单 `aclk`/`aresetn`，默认 512 KiB SPAD、16×16 INT8 阵列、启用 CNM。 |
+| `rtl/control/cdc/ai_accel_dual_clock_command_path.v`、`ai_accel_dual_clock_shell.v` | 双时钟实验路径。文件在 source list 中，但 `ai_accel_top` 不例化；其 CDC/RDC 结果不代表产品顶层。 |
+| `+define+NMAFORGE_ENABLE_MEMORY_FABRIC` | 备用 SPAD 连线，默认关闭，仅用于等价性研究。 |
+| `rtl/research/` | 研究 RTL，不在产品 filelist 中。 |
+
+`ai_accel_top` 的 128/256 KiB SPAD、`ENABLE_CNM=0` 和 32/64-beat burst 是合法的参数化备选，
+不是默认产品配置；`ARRAY_SIZE=4/8` 只用于 block 级 Matrix 实验，产品层次未向上暴露该参数。
 
 ## 2. 模块所有权与命令流
 
@@ -26,7 +39,7 @@ CPU -- AXI-Lite --> axi_lite_reg_if --> ai_accel_regs
                 direct/tile/宏子任务
                            │                         │
 DDR <== 128-bit AXI4 ==> ai_axi128_dma <==> ai_spad_arbiter <==> ai_scratchpad
-                                                  │唯一调度入口       │4 bank/128 KiB
+                                                  │唯一调度入口       │4 bank × 128 KiB
                                                   ▼                   ▼
                                INT8 / CNM / Matrix / SFU / Conv / KV-cache
 ```
@@ -166,14 +179,16 @@ A2.2 定向 VCS 已通过：`result=32`、`cycles=13`、`local_acc=12`、`global
 `reads=24`、`prefetch=8`、`compute=12`、`rsp_wait=0`。CNM admission 支持四条 bank lane
 地址/mask；不同 client 之间的细粒度 bank-level arbitration 尚未实现，不能宣称任意访问都无冲突。
 
-A3.1 在 4×4 GEMM tile 中加入 operand 复用和 B response 预取，适合 GEMM、Q/K/V projection、
+A3.1（历史阶段名，早于 16×16 阵列）在 4×4 GEMM tile 中加入 operand 复用和 B response 预取，适合 GEMM、Q/K/V projection、
 attention 矩阵乘和 FFN；N=1 VDOT/GEMV 仍优先走 A2。
 
 ## 4. 存储和 DMA
 
-当前 profile 使用四个逻辑 bank、默认总容量 128 KiB（兼容参数化 512 KiB）的 scratchpad，提供 host/debug port、一个
+产品默认使用四个逻辑 bank、每 bank 128 KiB、总容量 512 KiB 的 scratchpad（可参数化为 128/256 KiB），提供 host/debug port、一个
 arbiter-owned scheduler port，以及 scalar/banked/128-bit line 操作。VCS 使用 `+define+VCS`
-行为 RAM；Vivado 使用 XPM；28 nm DC 使用 32 个真实 4K×32 SRAM macro。
+行为 RAM；Vivado 使用 XPM；历史 28 nm DC 使用私有 overlay 中的 32 个 4K×32 单端口 SRAM macro，
+该 adapter 早于当前 parity/protection 契约，不能直接用于 V1.7（见
+[综合审计](../verification/OLD_VS_NEW_SYNTHESIS_AUDIT.md)）。
 
 `ai_axi128_dma` 是唯一活动 DMA 实现：支持 64-bit 地址、1D/2D/gather/tile、最大 16-beat burst、
 4 KiB boundary split、最多四个 tagged read outstanding、ID-aware response 和 abort drain。
@@ -181,7 +196,7 @@ arbiter-owned scheduler port，以及 scalar/banked/128-bit line 操作。VCS �
 
 ## 5. 计算和 ABI
 
-描述符 ABI 支持 scalar/banked INT8 VDOT、GEMV、GEMM、4×4 tensor GEMM/batched GEMM、
+描述符 ABI 支持 scalar/banked INT8 VDOT、GEMV、GEMM、tensor GEMM/batched GEMM（4×4 tile-major 数据布局）、
 `0x50 BF16_DOT_ACC_FP32`、`0x51 FP16_DOT_ACC_FP32`、requant、GELU、SiLU、residual、LayerNorm/RMSNorm、
 Softmax/causal Softmax、Conv3x3 line-buffer 和 KV-cache primitive。A9/ABI v7.3
 定义 `0x50` BF16 点积；A10/ABI v7.4 保留 `0x50` 并增加 `0x51` FP16 点积，均沿用
@@ -205,8 +220,8 @@ VCS benchmark。Matrix banked reader 默认以最多 8 笔有序 metadata FIFO �
 417 cycles、32×32×K64 为 1187 cycles。Round 32 增加 4 KiB command-local GEMM B-tile reuse cache，
 并扩展 `0x52` GEMV 到 N=16..256 的 16 列面板映射；读响应仍按序通过同一 Matrix banked port，
 不改变 scratchpad 仲裁归属。上述是 VCS behavioral memory 数据，不是 macro 时序或 PPA。
-完整 Cluster UVM、FSM/code-coverage closure 和 DC/PPA 仍开放。实现与证据见[Compute Cluster
-升级路线](../verification/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
+FSM/code-coverage closure 和 DC/PPA 仍开放。实现与证据见[Compute Cluster
+升级路线](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
 
 ABI v7.2 增加 PACK_I8；`0x36` 的 descriptor flag bit 5 现可在硬件中把 Requant 输出写成
 Matrix A 的 4×4 tile-major 顺序，避免主机搬运中间张量。现有 `sw/tools/cimforge_mapper.py` 可用 PACK_I8 形成
@@ -248,7 +263,7 @@ pre-layout 结果见 [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHES
 | tile 调度 | `ai_tile_pipeline` | 是，作为命令处理器子模块 | 管理 ping-pong tile 的 load / compute / store 重叠流程。 |
 | DMA | `ai_axi128_dma` | 是 | 128-bit AXI4 主机 DMA；支持 1D、2D、gather、最大 16-beat burst、4 KiB 切分、最多 4 笔 tagged read outstanding。 |
 | 仲裁 | `ai_spad_arbiter` | 是 | scratchpad 的唯一调度入口；descriptor/completion 高优先级，计算/DMA 数据面轮询。 |
-| SRAM | `ai_scratchpad` | 是 | 默认 128 KiB、可选 512 KiB 的 4 bank SRAM；支持 32-bit 单字、128-bit line、四 lane banked/CNM 读取。 |
+| SRAM | `ai_scratchpad` | 是 | 默认 512 KiB（4 × 128 KiB）、可选 128/256 KiB 的 4 bank SRAM；支持 32-bit 单字、128-bit line、四 lane banked/CNM 读取。 |
 | 保护 | `ai_spad_protection` | 是，实例化多次 | 检查 host、compute、line、banked、completion 的地址是否越界或权限冲突。 |
 | 标量 INT8 核 | `ai_int8_compute_core` | 是 | 普通 INT8 VDOT、GEMV、GEMM tile、Conv1x1 等标量/基础计算控制。 |
 | CNM 核 | `ai_banked_cnm_core` | 是 | opcode `0x20/0x21` 的四 bank CNM VDOT/GEMV 顶层。 |
@@ -256,7 +271,7 @@ pre-layout 结果见 [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHES
 | Local PE | `ai_bank_pe` | 是，CNM/基线核子模块 | 一个 32-bit packed INT8 dot4 乘加单元。 |
 | 混合精度点积核 | `ai_mixed_precision_dot_fp32_core` | 是 | `0x50` BF16 与 `0x51` FP16 共享控制、arbiter-owned 32-bit core SPAD 口和 FP32 顺序累加；按序读 A/B 并写回一个结果 word。 |
 | BF16 兼容包装器 | `ai_bf16_dot_fp32_core` | 否（兼容/独立验证） | 固定选择 BF16 格式的旧接口包装器；顶层产品路径使用混合精度核心。 |
-| 矩阵核 | `ai_tensor_matrix_core` + `ai_tensor_matrix_array` | 是 | ABI/SPAD 仍按 4×4 tile-major；top 默认 16×16 INT8 array；Banked Read 默认最多 8 笔有序 outstanding 和 fault drain；next-K ping-pong prefetch/MAC overlap、K≤64 A-tile reuse 和最多四个 16×16 B macro-tile 的 command-local cache；`0x52` GEMV 支持 16 列面板到 N=256；完整 Cluster UVM、FSM/code coverage 和 PPA 仍开放。 |
+| 矩阵核 | `ai_tensor_matrix_core` + `ai_tensor_matrix_array` | 是 | ABI/SPAD 仍按 4×4 tile-major；top 默认 16×16 INT8 array；Banked Read 默认最多 8 笔有序 outstanding 和 fault drain；next-K ping-pong prefetch/MAC overlap、K≤64 A-tile reuse 和最多四个 16×16 B macro-tile 的 command-local cache；`0x52` GEMV 支持 16 列面板到 N=256；FSM/code coverage 和 PPA 仍开放。 |
 | SFU | `ai_tensor_sfu_core` | 是 | Softmax、causal Softmax、RMSNorm、LayerNorm、Residual、GELU、SiLU、requant。 |
 | SFU 流式快速路径 | `ai_tensor_sfu_stream` | 是，SFU 子模块 | Round 34：在同一 32-bit SFU 端口上用多 outstanding 顺序读执行 Residual/GELU/Requant、≤256 元素的 LayerNorm/Softmax（行缓存 + 精确行倒数）；其余配置回退原 FSM；不改 ABI/仲裁器；`+define+AI_SFU_LEGACY_ONLY` 强制原路径。 |
 | 除法器 | `ai_unsigned_divider` | 是，SFU 子模块 | 用于 Softmax 归一化等定点除法。 |
@@ -267,8 +282,8 @@ pre-layout 结果见 [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHES
 
 ## 8. 下一步
 
-当前 RTL 是已通过 directed/smoke 和已执行 block-UVM 基础回归的 pre-sign-off baseline；
-它不是 UVM coverage、formal、LEC、后布局或实板签核完成的设计。下一步优先补
-CMDQ/CPLQ、scratchpad arbiter、tensor datapath 的 UVM scoreboard/coverage，再做
-多 seed 回归、Formal、LEC、DFT 与增量 DC/SpyGlass。Matrix 8×8/16×16 controller 接入、
-真实 Weight/Activation SPAD dataflow 与 PPA 目标见[升级路线](../verification/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
+当前 RTL 是已通过 directed/smoke、block UVM 和顶层 UVM 回归的 pre-sign-off baseline；
+它不是 UVM coverage、formal、LEC、后布局或实板签核完成的设计。16×16 Matrix controller 已接入
+产品顶层；顶层 UVM 平台已具备 golden model、descriptor/DMA predictor 和 scoreboard。下一步是
+V1.7 RTL 的 ASIC 综合与 PrimeTime STA（前提见[产品基线](../PRODUCT_BASELINE.md)），并继续收敛
+DUT 代码覆盖率、formal 复跑、LEC 与 DFT。Matrix 演进历史与 PPA 目标见[升级路线](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。

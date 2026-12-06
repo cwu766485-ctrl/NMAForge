@@ -1,8 +1,10 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 VCS ?= vcs -licwait 1
 PYTHON ?= python3.12
 VCS_BIN ?= /opt/Synopsys/vcs/V-2023.12-SP1/bin/vcs
 URG ?= /opt/Synopsys/vcs/V-2023.12-SP1/bin/urg
-CLUSTER_TAG ?= multi_engine_$(shell date +%Y%m%d_%H%M%S)
+CLUSTER_TAG ?= multi_engine_$(RUN_STAMP)
 CLUSTER_OUT ?= /tmp/nmaforge_compute_cluster_$(CLUSTER_TAG)
 CLUSTER_FORMAL_OUT ?= $(CLUSTER_OUT)/serial_formal
 CLUSTER_COV_OUT ?= $(CLUSTER_OUT)/dut_coverage

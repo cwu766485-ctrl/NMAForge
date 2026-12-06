@@ -12,7 +12,7 @@ filelist 生成。SVG 是可编辑权威产物；没有依赖 Mermaid 或凭文�
 - 命令面：`ai_command_processor` 拥有 CMDQ/CPLQ 生命周期、descriptor fetch、launch 和 completion 顺序。
 - 数据面：`ai_axi128_dma` 使用 128-bit AXI4；`ai_accel_axi_fabric` 将 descriptor read 与 payload DMA read 复用外部读通道。
 - 存储：`ai_spad_arbiter` 是 scheduler-side 唯一 admission point；SPAD 为 4-bank、512 KiB，注册读。
-- 计算：`ai_accel_compute_cluster` 汇聚 scalar INT8、banked CNM、4×4 matrix、CNN line buffer、SFU 和 KV-cache 路径。
+- 计算：`ai_accel_compute_cluster` 汇聚 scalar INT8、banked CNM、16×16 INT8 matrix 阵列（4×4 tile-major 数据布局）、CNN line buffer、SFU 和 KV-cache 路径。
 - 时钟：当前 RTL 使用单一 `aclk`；复位为低有效异步 `aresetn`。
 - 当前 CDC 图不显示异步 FIFO 或同步器，因为 active top 没有真实多时钟域。
 

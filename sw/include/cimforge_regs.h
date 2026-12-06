@@ -19,6 +19,9 @@
 #endif
 
 #define CIMFORGE_SPAD_WINDOW       0x00010000u
+/* 128 KiB: capacity expected by the default XCZU15EG board profile, not the
+ * 512 KiB product RTL default. Read SPAD_INFO for the actual capacity, or
+ * define CIMFORGE_SPAD_BYTES_EXPECTED (0x00080000u for 512 KiB). */
 #define CIMFORGE_SPAD_BYTES_DEFAULT 0x00020000u
 #ifndef CIMFORGE_SPAD_BYTES_EXPECTED
 #define CIMFORGE_SPAD_BYTES_EXPECTED CIMFORGE_SPAD_BYTES_DEFAULT

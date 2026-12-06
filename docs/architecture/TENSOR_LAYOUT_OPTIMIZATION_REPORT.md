@@ -166,7 +166,7 @@ SV compilation with `Cannot connect to the license server` / `Failed to obtain
 license`. The result is **BLOCKED_ENV / NOT_RUN**: no simulator image, CMDQ
 run, output comparison, or forwarding-read measurement exists for this test.
 The previous core ablation does not substitute for this real-top test. Its
-fresh status is also included in the [execution frontier](../exec-plans/active/execution-frontier.md).
+fresh status is also included in the [execution frontier](../exec-plans/archive/EXECUTION_FRONTIER_HISTORY.md).
 
 **Historical first attempt:** the blocked result above was superseded after
 license restoration. The fixed test passed through the real top-level CMDQ;

@@ -638,7 +638,7 @@ The same serial/parallel sequence was replayed in the detached clean-worktree
 three-seed UVM run `V2-CMDQ-GEMV-CNM-OWNER-CROSS-3SEED-85E7DB2` at source SHA
 `85e7db2d12f5edfaed17e8ca3910bb504983779f` (tree
 `e8f64f78f7986193bdc0d01dfbc01740a130edcb`). The exact regression command and
-tool versions are recorded in the [DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+tool versions are recorded in the [DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 The benchmark records below were extracted from those three run logs; they are
 not a separate simulator invocation. All three seeds report identical cycles
 and traffic, independent Golden PASS, and UVM Warning/Error/Fatal `0/0/0`.
@@ -765,7 +765,7 @@ The owner overlap/contention covergroup is 100%; regression-wide URG is
 Line/Condition/FSM/Branch/Assert/Group
 `70.69/68.25/45.99/67.59/72.00/81.86%`, so v2 DV remains open. Exact clean
 worktree command, tool versions, and log archive checksum are in the
-[DV closure report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+[DV closure report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 ### Initial short Top-level Matrix + CNM profile
 
@@ -1114,7 +1114,7 @@ The new runs add functional coverage for GEMV shapes and Tile Forwarding but
 do not rerun the performance suites. Cycle, traffic, utilization, and TinyNPU
 comparisons above remain tied to their individually listed source/test SHAs
 and timing endpoints. No new PPA or system-level performance result is
-inferred from the coverage replay. See the [DV report](../verification/NMAFORGE_V2_DV_CLOSURE.md)
+inferred from the coverage replay. See the [DV report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md)
 for exact run IDs and the evidence archive.
 
 
@@ -1189,7 +1189,7 @@ make -C dv/block/compute/matrix/sim matrix-config-comparison \
 Seeds were 20261117, 20261118, and 20261119. Simulator version was Synopsys
 VCS `V-2023.12-SP1_Full64`; the aggregator ran with Python 3.12.13. The
 summarizer command is embedded in the evidence archive manifest and recorded in
-the [execution frontier](../exec-plans/active/execution-frontier.md).
+the [execution frontier](../exec-plans/archive/EXECUTION_FRONTIER_HISTORY.md).
 
 ## Latest verification-only provenance — 2026-11-06
 
@@ -1467,7 +1467,7 @@ The URG aggregate bounds confidence in this replay: functional group score is
 70.74/68.33/46.17/67.70%, and assertions have 17/22 real successes with zero
 failures/incomplete; two assertions have no attempts and only 1/3 cover
 properties matches. The complete three-seed URG disposition is in the [DV
-report](../verification/NMAFORGE_V2_DV_CLOSURE.md).
+report](../archive/verification_history/NMAFORGE_V2_DV_CLOSURE.md).
 
 Machine data: [CSV](../../benchmark/v2_top_matrix_cluster_profile_839b9af_3seed.csv),
 [profile JSON](../../benchmark/v2_top_matrix_cluster_profile_839b9af_3seed.json),

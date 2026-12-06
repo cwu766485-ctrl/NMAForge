@@ -136,10 +136,6 @@ module ai_tensor_sfu_stream #(
     reg [2:0]  fifo_head_r, fifo_tail_r;
     reg [3:0]  fifo_count_r;
 
-    reg signed [31:0] x_cache [0:CACHE_DEPTH-1];
-    reg signed [31:0] g_cache [0:CACHE_DEPTH-1];
-    reg signed [31:0] b_cache [0:CACHE_DEPTH-1];
-
     wire is_residual = (op_r == OP_RESIDUAL_I32);
     wire is_gelu     = (op_r == OP_GELU_Q8_8);
     wire is_ln       = (op_r == OP_LAYERNORM_Q15);
@@ -234,11 +230,53 @@ module ai_tensor_sfu_stream #(
     wire [31:0] gelu_piecewise = (fifo_x <= -32'sd512) ? 32'd0 :
                                  (fifo_x >= 32'sd512) ? fifo_x : m_gelu;
 
+    // ------------------------------------------------- row caches
+    // Two single-port SRAMs: x, and {beta, gamma} side by side. Each is filled
+    // completely before its first read, so one port is enough:
+    //   x           written in P_XREAD; read in P_LN_VAR, P_SM_SUM and P_OUT
+    //   gamma/beta  written up to rsp_count_r == rd_total_r; read in P_OUT, which
+    //               LayerNorm enters its first element only after that
+    // The synchronous read costs no cycle: while element i is consumed, i+1 is
+    // read, and element 0 comes from a register because its read would collide
+    // with the last fill write. A stalled element keeps the SRAM output.
+    wire row_fill = (phase_r != P_IDLE) && spad_rsp_valid && (outstanding_r != 0) &&
+                    is_rowop;
+    wire x_fill = row_fill && (rsp_seg == 2'd0);
+    wire g_fill = row_fill && (rsp_seg == 2'd1);
+    wire b_fill = row_fill && (rsp_seg == 2'd2);
+    wire wr_free;   // staged write slot is empty or retires this cycle
+    wire out_advance = (phase_r == P_OUT) && (!sa_valid_r || wr_free) &&
+                       (out_idx_r < len18) && (!is_ln || rsp_count_r >= rd_total_r);
+    wire row_advance = (phase_r == P_LN_VAR) || (phase_r == P_SM_SUM);
+    wire [CACHE_AW-1:0] fill_ci = rsp_row_elem[CACHE_AW-1:0];
+    wire [CACHE_AW-1:0] next_out_ci = out_idx_r[CACHE_AW-1:0] + 1'b1;
+    wire [CACHE_AW-1:0] next_row_ci = row_idx_r[CACHE_AW-1:0] + 1'b1;
+    wire [31:0] x_q, g_q, b_q;
+    reg  [31:0] x_first_r, g_first_r, b_first_r;
+    always @(posedge clk) begin
+        if (x_fill && fill_ci == 0) x_first_r <= spad_rdata;
+        if (g_fill && fill_ci == 0) g_first_r <= spad_rdata;
+        if (b_fill && fill_ci == 0) b_first_r <= spad_rdata;
+    end
+    ai_sram_1rw #(.DEPTH(CACHE_DEPTH), .ADDR_W(CACHE_AW), .LANES(1)) x_cache_u (
+        .clk(clk), .ce(x_fill || out_advance || row_advance), .we(x_fill),
+        .lane_we(1'b1),
+        .addr(x_fill ? fill_ci : (phase_r == P_OUT) ? next_out_ci : next_row_ci),
+        .d(spad_rdata), .q(x_q));
+    ai_sram_1rw #(.DEPTH(CACHE_DEPTH), .ADDR_W(CACHE_AW), .LANES(2)) gb_cache_u (
+        .clk(clk), .ce(g_fill || b_fill || (out_advance && is_ln)), .we(g_fill || b_fill),
+        .lane_we({b_fill, g_fill}),
+        .addr((g_fill || b_fill) ? fill_ci : next_out_ci),
+        .d({spad_rdata, spad_rdata}), .q({b_q, g_q}));
+    wire out_first = (out_idx_r == 18'd0);
+    wire signed [31:0] out_x = out_first ? x_first_r : x_q;
+    wire signed [31:0] out_g = out_first ? g_first_r : g_q;
+    wire signed [31:0] out_b = out_first ? b_first_r : b_q;
+    wire signed [31:0] row_x = (row_idx_r == 18'd0) ? x_first_r : x_q;
+
     // Cached-row operands for the next output element / iteration.
-    wire [CACHE_AW-1:0] out_ci = out_idx_r[CACHE_AW-1:0];
-    wire [CACHE_AW-1:0] row_ci = row_idx_r[CACHE_AW-1:0];
-    wire signed [31:0] out_x_centered = x_cache[out_ci] - mean_r;     // 32-bit wrap
-    wire signed [31:0] var_centered   = x_cache[row_ci] - mean_r;     // 32-bit wrap
+    wire signed [31:0] out_x_centered = out_x - mean_r;     // 32-bit wrap
+    wire signed [31:0] var_centered   = row_x - mean_r;     // 32-bit wrap
     wire signed [63:0] var_product    = var_centered * var_centered;
     wire out_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
                       (out_idx_r[15:0] > epsilon_r[15:0]);
@@ -259,11 +297,11 @@ module ai_tensor_sfu_stream #(
         m_gelu_product = fifo_x * (fifo_x + 32'sd512);
         case (phase_r)
             P_XREAD:  m_softmax_delta = $signed(spad_rdata) - max_r;
-            P_SM_SUM: m_softmax_delta = x_cache[row_ci] - max_r;
+            P_SM_SUM: m_softmax_delta = row_x - max_r;
             P_OUT: begin
-                m_softmax_delta = x_cache[out_ci] - max_r;
+                m_softmax_delta = out_x - max_r;
                 m_gamma_x = out_x_centered;
-                m_gamma = use_gamma_r ? g_cache[out_ci] : 32'sd32768;
+                m_gamma = use_gamma_r ? out_g : 32'sd32768;
             end
             default: begin end
         endcase
@@ -293,7 +331,7 @@ module ai_tensor_sfu_stream #(
     end
     wire wr_fire = spad_valid && spad_write && spad_ready;
     wire rd_fire = spad_valid && !spad_write && spad_ready;
-    wire wr_free = !wr_valid_r || wr_fire;
+    assign wr_free = !wr_valid_r || wr_fire;
 
     // Elementwise output for the FIFO head.
     wire ew_operands_ready = fifo_count_r >= {2'd0, operands};
@@ -312,7 +350,7 @@ module ai_tensor_sfu_stream #(
     wire watchdog_expired = busy && (watchdog_r != 0) && (cycle_count >= watchdog_r);
 
     integer i;
-    // Unreset payload buffers (LUT, FIFO, row caches): written before valid
+    // Unreset payload buffers (LUT, FIFO): written before valid
     // metadata/counts advance. Kept outside async-reset block to avoid
     // STARC05-1.3.1.3 on aresetn.
     always @(posedge clk) begin
@@ -324,12 +362,6 @@ module ai_tensor_sfu_stream #(
                 lut_r[{rsp_count_r[5:0], 2'd3}] <= spad_rdata[31:24];
             end else if (!is_rowop) begin
                 fifo_r[fifo_tail_r] <= spad_rdata;
-            end else begin
-                case (rsp_seg)
-                    2'd0: x_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                    2'd1: g_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                    default: b_cache[rsp_row_elem[CACHE_AW-1:0]] <= spad_rdata;
-                endcase
             end
         end
     end
@@ -620,12 +652,11 @@ module ai_tensor_sfu_stream #(
                                     wr_last_r <= (sa_idx_r == len18 - 18'd1);
                                 end else if (wr_fire) wr_valid_r <= 1'b0;
                             end
-                            if ((!sa_valid_r || wr_free) && out_idx_r < len18 &&
-                                (!is_ln || rsp_count_r >= rd_total_r)) begin
+                            if (out_advance) begin
                                 sa_valid_r <= 1'b1;
                                 sa_idx_r <= out_idx_r;
                                 sa_p1_r <= m_gamma_scaled;
-                                sa_beta_r <= beta_en_r ? b_cache[out_ci] : 32'sd0;
+                                sa_beta_r <= beta_en_r ? out_b : 32'sd0;
                                 sa_masked_r <= out_masked;
                                 sa_a_r <= sm_a;
                                 sa_qest_r <= sm_qest;
