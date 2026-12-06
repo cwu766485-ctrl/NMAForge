@@ -1,3 +1,5 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 
 SEED = $(shell date +%s)
 VCS ?= vcs
@@ -64,7 +66,7 @@ ai_smoke: ai_comp ai_run
 # ai_accel_compute_cluster and the command processor's tile-pipeline instance;
 # unrelated control, DMA, and scratchpad modules are excluded. All generated
 # artifacts are isolated under /tmp.
-AI_CLUSTER_COV_RUN ?= /tmp/nmaforge_compute_cluster_dut_cov_$(shell date +%Y%m%d_%H%M%S)
+AI_CLUSTER_COV_RUN ?= /tmp/nmaforge_compute_cluster_dut_cov_$(RUN_STAMP)
 AI_CLUSTER_COV_METRICS := line+cond+fsm+branch
 AI_CLUSTER_COV_SEEDS ?= 20261021 20261022 20261023 20261024 20261025
 AI_CLUSTER_EXTRA_COV_DBS ?=
@@ -129,7 +131,7 @@ ai_matrix_dma_overlap_probe: ai_comp
 # End-to-end INT8 digits MLP through ABI-v7 Matrix/SFU descriptors and the
 # production CMDQ/CPLQ/SPAD path. All generated model, simulator, and result
 # files are isolated under /tmp.
-AI_DIGITS_RUN ?= /tmp/nmaforge_digits_rtl_$(shell date +%Y%m%d_%H%M%S)
+AI_DIGITS_RUN ?= /tmp/nmaforge_digits_rtl_$(RUN_STAMP)
 AI_DIGITS_PYTHON ?= $(PYTHON)
 AI_DIGITS_MODEL ?=
 .PHONY: ai_digits_inference
@@ -170,7 +172,7 @@ ai_digits_inference:
 
 # Paired TinyNPU conv1x_mini graph through production top, Matrix/SFU/int8
 # engines, ABI-v7 command/completion queues, and an independent per-layer Golden.
-AI_TINYNPU_CNN_RUN ?= /tmp/nmaforge_tinynpu_cnn_rtl_$(shell date +%Y%m%d_%H%M%S)
+AI_TINYNPU_CNN_RUN ?= /tmp/nmaforge_tinynpu_cnn_rtl_$(RUN_STAMP)
 AI_TINYNPU_CNN_PYTHON ?= $(PYTHON)
 AI_TINYNPU_CNN_CLASSES ?= 4
 .PHONY: ai_tinynpu_cnn_match
@@ -215,7 +217,7 @@ ai_tinynpu_cnn_match_128k:
 
 # Trained Digits CNN demo. The same Top flow supports four- and ten-class
 # heads by running one four-output INT8 Matrix group per command chain.
-AI_TRAINED_CNN_RUN ?= /tmp/nmaforge_trained_cnn_demo_$(shell date +%Y%m%d_%H%M%S)
+AI_TRAINED_CNN_RUN ?= /tmp/nmaforge_trained_cnn_demo_$(RUN_STAMP)
 AI_TRAINED_CNN_PYTHON ?= python3
 AI_TRAINED_CNN_CLASSES ?= 4
 .PHONY: ai_trained_cnn_demo
@@ -250,7 +252,7 @@ ai_trained_cnn_dataset_regress:
 		--candidate-sha "$$(git rev-parse HEAD)" \
 		--out-dir "$(AI_TRAINED_CNN_RUN)/dataset_replay"
 
-AI_TENCLASS_CNN_RUN ?= /tmp/nmaforge_trained_cnn_tenclass_$(shell date +%Y%m%d_%H%M%S)
+AI_TENCLASS_CNN_RUN ?= /tmp/nmaforge_trained_cnn_tenclass_$(RUN_STAMP)
 .PHONY: ai_trained_cnn_tenclass_dataset_regress
 ai_trained_cnn_tenclass_dataset_regress:
 	$(MAKE) ai_trained_cnn_dataset_regress \
@@ -285,7 +287,7 @@ ai_transformer: ai_comp
 	./simv +ntb_random_seed=${SEED} +AI_RANDOM_CASES=0 +AI_SEED=$(AI_SEED) +ACLK_PERIOD_NS=$(ACLK_PERIOD_NS) -l ai_transformer.log
 
 # Round 3: H64 nonzero Q projection split over four legal 16x16 Matrix tiles.
-AI_H64_PROJECTION_RUN ?= /tmp/nmaforge_h64_projection_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_PROJECTION_RUN ?= /tmp/nmaforge_h64_projection_$(RUN_STAMP)
 AI_H64_PROJECTION_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_PROJECTION_SEED ?= 20261114
 .PHONY: ai_h64_projection_top
@@ -321,7 +323,7 @@ ai_h64_projection_top:
 # Round 17 DeiT preparation: execute one official-checkpoint patch-projection
 # 16-output/K=768 GEMM tile on Product Top. This is a real partial projection
 # datapoint, not a full 197-token Patch Embedding or encoder-layer claim.
-AI_DEIT_PATCH_RUN ?= /tmp/nmaforge_deit_patch_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_PATCH_RUN ?= /tmp/nmaforge_deit_patch_$(RUN_STAMP)
 AI_DEIT_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 AI_DEIT_MODEL_DIR ?= /tmp/nmaforge_deit_round17
 .PHONY: ai_deit_patch_projection_top
@@ -355,7 +357,7 @@ ai_deit_patch_projection_top:
 # Round 18: retain the Round 17 target unchanged and run the same official
 # checkpoint tile with a real 256-KiB Top and explicitly accounted 512-entry
 # CMDQ/CPLQ rings (40 KiB total queue storage).
-AI_DEIT_R18_RUN ?= /tmp/nmaforge_deit_round18_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R18_RUN ?= /tmp/nmaforge_deit_round18_$(RUN_STAMP)
 AI_DEIT_R18_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 AI_DEIT_R18_MODEL_DIR ?= /tmp/nmaforge_deit_round17
 .PHONY: ai_deit_round18_patch_tile_256k
@@ -388,7 +390,7 @@ ai_deit_round18_patch_tile_256k:
 	grep -q '^REPRESENTATIVE_MODEL_PASS desc=1 .*golden_words=256 useful_macs=12288 executed_macs=196608 padding_macs=184320 useful_output_elements=16 physical_output_elements=256 ' \
 		"$(AI_DEIT_R18_RUN)/run.log"
 
-AI_DEIT_R18_SM_RUN ?= /tmp/nmaforge_deit_softmax197_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R18_SM_RUN ?= /tmp/nmaforge_deit_softmax197_$(RUN_STAMP)
 AI_DEIT_R18_SM_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 .PHONY: ai_deit_round18_softmax197_256k
 ai_deit_round18_softmax197_256k:
@@ -416,7 +418,7 @@ ai_deit_round18_softmax197_256k:
 # Round 19: full 196-patch x 192-channel DeiT-Tiny Patch Embedding on the
 # 256-KiB Product Top. Weight and CLS/position correction tiles are DMA
 # streamed immediately before their consuming GEMM/Residual descriptors.
-AI_DEIT_R19_RUN ?= /tmp/nmaforge_deit_round19_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R19_RUN ?= /tmp/nmaforge_deit_round19_$(RUN_STAMP)
 AI_DEIT_R19_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 AI_DEIT_R19_MODEL_DIR ?= /tmp/nmaforge_deit_round17
 .PHONY: ai_deit_round19_full_patch_embedding_256k
@@ -461,7 +463,7 @@ ai_deit_round19_full_patch_embedding_256k:
 # opcode-0x38 LayerNorm row directly from the Matrix-A packed output.  The
 # affine tensors are loaded through the existing late-DMA path and the three
 # dead embedding scratch regions are reused only after descriptor 467.
-AI_DEIT_R21_RUN ?= /tmp/nmaforge_deit_round21_ln_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R21_RUN ?= /tmp/nmaforge_deit_round21_ln_$(RUN_STAMP)
 AI_DEIT_R21_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 AI_DEIT_R21_MODEL_DIR ?= /tmp/nmaforge_deit_round17
 AI_DEIT_R21_ROW ?= 1
@@ -506,7 +508,7 @@ ai_deit_round21_layernorm_row_256k:
 
 # Round 5: one nonzero H64 FFN-up tile, with input/descriptors/weights loaded
 # through the real AXI4 DMA before the Product Top command doorbell.
-AI_H64_FFN_TILE_RUN ?= /tmp/nmaforge_h64_ffn_tile_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_FFN_TILE_RUN ?= /tmp/nmaforge_h64_ffn_tile_$(RUN_STAMP)
 AI_H64_FFN_TILE_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_FFN_TILE_SEED ?= 20261115
 .PHONY: ai_h64_ffn_tile_dma
@@ -546,7 +548,7 @@ ai_h64_ffn_tile_dma:
 
 # Round 4: Product Top executes position add, 64-wide LayerNorm, layout
 # conversion and all H64 Q/K/V projections; intermediate SPAD words are Golden checked.
-AI_H64_PRELN_QKV_RUN ?= /tmp/nmaforge_h64_preln_qkv_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_PRELN_QKV_RUN ?= /tmp/nmaforge_h64_preln_qkv_$(RUN_STAMP)
 AI_H64_PRELN_QKV_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_PRELN_QKV_SEED ?= 20261114
 .PHONY: ai_h64_preln_qkv_top
@@ -582,7 +584,7 @@ ai_h64_preln_qkv_top:
 		"$(AI_H64_PRELN_QKV_RUN)/run.log"
 
 # Four-token/four-head attention extends the validated Pre-LN/QKV chain.
-AI_H64_ATTENTION_RUN ?= /tmp/nmaforge_h64_attention_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_ATTENTION_RUN ?= /tmp/nmaforge_h64_attention_$(RUN_STAMP)
 AI_H64_ATTENTION_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_ATTENTION_SEED ?= 20261114
 .PHONY: ai_h64_attention_top
@@ -618,7 +620,7 @@ ai_h64_attention_top:
 
 # Round 7: unified, nonzero H64 decoder graph. All compute descriptors run in
 # one Product Top instance; the test checks the final physical memory image.
-AI_H64_DECODER_RUN ?= /tmp/nmaforge_h64_decoder_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_DECODER_RUN ?= /tmp/nmaforge_h64_decoder_$(RUN_STAMP)
 AI_H64_DECODER_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_DECODER_SEED ?= 20261114
 .PHONY: ai_h64_decoder_block_top
@@ -656,7 +658,7 @@ ai_h64_decoder_block_top:
 
 # Round 8: same 189-descriptor decoder, with matrix weights fetched from the
 # behavioral external AXI memory through the product DMA before CMDQ issue.
-AI_H64_DMA_RUN ?= /tmp/nmaforge_h64_dma_decoder_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_DMA_RUN ?= /tmp/nmaforge_h64_dma_decoder_$(RUN_STAMP)
 AI_H64_DMA_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_DMA_SEED ?= 20261115
 .PHONY: ai_h64_decoder_dma_top
@@ -702,7 +704,7 @@ ai_h64_decoder_dma_top:
 
 # Round 8 Gate 2 bring-up: persist RTL-produced H64 K/V projections in the
 # Product KV engine and read each token/head slice back without resetting Top.
-AI_H64_KV_RUN ?= /tmp/nmaforge_h64_kv_roundtrip_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_KV_RUN ?= /tmp/nmaforge_h64_kv_roundtrip_$(RUN_STAMP)
 AI_H64_KV_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_KV_SEED ?= 20261115
 AI_H64_KV_GENERATOR_FLAGS ?= --kv-roundtrip
@@ -753,7 +755,7 @@ ai_h64_kv_attention_top: ai_h64_kv_roundtrip_top
 
 # Research opcode 0x3a performs Residual -> packed INT8 Requant in one SFU
 # command. The same Product Top and generated data are used for both sides.
-AI_SFU_FUSION_RUN ?= /tmp/nmaforge_sfu_fusion_$(shell date +%Y%m%d_%H%M%S)
+AI_SFU_FUSION_RUN ?= /tmp/nmaforge_sfu_fusion_$(RUN_STAMP)
 AI_SFU_FUSION_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_SFU_FUSION_SEED ?= 20261115
 .PHONY: ai_sfu_residual_requant_ab
@@ -861,11 +863,11 @@ ai_spad_arb_run: ai_spad_arb_comp
 # Standalone arbiter code-coverage capture.  Keep all generated artifacts in
 # an isolated run directory so this gate does not overwrite the functional
 # smoke executable or its logs.
-SPAD_ARB_COV_RUN ?= /tmp/nmaforge_spad_arbiter_cov_$(shell date +%Y%m%d_%H%M%S)
+SPAD_ARB_COV_RUN ?= /tmp/nmaforge_spad_arbiter_cov_$(RUN_STAMP)
 SPAD_ARB_COV_METRICS := line+cond+tgl+branch+assert
-COMPUTE_SPAD_MUX_RR_RUN ?= /tmp/nmaforge_compute_spad_mux_rr_$(shell date +%Y%m%d_%H%M%S)
+COMPUTE_SPAD_MUX_RR_RUN ?= /tmp/nmaforge_compute_spad_mux_rr_$(RUN_STAMP)
 COMPUTE_SPAD_MUX_RR_METRICS := line+cond+tgl+branch+assert
-COMPUTE_SPAD_PATH_RUN ?= /tmp/nmaforge_compute_spad_path_$(shell date +%Y%m%d_%H%M%S)
+COMPUTE_SPAD_PATH_RUN ?= /tmp/nmaforge_compute_spad_path_$(RUN_STAMP)
 COMPUTE_SPAD_PATH_METRICS := line+cond+tgl+branch+assert
 
 .PHONY: ai_spad_arb_cov
@@ -1015,7 +1017,7 @@ ai_cnm_a2_gemv_bench: ai_cnm_a2_gemv_bench_run
 # address and seed, then independently reduced by the testbench reference.
 CNM_RANDOM_SEEDS ?= 20261021 20261022 20261023
 ifndef CNM_RANDOM_OUT_DIR
-CNM_RANDOM_OUT_DIR := /tmp/nmaforge_cnm_random_$(shell date +%Y%m%d_%H%M%S)
+CNM_RANDOM_OUT_DIR := /tmp/nmaforge_cnm_random_$(RUN_STAMP)
 endif
 ai_cnm_random_compile:
 	mkdir -p $(CNM_RANDOM_OUT_DIR)
@@ -1102,7 +1104,7 @@ clean:
 	rm -rf csrc simv* *.log ucli.key *.vpd vc_hdrs.h DVE* novas* *.daidir *.vdb *.key
 
 # Reproducible two-layer >=100K-MAC INT8 pointwise CNN through production Top CMDQ.
-AI_REPRESENTATIVE_RUN ?= /tmp/nmaforge_representative_cnn_$(shell date +%Y%m%d_%H%M%S)
+AI_REPRESENTATIVE_RUN ?= /tmp/nmaforge_representative_cnn_$(RUN_STAMP)
 AI_REPRESENTATIVE_PYTHON ?= $(PYTHON)
 AI_REPRESENTATIVE_SEED ?= 20261108
 AI_REPRESENTATIVE_SPAD_WORDS_PER_BANK ?= 8192
@@ -1141,7 +1143,7 @@ ai_representative_cnn:
 
 # Round 22: measured Top DMA preload of live trained-CNN inputs, weights and
 # descriptors. Poison/sentinel writes remain test-only AXI-Lite setup.
-AI_REPRESENTATIVE_DMA_RUN ?= /tmp/nmaforge_representative_cnn_dma_$(shell date +%Y%m%d_%H%M%S)
+AI_REPRESENTATIVE_DMA_RUN ?= /tmp/nmaforge_representative_cnn_dma_$(RUN_STAMP)
 AI_REPRESENTATIVE_DMA_PYTHON ?= $(PYTHON)
 AI_REPRESENTATIVE_DMA_SEED ?= 20261119
 AI_REPRESENTATIVE_DMA_TEST_RANK ?= 0
@@ -1186,7 +1188,7 @@ ai_representative_trained_cnn_dma:
 
 # Trained synthetic H=16/two-head QKV projection subgraph through Top CMDQ.
 # This is deliberately a QKV-only Gate G2 workload, not full Transformer DV.
-AI_H16_QKV_RUN ?= /tmp/nmaforge_h16_qkv_$(shell date +%Y%m%d_%H%M%S)
+AI_H16_QKV_RUN ?= /tmp/nmaforge_h16_qkv_$(RUN_STAMP)
 AI_H16_QKV_PYTHON ?= python3.12
 AI_H16_QKV_SEED ?= 20261113
 .PHONY: ai_h16_qkv_top
@@ -1223,7 +1225,7 @@ ai_h16_qkv_top:
 	grep -q '^REPRESENTATIVE_MODEL_PASS desc=3 .*golden_words=384 useful_macs=6144 ' \
 		"$(AI_H16_QKV_RUN)/run.log"
 
-AI_H16_ATTENTION_RUN ?= /tmp/nmaforge_h16_attention_$(shell date +%Y%m%d_%H%M%S)
+AI_H16_ATTENTION_RUN ?= /tmp/nmaforge_h16_attention_$(RUN_STAMP)
 AI_H16_ATTENTION_PYTHON ?= python3.12
 AI_H16_ATTENTION_SEED ?= 20261113
 .PHONY: ai_h16_attention_top
@@ -1259,7 +1261,7 @@ ai_h16_attention_top:
 		-l $(AI_H16_ATTENTION_RUN)/run.log
 	grep -q '^REPRESENTATIVE_MODEL_PASS ' "$(AI_H16_ATTENTION_RUN)/run.log"
 
-AI_H16_TRANSFORMER_RUN ?= /tmp/nmaforge_h16_transformer_$(shell date +%Y%m%d_%H%M%S)
+AI_H16_TRANSFORMER_RUN ?= /tmp/nmaforge_h16_transformer_$(RUN_STAMP)
 AI_H16_TRANSFORMER_PYTHON ?= python3.12
 AI_H16_TRANSFORMER_SEED ?= 20261114
 .PHONY: ai_h16_transformer_top
@@ -1297,7 +1299,7 @@ ai_h16_transformer_top:
 	grep -q '^REPRESENTATIVE_MODEL_PASS ' "$(AI_H16_TRANSFORMER_RUN)/run.log"
 
 # Round 16: true H16 incremental KV append and per-token Top Golden checks.
-AI_H16_INCREMENTAL_RUN ?= /tmp/nmaforge_h16_incremental_$(shell date +%Y%m%d_%H%M%S)
+AI_H16_INCREMENTAL_RUN ?= /tmp/nmaforge_h16_incremental_$(RUN_STAMP)
 AI_H16_INCREMENTAL_PYTHON ?= python3.12
 AI_H16_INCREMENTAL_SEED ?= 20261116
 AI_H16_INCREMENTAL_POLICY ?= gemm
@@ -1330,7 +1332,7 @@ ai_h16_incremental_decode:
 		--run-dir "$(AI_H16_INCREMENTAL_RUN)"
 
 # Round 13: live CMDQ/CPLQ software runtime over real compute descriptors.
-AI_CMDQ_STREAM_RUN ?= /tmp/nmaforge_cmdq_stream_$(shell date +%Y%m%d_%H%M%S)
+AI_CMDQ_STREAM_RUN ?= /tmp/nmaforge_cmdq_stream_$(RUN_STAMP)
 AI_CMDQ_STREAM_COUNT ?= 512
 AI_CMDQ_STREAM_SEED ?= 20261115
 .PHONY: ai_cmdq_stream_runtime
@@ -1357,7 +1359,7 @@ ai_cmdq_stream_runtime:
 # Round 15 G1: two independently generated H64 token invocations in one
 # unreset Product Top. Stage 1 publishes only its input embedding and new
 # descriptors; historical K/V must survive stage 0 completion retirement.
-AI_H64_PERSISTENT_RUN ?= /tmp/nmaforge_h64_persistent_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_PERSISTENT_RUN ?= /tmp/nmaforge_h64_persistent_$(RUN_STAMP)
 AI_H64_PERSISTENT_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_PERSISTENT_SEED ?= 20261116
 AI_H64_PERSISTENT_TOKENS ?= 1,7
@@ -1407,7 +1409,7 @@ ai_h64_persistent_two_token ai_h64_persistent_sequence:
 
 # Round 16 Gate 1: four sequential layer invocations in one unreset Product
 # Top. Layer N+1 reads Layer N's residual2 from SPAD; its inputs.memh is empty.
-AI_H64_FOUR_LAYER_RUN ?= /tmp/nmaforge_h64_four_layer_$(shell date +%Y%m%d_%H%M%S)
+AI_H64_FOUR_LAYER_RUN ?= /tmp/nmaforge_h64_four_layer_$(RUN_STAMP)
 AI_H64_FOUR_LAYER_PYTHON ?= /tmp/nmaforge_round10_venv/bin/python
 AI_H64_FOUR_LAYER_SEED ?= 20261116
 AI_H64_FOUR_LAYER_TOKENS ?= 1,7,42,3
@@ -1512,7 +1514,7 @@ ai_h64_four_layer_top_argmax: ai_h64_four_layer_top
 
 # Round 23: train/export a bounded GPT-2-like synthetic-token LM, validate the
 # independent scalar INT8 reference, and run eight host-feedback Top steps.
-AI_TINY_GPT2_RUN ?= /tmp/nmaforge_tiny_gpt2_$(shell date +%Y%m%d_%H%M%S)
+AI_TINY_GPT2_RUN ?= /tmp/nmaforge_tiny_gpt2_$(RUN_STAMP)
 AI_TINY_GPT2_PYTHON ?= python3.12
 AI_TINY_GPT2_SEED ?= 20261123
 .PHONY: ai_tiny_gpt2_top
@@ -1552,7 +1554,7 @@ ai_spad_capacity_boundaries: ai_comp
 # Top in a 256 KiB SPAD configuration. This is a repack-only integration
 # test; its source tensor is preloaded and it does not claim a QKV producer or
 # Attention consumer path.
-AI_DEIT_R29_RUN ?= /tmp/nmaforge_deit_round29_top_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R29_RUN ?= /tmp/nmaforge_deit_round29_top_$(RUN_STAMP)
 AI_DEIT_R29_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 .PHONY: ai_deit_round29_top_repack_256k
 ai_deit_round29_top_repack_256k:
@@ -1579,7 +1581,7 @@ ai_deit_round29_top_repack_256k:
 # Round 30: full 197x192/3-head physical-layout boundary qualification for
 # opcode 0x3b. The fixture models the real Matrix-A sparse tile address space;
 # it is still a repack-only test and does not claim QKV/Attention integration.
-AI_DEIT_R30_RUN ?= /tmp/nmaforge_deit_round30_repack_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R30_RUN ?= /tmp/nmaforge_deit_round30_repack_$(RUN_STAMP)
 AI_DEIT_R30_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 AI_DEIT_R30_LAYOUT ?= q_dense
 .PHONY: ai_deit_round30_top_repack_256k
@@ -1609,7 +1611,7 @@ ai_deit_round30_top_repack_256k:
 # then append all three 0x3b layouts for each head in the same unreset Top.
 # Retirement-time AXI-Lite checkpoints observe each repack result before the
 # following descriptor reuses the low 16 KiB destination buffer.
-AI_DEIT_R30_QKV_RUN ?= /tmp/nmaforge_deit_round30_qkv_repack_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R30_QKV_RUN ?= /tmp/nmaforge_deit_round30_qkv_repack_$(RUN_STAMP)
 AI_DEIT_R30_QKV_SOURCE ?= /tmp/nmaforge_deit_round26_qkv197_rerun/workload
 AI_DEIT_R30_QKV_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 .PHONY: ai_deit_round30_qkv_repack_256k
@@ -1645,7 +1647,7 @@ ai_deit_round30_qkv_repack_256k:
 # projection workload feed 0x3b Repack, QK, Softmax, probability pack and AV.
 # Descriptors are streamed in bounded batches through the real 512-entry
 # CMDQ/CPLQ ring; checkpoint reads are passive SPAD observations only.
-AI_DEIT_R30_CONT_RUN ?= /tmp/nmaforge_deit_round30_continuous_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R30_CONT_RUN ?= /tmp/nmaforge_deit_round30_continuous_$(RUN_STAMP)
 AI_DEIT_R30_CONT_SOURCE ?= /tmp/nmaforge_deit_round26_qkv197_rerun/workload
 AI_DEIT_R30_CONT_PYTHON ?= /tmp/nmaforge_deit_round17_venv/bin/python
 .PHONY: ai_deit_round30_continuous_attention_256k
@@ -1682,7 +1684,7 @@ ai_deit_round30_continuous_attention_256k:
 
 # Full 197-query attention reuses one bounded Score/Probability/AV workspace
 # after each query block retires. Q/K/V remain actual Product Top outputs.
-AI_DEIT_R30_FULL_RUN ?= /tmp/nmaforge_deit_round30_full_attention_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R30_FULL_RUN ?= /tmp/nmaforge_deit_round30_full_attention_$(RUN_STAMP)
 .PHONY: ai_deit_round30_full_attention_256k
 ai_deit_round30_full_attention_256k:
 	test ! -e "$(AI_DEIT_R30_FULL_RUN)"
@@ -1721,7 +1723,7 @@ ai_deit_round30_full_attention_256k:
 
 # Round31 extends one checked 16-query/three-head AV block through official
 # Layer-0 Wo partial projections and INT32 head merge on the same Product Top.
-AI_DEIT_R31_WO_RUN ?= /tmp/nmaforge_deit_round31_wo_top_$(shell date +%Y%m%d_%H%M%S)
+AI_DEIT_R31_WO_RUN ?= /tmp/nmaforge_deit_round31_wo_top_$(RUN_STAMP)
 AI_DEIT_R31_WO_SOURCE ?= ../../../../benchmark/deit/round26/evidence/qkv197/workload
 AI_DEIT_R31_WO_CHECKPOINT ?= /tmp/nmaforge_deit_tiny_b3428f18_pytorch_model.bin
 AI_DEIT_R31_WO_PYTHON ?= /tmp/nmaforge_v1_2_integrated_venv/bin/python

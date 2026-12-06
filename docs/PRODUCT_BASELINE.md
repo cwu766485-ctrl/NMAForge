@@ -129,7 +129,7 @@ current parity and protection contract and cannot be reused unchanged.
 | Release | The integrator must release `aresetn` synchronously to `aclk`, or meet recovery/removal timing. The top has no internal reset synchronizer |
 | Traffic | No functional transaction until state has been re-initialized after release |
 | Static-analysis constraints | [`a8_constraints.sgdc`](../dv/spyglass/a8_constraints.sgdc): one clock, one reset |
-| Timing target | 250 MHz (4.0 ns), carried over from the historical study. It has **not** been shown for V1.7, and there is no V1.7 SDC in the repository |
+| Timing target | 250 MHz (4.0 ns). V1.7.1 meets setup pre-layout at five corners in the ASIC configuration (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`); SDC in [`syn/asic/sdc/`](../syn/asic/sdc/). Not post-layout or sign-off; see section 9 |
 
 ## 7. DV status
 
@@ -148,7 +148,15 @@ run on a clean export of the source commit.
 | DMA block UVM | n/a | 19/19 tests pass, plus the 12-case store-side `output_gate1` scoreboard |
 | `ai_cnm_signoff` and SPAD-arbiter test | Block level | Pass. `signoff` is the Makefile target name, not a sign-off claim |
 | Command-processor, Matrix, SFU and CNN/KV block suites | n/a | Pass, recorded in the [update log](project_update_log.md) |
-| FP block suite | n/a | **No V1.7 run recorded** |
+| FP block suite (`run`, `dot-core-*`, `dot-uvm-regress`) | n/a | Pass on V1.7.1, 2026-12-06; UVM 220/220 bit-exact on each of two seeds |
+| Real compute-cluster UVM, `uvm_compute_cluster_regress` | 512 KiB | **Fails its coverage gate** on V1.7 and V1.7.1: applicable compute coverage 80 %, `matrix_banked_fault_cancel` and `cplq_full` never hit. All functional checks before the gate pass. Open |
+
+V1.7.1 rerun (2026-12-06, VCS V-2023.12-SP1, Makefile-default SPAD size):
+top-level UVM `uvm_p2_dut_cov_regress` and `uvm_xprop`, `ai_smoke`, the seeded
+regression, `ai_precheck`, `ai_cnm_signoff`, `ai_no_cnm_check`, control UVM
+(9/9), DMA UVM (19/19), the FP suite and `syn/asic/tb/run_spad_checks.sh` all
+pass. The compute-cluster row above is the only failing gate, and it fails on
+the V1.7 baseline as well.
 
 Opcode support in the top-level UVM platform is 30/30: 27 opcodes have a golden
 or DMA predictor and the three macro opcodes have a child-sequence check. This
@@ -204,17 +212,13 @@ full-size memory or a netlist.
 
 | Goal | Fatal | Error | Warning | Info | Note |
 |---|---:|---:|---:|---:|---|
-| Lint `lint_rtl` | 0 | 0 | **1** | 3 | 40 further warnings waived in `a8_lint_waivers.swl`. The baseline gate allows 0, so `run_spyglass_a8.sh lint` **exits 1** |
-| CDC `cdc_setup` | 0 | 0 | 0 | 9 | |
-| CDC `cdc_verify_struct` | 0 | 0 | 0 | 55 | One clock domain |
-| RDC `rdc_verify_struct` | 0 | 0 | 0 | 49 | One reset domain; `report_all_reset_cross no` |
+| Lint `lint_rtl` | 0 | 0 | 0 | 3 | Rerun on V1.7.1 on 2026-12-06; 40 warnings waived in `a8_lint_waivers.swl`; `run_spyglass_a8.sh lint` passes its baseline gate |
+| CDC `cdc_setup` | 0 | 0 | 0 | 9 | 2026-12-04 |
+| CDC `cdc_verify_struct` | 0 | 0 | 0 | 55 | One clock domain, 2026-12-04 |
+| RDC `rdc_verify_struct` | 0 | 0 | 0 | 49 | One reset domain; `report_all_reset_cross no`, 2026-12-04 |
 
-The open lint item is `STARC05-1.3.1.3 AsyncResetOtherUse`: `source_word_r` in
-`rtl/compute/kv/ai_kv_cache_engine.v:163` is written inside an
-asynchronously reset process but has no reset value, so `aresetn` becomes part
-of its enable. It needs an RTL fix or a reviewed waiver. The update-log entry
-for `5ba77892` says 0 lint warnings; the rerun and the report retained from that
-day both show 1.
+The former open lint item (`AsyncResetOtherUse` on `source_word_r` in the KV
+engine) was closed by resetting the register in `59144409`.
 
 The experimental dual-clock path was last analyzed on 2026-11-30 and has not
 been rerun on V1.7.
@@ -225,37 +229,29 @@ Details: [static-analysis report](verification/STATIC_ANALYSIS_REPORT.md) ·
 
 ## 9. ASIC implementation status
 
-| Step | V1.7 status |
+| Step | V1.7.1 status |
 |---|---|
-| Logic synthesis | **Not run** |
-| PrimeTime STA | **Not run** |
+| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT; closes at 4.0 ns at the ssg 0.81 V −40 °C corner |
+| PrimeTime STA | PT V-2023.12-SP2, five corners; setup WNS ≥ 0 everywhere, slow-corner margin ≈ 0. Hold and reset-removal checks are open with an ideal clock |
 | LEC, DFT, gate-level simulation | Not run |
 | SAIF-based power | Not run |
 | Place and route, sign-off DRC/LVS | Not run |
 
-Historical data, **not** V1.7 PPA:
+Setup WNS per corner, area and commands are in the
+[update log](project_update_log.md) entry "Timing changes toward 250 MHz,
+step 1". The flow is [`syn/asic/`](../syn/asic/); libraries, SRAM macros and the
+private environment file stay outside the repository. The ASIC build replaces
+the behavioural scratchpad and SFU operand caches with SRAM wrappers;
+`syn/asic/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
 
-- The [TSMC 28 nm study](verification/TSMC28_SYNTHESIS_REPORT.md) covered the
-  full top at TT, 0.9 V, 25 °C and 4.0 ns. Its exact source commit cannot be
-  recovered.
-- Later block-level runs, including the standalone 16×16 array, are in the
-  [performance and PPA report](architecture/PERFORMANCE_PPA_REPORT_ZH.md).
+Still needed before sign-off: floorplan, clock-tree synthesis and hold fixing,
+a reset tree for `aresetn` removal, post-route STA with parasitics, LEC, DFT and
+SAIF-based power.
 
-### Needed before V1.7 synthesis and STA
-
-1. Freeze the source commit and confirm that no uncommitted RTL is included.
-2. Write a private SRAM wrapper that meets section 5, and decide how parity is
-   implemented. Without `VCS` the repository RTL instantiates XPM, which Design
-   Compiler cannot map.
-3. Write an SDC: `aclk`, `aresetn` recovery/removal, AXI and IRQ I/O delays,
-   uncertainty and any exceptions.
-4. Choose libraries and corners for setup and hold.
-5. Provide a full-top synthesis script. The tracked `syn/` scripts cover the
-   compute cluster and Matrix blocks only.
-6. Confirm the configuration to synthesize. The product default has CNM enabled;
-   the [pre-synthesis decision record](verification/PRE_SYNTHESIS_DECISIONS.md)
-   describes a CNM-free alternative and the comparison runs.
-7. Close or disposition the lint item in section 8.
+Historical data, **not** V1.7 PPA: the earlier
+[TSMC 28 nm study](verification/TSMC28_SYNTHESIS_REPORT.md) (TT only, source
+commit unknown) and the block-level runs in the
+[performance and PPA report](architecture/PERFORMANCE_PPA_REPORT_ZH.md).
 
 ## 10. Maintaining this page
 

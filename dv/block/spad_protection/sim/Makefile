@@ -1,8 +1,10 @@
+# Evaluated once so every target of one make call shares the run directory.
+RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 ROOT := $(abspath ../../../../)
 VCS ?= vcs
 URG ?= urg
 SEED ?= 20261016
-RUN_TAG ?= a10_spad_protection_$(shell date +%Y%m%d_%H%M%S)
+RUN_TAG ?= a10_spad_protection_$(RUN_STAMP)
 RUN_ROOT ?= $(ROOT)/runs/spad_protection/$(RUN_TAG)
 COVERAGE := line+cond+tgl+branch
 SIMV := $(RUN_ROOT)/simv
