@@ -1,5 +1,51 @@
 # Project update log
 
+## 400 MHz branch performance against the 250 MHz base — 2026-12-06
+
+The same targets were run on `main` (9c9c322d, V1.7.1, 250 MHz base) and on this
+branch (two RTL files differ: the FP dot core and the SFU core). VCS
+V-2023.12-SP1, pre-layout RTL. Times are cycles × 4.0 ns or × 2.5 ns. The
+behavioural DDR model counts latency in cycles, so the conversion assumes
+memory scales with the clock. Real DDR latency is fixed in nanoseconds, so
+workloads limited by memory gain less than 1.6×. Full table:
+[`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv).
+
+| Workload | 250 MHz cycles | 400 MHz cycles | 250 MHz | 400 MHz |
+|---|---:|---:|---:|---:|
+| A2 GEMV L=256 | 2,073 | 2,073 | 8.29 µs | 5.18 µs |
+| A3 GEMM L=256 | 1,035 | 1,035 | 4.14 µs | 2.59 µs |
+| FP16 dot, 3 tiles × 1024, ping-pong | 5,374 | 5,375 | 21.50 µs | 13.44 µs |
+| BF16 dot, 1 tile × 1024 | 2,100 | 2,101 | 8.40 µs | 5.25 µs |
+| H16 Transformer block, end to end | 50,329 | 50,329 | 201.3 µs | 125.8 µs |
+| H64 decoder block, end to end | 235,887 | 235,887 | 943.6 µs | 589.7 µs |
+| H64 four layers, end to end | 202,670 | 202,670 | 810.7 µs | 506.7 µs |
+| Representative CNN, end to end | 163,280 | 163,280 | 653.1 µs | 408.2 µs |
+| Digits, 360 samples | 21,898 | 21,898 | 87.6 µs | 54.7 µs |
+| Compute cluster, 4 tasks in parallel | 767 | 767 | 3.07 µs | 1.92 µs |
+
+- Cycle counts are identical except for the FP dot core, which takes 0 to 5
+  more cycles per job because of the product register. The SFU output
+  register costs no cycles in these workloads.
+- Matrix size and configuration sweep
+  (`COMPUTE_PERF_OUT=... bash benchmark/run_compute_performance.sh`, seeds
+  20261025–27): 165/165 golden PASS. Matrix RTL is identical on both branches.
+  The 16×16 array runs 32×32×64 in 565 cycles (116 MAC/cycle), about
+  58 GOPS at 250 MHz and 93 GOPS at 400 MHz.
+- Commands, in `dv/subsystem/top_smoke/sim`: `make ai_cnm_compare`,
+  `ai_fp_dot_dma_benchmark`, `ai_h16_transformer_top`,
+  `ai_representative_cnn`, `ai_digits_inference`, and
+  `ai_h64_decoder_block_top` / `ai_h64_four_layer_top` with the
+  `AI_H64_*_PYTHON` variables set to `python3.12`, because the old
+  `/tmp` virtualenv was gone. Cluster:
+  `make -C dv/uvm/sim uvm_compute_cluster_regress COMPUTE_CLUSTER_UVM_SEEDS=20261025`.
+- Not run:
+  - `ai_tiny_gpt2_top` needs torch, which is not installed.
+  - `ai_deit_round30_full_attention_256k` needs a round-26 workload under
+    `/tmp` that no longer exists.
+  - `ai_sfu_residual_requant_ab` simulates on both branches, but its
+    Makefile expects an `R9_SFU_COMMAND` line that the bench no longer prints.
+    This existing gate failure is unrelated to the clock work.
+
 ## 400 MHz (2.5 ns) pre-layout setup closure, research branch — 2026-12-06
 
 Branch `research/nmaforge-v1.7.1-400mhz` (not merged). ASIC configuration
