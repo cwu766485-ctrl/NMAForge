@@ -35,7 +35,10 @@ module ai_accel_top #(
     // 0 builds without the bank-local CNM engine (opcodes 0x20/0x21 then
     // complete with ERR_OP; CAP2[11] reads 0). Round 40 measured no decode
     // benefit from it, so a PPA build may drop it.
-    parameter integer ENABLE_CNM = 1
+    parameter integer ENABLE_CNM = 1,
+    // 0 drops the Matrix GEMM B-tile cache (32,768 flops). Results are
+    // unchanged; B tiles are then always fetched from the scratchpad.
+    parameter integer ENABLE_MATRIX_B_CACHE = 1
 )(
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 ACLK CLK" *)
     (* X_INTERFACE_PARAMETER = "XIL_INTERFACENAME ACLK, ASSOCIATED_BUSIF S_AXI:M_AXI, ASSOCIATED_RESET aresetn" *)
@@ -1458,7 +1461,10 @@ module ai_accel_top #(
     // 执行 VDOT/GEMV/GEMM_TILE，并把结果写回 scratchpad。
     // Compute engines are grouped structurally; this top retains launch
     // decoding, scratchpad arbitration and all external integration.
-    ai_accel_compute_cluster #(.ENABLE_CNM(ENABLE_CNM)) compute_cluster_u(
+    ai_accel_compute_cluster #(
+        .ENABLE_CNM(ENABLE_CNM),
+        .ENABLE_MATRIX_B_CACHE(ENABLE_MATRIX_B_CACHE)
+    ) compute_cluster_u(
         .aclk(aclk), .aresetn(aresetn), .core_start(core_start),
         .core_abort(core_abort), .banked_op(banked_op),
         .tensor_matrix_op(tensor_matrix_op), .tensor_sfu_op(tensor_sfu_op),

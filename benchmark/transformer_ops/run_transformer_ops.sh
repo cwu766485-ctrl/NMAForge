@@ -26,7 +26,7 @@ test -z "$(git -C "$TINY_NPU_ROOT" status --porcelain --untracked-files=no)"
 # Product Top SFU log uses the legacy build.
 R="$ROOT/rtl"
 SFU_SRC=("$R/compute/common/ai_unsigned_divider.v" "$R/compute/common/ai_integer_sqrt.v"
-  "$R/compute/sfu/ai_tensor_sfu_math.v" "$R/compute/sfu/ai_tensor_sfu_stream.v"
+  "$R/compute/sfu/ai_tensor_sfu_math.v" "$R/memory/ai_sram_1rw.v" "$R/compute/sfu/ai_tensor_sfu_stream.v"
   "$R/compute/sfu/ai_tensor_sfu_core.v" "$HERE/tb_nma_sfu_ops_perf.sv")
 $VCS -Mdir="$OUT/nma_csrc" -top tb_nma_sfu_ops_perf "${SFU_SRC[@]}" \
   -o "$OUT/nma_simv" -l "$OUT/nma_compile.log" >/dev/null

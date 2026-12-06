@@ -50,6 +50,7 @@ cksum_dir/
 default.svf
 lc_output.txt
 syn/out/
+syn/private/
 tmp/
 docs/hardware/
 

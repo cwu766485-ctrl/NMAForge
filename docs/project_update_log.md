@@ -1,5 +1,102 @@
 # Project update log
 
+## Timing changes toward 250 MHz, step 1 — 2026-12-05
+
+Pre-layout STA of the 5 ns full top (DC at ssg 125C) showed every module about 0.8 ns short at
+ssg -40C, the slower corner in this library. Logic depth on the long paths was 100 to 160 levels.
+RTL changes; results and ABI unchanged:
+
+- `ai_parallel_compute_dispatcher.v`, `ai_command_processor.v`: the descriptor validator's size
+  arithmetic is registered. DECODE spends one settle cycle; the fetched descriptor is held by the
+  fetch unit, so the registered result is for the same descriptor. One cycle per descriptor.
+- `ai_kv_cache_engine.v`: `src1_stride / length` and `% length` (a 32-bit divider) replaced by
+  comparing `src1_stride` with 4, 8, 12 and 16 times `length`, the only accepted capacities. A
+  VCS comparison with the previous module over 1,357,920 input sets (441,600 accepted) found
+  no difference in the error decision or the capacity.
+- `ai_tensor_matrix_core.v`: tile count, row-tile origin and destination row step used a
+  multiplier or divider with a selected operand (4 or 16); each is now a choice between constant
+  products or quotients.
+
+Evidence (VCS V-2023.12-SP1), all PASS: `make -C dv/block/compute/cnn_kv/sim random-latency-regress`;
+`make -C dv/block/compute/matrix/sim array-random-regress core-random-regress
+core-tile-forward-regress product-opcode-fault-regress`; in `dv/subsystem/top_smoke/sim`,
+`make ai_smoke`, `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`, `make ai_no_cnm_check`;
+`make -C dv/block/control/sim uvm_regress`.
+
+Compiled programs (ASIC configuration, bit-exact), end-to-end cycles before -> after: qdma
+self-test 79,607 -> 79,616; DeiT layer 0 2,845,467 -> 2,845,475; GPT-2 one layer
+10,421,863 -> 10,422,530; four-sequence decode 6,111,710 -> 6,112,017 and 5,139,307 -> 5,139,343.
+Pre-layout synthesis (DC V-2023.12-SP1 compiled for ssg 0.81 V -40C, PT V-2023.12-SP2, zero wire
+load, ideal clock, 0.15 ns setup uncertainty, I/O delay 30% of the period; `ENABLE_CNM=0,
+ENABLE_MATRIX_B_CACHE=0`). Not signoff: no placement, CTS or extracted parasitics.
+
+| Run | Period | Cell area (um^2) | ssg -40C | ssg 125C | tt 25C | ffg -40C | ffg 125C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before these changes | 5 ns | 1,719,261 | +0.000 | +0.524 | +1.401 | +1.578 | +1.558 |
+| After these changes | 4 ns | 1,712,457 | +0.000 | +0.270 | +0.902 | +1.180 | +1.161 |
+
+Columns are PT setup WNS in ns; no setup violations at any corner. Max transition and
+capacitance violations: 0. Hold WNS is -0.02 to -0.06 ns with the ideal clock, left for fixing
+after CTS. Worst 4 ns path: Matrix `n_r` -> address arithmetic -> scheduler arbiter -> a
+scratchpad SRAM macro input. Command:
+`NMA_PERIOD_NS=4.0 NMA_DC_CORNER=SSM40 bash syn/asic/run.sh compile r6_top_4ns_ssm40`, then
+`bash syn/asic/run.sh sta r6_top_4ns_ssm40`, then `python3 syn/asic/scripts/summarize.py syn/out/r6_top_4ns_ssm40`.
+
+## ASIC memory and register reduction — 2026-12-04
+
+RTL changes; ABI, results and product defaults are unchanged.
+
+- `rtl/compute/sfu/ai_tensor_sfu_stream.v`: the x/g/b operand caches (98,304 flops) are now
+  SRAM, through the new `rtl/memory/ai_sram_1rw.v` (added to every RTL list). Cycle counts are unchanged.
+- `ENABLE_MATRIX_B_CACHE` (default 1) on `ai_accel_top` and `ai_accel_compute_cluster`: 0 drops
+  the Matrix GEMM B-tile cache (32,768 flops). `syn/asic/run.sh` sets it to 0 with `ENABLE_CNM=0`.
+- `rtl/compute/matrix/ai_tensor_matrix_array.sv`: accumulators 64 -> 40 bits (6,144 flops). The
+  largest sum is 65535 * 4 * 2^14 < 2^32; a directed run at that limit, both signs, passes.
+
+Evidence (VCS V-2023.12-SP1), all PASS: `make -C dv/block/compute/matrix/sim array-random-regress
+core-random-regress core-tile-forward-regress product-opcode-fault-regress`; in
+`dv/subsystem/top_smoke/sim`, `make ai_smoke`, `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`,
+`make ai_no_cnm_check`.
+
+Compiled programs, 512 KiB, `ENABLE_CNM=0`, bit-exact, end-to-end cycles before -> ASIC configuration:
+qdma self-test 79,607 -> 79,607; DeiT layer 0 2,845,467 -> 2,845,467; GPT-2 one layer
+(prefill 32 + 4 decode) 10,419,227 -> 10,421,863 (+0.025 %). Two four-sequence decode programs are
+equal with the cache on and off (5,139,307 and 6,111,710).
+
+SpyGlass V-2023.12-SP1 `./run_spyglass_a8.sh lint` (product defaults, 256 words per bank): 0 error,
+0 warning, 40 waived, as before. CDC and RDC were not rerun.
+
+Area and timing are not measured yet. `uvm_compute_cluster_regress` fails its coverage gate
+(`focused_compute_cg_applicable=80.0%`) with and without these changes.
+
+## Directory reorganization, phase 2 — 2026-12-04
+
+- Moved with automated reference rewriting (markdown links and root-relative paths):
+  `COMPUTE_CLUSTER_*` RTM/open-issues/roadmap/UVM-plan -> `docs/compute_cluster/`; its history records ->
+  `docs/compute_cluster/history/`; its benchmark reports/csv -> `docs/compute_cluster/benchmark/`;
+  remaining `docs/verification/history/` -> `docs/archive/verification_history/`;
+  `syn/{report_saif_power.tcl,normalize_saif_root.py,upf/}` -> `power/`.
+  `tools/verify_compute_cluster_rtm.py` default path updated; it passes (38/38 IDs, 103/103 links).
+  Markdown link check shows no new broken links; `make -n ai_smoke` still resolves.
+- Not done: `syn/` split, `sta/` content, `filelists/` edits (a DC run on `syn/asic` was live; its
+  scripts, SDC, SRAM adapter and `syn/out` were not touched except one line in `syn/README.md`
+  pointing at `power/upf`). `benchmark/` is indexed in `benchmark/README.md`, not moved: scripts
+  derive paths via `parents[N]` and split `ROOT / "benchmark" / name`. RTL stays in place.
+
+## Directory reorganization, phase 1 (additive) — 2026-12-04
+
+- Added `filelists/{full_accel,compute_cluster,matrix}.f` (root-relative), placeholder
+  READMEs for `sta/`, `lec/`, `power/`, `dft/` (no results exist yet), and index-only
+  `docs/{compute_cluster,signoff,archive}/README.md`. No file was moved or deleted;
+  existing Makefile, RTM-script and doc paths are unchanged. `AGENTS.md` source-list rule now
+  includes `filelists/*.f`.
+- Evidence (VCS V-2023.12-SP1, from repo root, `+define+VCS`, compile+elab only):
+  `vcs -full64 -sverilog +define+VCS -f filelists/<name>.f -top <top>` passes for
+  `full_accel`/`ai_accel_top`, `compute_cluster`/`ai_accel_compute_cluster`,
+  `matrix`/`ai_tensor_matrix_core`. No simulation was run.
+- Deferred: moving `COMPUTE_CLUSTER_*` docs and `syn/` subdirectories (about 80 references plus
+  `tools/verify_compute_cluster_rtm.py` need updating first).
+
 ## V1.7 product lint warning closed: KV register resets — 2026-12-04
 
 - **Fix**, `rtl/compute/kv/ai_kv_cache_engine.v`: 11 registers, including
@@ -21,6 +118,38 @@
     with UVM warning/error/fatal 0/0/0
 - Pre-layout RTL evidence, not sign-off. Dual-clock CDC/RDC, VC Formal and
   synthesis were not rerun.
+
+## Repository cleanup and V1.7 baseline refresh — 2026-12-04
+
+Files were removed or moved from commit `ac761b9a`; restore any of them with
+`git checkout ac761b9a -- <path>`.
+
+- **Removed 220 superseded files**: root-level round reports, V1.2/V2 round and
+  research status pages, design-freeze pages, the V2 sign-off review set,
+  `docs/archive/branch-consolidation/`, round 16 and 20 evidence copies, stale PNG
+  exports of the SVG diagrams, and the pre-migration `verif/` fixture. A file was
+  removed only if no current document, script or benchmark evidence manifest
+  refers to it.
+- **Moved 244 dated run records** from `docs/verification/` to
+  `docs/archive/verification_history/`. Only link paths changed in them.
+  `python3 tools/verify_compute_cluster_rtm.py` passes (38/38 IDs, 103/103 links).
+- **Execution frontier** rewritten for V1.7; earlier entries are in
+  `docs/exec-plans/archive/EXECUTION_FRONTIER_HISTORY.md`.
+- **Mapper default path**: `sw/tools/cimforge_mapper.py` still wrote its default
+  fixture to the old `verif/` directory. It now uses `dv/`, as documented. The
+  generated fixture and manifest are byte-identical to the checked-in files.
+- **Baseline moved to `ac761b9a`** and rerun on a clean `git archive` export
+  (VCS V-2023.12-SP1_Full64, SpyGlass V-2023.12-SP1, pre-layout RTL evidence):
+  - `make ai_smoke AI_SPAD_WORDS_PER_BANK=32768`: `TEST PASS`, 840.32 µs;
+    `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 AI_SPAD_WORDS_PER_BANK=32768`:
+    `TEST PASS`, 984.72 µs.
+  - DMA `uvm_regress`: 19 tests, 0/0/0, and `output_gate1` 12 cases pass.
+  - `uvm_xprop`: pass. `uvm_p2_dut_cov_regress`: 24/24 runs, 0/0/0; functional
+    groups 25/25 hit, 17/25 at 100%, 94.02%; DUT line 78.36, condition 69.89,
+    toggle 68.88, FSM 37.54, branch 73.42. Coverage is not closed.
+  - SpyGlass: lint 0 error, **1 warning**, 40 waived (gate exits 1); CDC
+    structural 0/0 with 55 info; RDC structural 0/0 with 49 info.
+- Not run: VC Formal, the FP block suite, dual-clock CDC/RDC, synthesis, STA.
 
 ## V1.7 post-merge audit: DMA write-drain regression fixed — 2026-12-04
 
@@ -67,6 +196,36 @@ Re-verification of the V1.7 merge result (`e24005f0`) against the V1.4 parent
   `integration/port-missing-fixes-20261121`.
 - **Not run**: `uvm_p2_dut_cov_regress`, `uvm_xprop`, VC Formal, dual-clock
   CDC/RDC, synthesis.
+
+## V1.7 documentation consistency cleanup — 2026-12-04
+
+Documentation, comments and one diagram label only. No RTL function, parameter,
+ABI, test criterion or historical measurement was changed.
+
+- Added `docs/PRODUCT_BASELINE.md` as the single index for the V1.7 product
+  configuration (512 KiB SPAD, 16×16 INT8 array, CNM enabled, 128-bit AXI4,
+  32-bit AXI4-Lite, ABI v7.4, single clock), source commit, filelist, SRAM and
+  clock/reset contracts, and DV, static-analysis and ASIC status. Current
+  documents now link to it.
+- Marked superseded status, 128 KiB defaults, 4×4-array descriptions and 28 nm
+  results as historical, and fixed dead internal links.
+- **Correction to the 2026-12-01 lint record** (`5ba77892`, "zero SpyGlass
+  lint/CDC/RDC warnings"): a rerun on a clean `git archive` export of `e24005f0`
+  with SpyGlass V-2023.12-SP1 reports **1 lint warning** and 40 waived, and
+  `run_spyglass_a8.sh lint` exits 1. The open item is `AsyncResetOtherUse` at
+  `rtl/compute/kv/ai_kv_cache_engine.v:163` (`source_word_r`). It is not fixed
+  here because this round does not change RTL.
+- `./run_spyglass_a8.sh cdc` on the same export: structural 0 error,
+  0 warning, 55 info. `./run_spyglass_a8.sh rdc`: 0 error, 0 warning,
+  49 info. Pre-layout RTL evidence at 256 words per bank, not sign-off.
+- Top smoke at the product SPAD size, same source commit, VCS
+  V-2023.12-SP1_Full64, from `dv/subsystem/top_smoke/sim`:
+  `make ai_smoke AI_SPAD_WORDS_PER_BANK=32768` → `TEST PASS`, 840.32 µs;
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 AI_SPAD_WORDS_PER_BANK=32768` →
+  `TEST PASS`, 984.72 µs. The earlier recorded smoke runs used the Makefile
+  default of 128 KiB.
+- Not run: synthesis, STA, LEC, DFT, VC Formal, and the dual-clock CDC/RDC flow
+  on V1.7 RTL.
 
 ## UVM Platform v1.7 Full 30/30 Closure: Matrix (`0x30/0x31/0x52/0x53`), Queued DMA (`0x60` + `expand_i4` + Store WDATA), SFU (`0x32..0x39`), CNN (`0x16/0x17`) & Macro Orchestration (`0x40..0x42`) — 2026-12-01
 
@@ -953,7 +1112,7 @@ GEMV request-stability formal timed out at 360 s without a result. PPA remains
 target disposition and source/log identities are in
 [`Round 32 report`](benchmark/NMAFORGE_V1_3_ROUND32_TINYNPU_CATCHUP.md),
 [`evidence manifest`](../benchmark/performance_dominance/round32/evidence/run_manifest.json),
-and the active [`execution frontier`](exec-plans/active/execution-frontier.md).
+and the active [`execution frontier`](exec-plans/archive/EXECUTION_FRONTIER_HISTORY.md).
 
 ## NMAForge V1.2 integrated continuation — 2026-11-24
 
@@ -990,7 +1149,7 @@ Golden, raw compressed logs and CSV are under
 
 The full RTM mapping, all-engine unified profiler, CNN fusion A/B and matched
 TinyNPU comparison remain open. Current work and next tasks are in the
-[`execution frontier`](exec-plans/active/execution-frontier.md).
+[`execution frontier`](exec-plans/archive/EXECUTION_FRONTIER_HISTORY.md).
 
 ## NMAForge v2.0 Round 3 — integrated research evidence (2026-11-15)
 
@@ -1175,7 +1334,7 @@ found by the full regression. Added a hard 128 KiB bound to `spad_write()`,
 restored the original Matrix/CNM input images before parameter-latch tests, and
 used parity-consistent descriptor backdoor mutation while scheduler traffic is
 active. Full allocation map and transaction evidence:
-`docs/verification/COMPUTE_CLUSTER_LINE_STALLED_CNM_FIX_2026-11-13.md`.
+`docs/compute_cluster/history/COMPUTE_CLUSTER_LINE_STALLED_CNM_FIX_2026-11-13.md`.
 
 VCS `V-2023.12-SP1_Full64`: full Compute Cluster UVM seeds 20261025,
 20261026, 20261027 PASS with 0 UVM warnings/errors/fatals per seed; line-stall
@@ -1193,7 +1352,7 @@ ASIC sign-off. Logs, coverage databases and URG report remain under `/tmp`.
 - Rebuilt DUT-only Top Smoke coverage from one VCS compile and merged three seeds under `/tmp/nmaforge_round2_dutcov_sha76805a45_20261113`: line 85.74%, condition 76.97%, FSM 43.74%, branch 82.09%. Kept full UVM coverage (69.46/67.13/43.47/66.26%, assertions 72%, groups 83.94%) as a separate database because it contains verification environment hierarchy.
 - Existing AXI stall directed test on the same compiled UVM image hit AR/AW/W stall-to-accept covers 14/5/12 times. The main compute-cluster regression had zero AR/AW matches, proving those tests are peripheral DMA stimulus gaps for that test, not unreachable cover properties.
 - Added `dv/uvm/tests/check_compact_spad_alloc.py` for compact concurrent live-range bounds/overlap and the row-8 CNM B lane calculation; wired it into the Compute Cluster UVM compile target.
-- Initial uncovered-bin triage, compact interval table, SVA disposition, scoped RTM and remaining work are in `docs/verification/COMPUTE_CLUSTER_DV_CLOSURE_ROUND2_2026-11-13.md`. DV remains OPEN; full bin-by-bin disposition, SpyGlass/RDC closure and ASIC readiness remain.
+- Initial uncovered-bin triage, compact interval table, SVA disposition, scoped RTM and remaining work are in `docs/compute_cluster/history/COMPUTE_CLUSTER_DV_CLOSURE_ROUND2_2026-11-13.md`. DV remains OPEN; full bin-by-bin disposition, SpyGlass/RDC closure and ASIC readiness remain.
 - Reproduction: `make -C dv/uvm/sim uvm_compute_cluster_regress COMPUTE_CLUSTER_UVM_SEEDS='20261025 20261026 20261027' COMPUTE_CLUSTER_UVM_OUT=/tmp/nmaforge_round2_uvm_sha76805a45_20261113`; `make -C dv/subsystem/top_smoke/sim ai_compute_cluster_cov AI_CLUSTER_COV_RUN=/tmp/nmaforge_round2_dutcov_sha76805a45_20261113 AI_CLUSTER_COV_SEEDS='20261025 20261026 20261027'`.
 
 ## 2026-11-15 — v2.0 Round 6 H64 FFN Product Top
@@ -1312,4 +1471,4 @@ development were not started.
 
 ## NMAForge V1.2 P0 — 2026-11-24
 
-On research branch `feat/shape-adaptive-gemv-v2`, committed capacity-aware Compute Cluster UVM fixture allocation at source SHA `c668479570e182e833146fd4a5f1d15bd06daf6c`. Reproduced the historical 128 KiB `CLUSTER_MEMORY_EMPTY` cause at SHA `f919bb787dab1a4e3bef44b5308ead56d6e77b72` (fixture write `0x7d000` returned SLVERR before an engine transaction). Read `SPAD_INFO`, allocated 46 bounded/disjoint regions and passed three seeds at each 128/256/512 KiB configuration, with 5,368 compared words per seed and zero mismatch/unknown/stale/orphan responses. The exact capacity commands and log hashes are in the P0 manifest. Also ran `make ai_smoke AI_RANDOM_CASES=4 AI_SEED=12345 SEED=20261124` and `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; both exited 0. Historical 64×64×64 GEMM and 1×64×64 GEMV cycle-profile replay is SHA-bound to `49441dfafa130731c822c43bf2e500023e58423c`; it is not current Product Top timing. See [P0 run report](verification/NMAFORGE_V1_2_P0_RUN_REPORT.md), [run manifest](../benchmark/representative/v1_2/p0/run_manifest.json), and the addendum in the [Compute Cluster RTM](verification/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md). Full V1.2 remains open.
+On research branch `feat/shape-adaptive-gemv-v2`, committed capacity-aware Compute Cluster UVM fixture allocation at source SHA `c668479570e182e833146fd4a5f1d15bd06daf6c`. Reproduced the historical 128 KiB `CLUSTER_MEMORY_EMPTY` cause at SHA `f919bb787dab1a4e3bef44b5308ead56d6e77b72` (fixture write `0x7d000` returned SLVERR before an engine transaction). Read `SPAD_INFO`, allocated 46 bounded/disjoint regions and passed three seeds at each 128/256/512 KiB configuration, with 5,368 compared words per seed and zero mismatch/unknown/stale/orphan responses. The exact capacity commands and log hashes are in the P0 manifest. Also ran `make ai_smoke AI_RANDOM_CASES=4 AI_SEED=12345 SEED=20261124` and `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; both exited 0. Historical 64×64×64 GEMM and 1×64×64 GEMV cycle-profile replay is SHA-bound to `49441dfafa130731c822c43bf2e500023e58423c`; it is not current Product Top timing. See [P0 run report](archive/verification_history/NMAFORGE_V1_2_P0_RUN_REPORT.md), [run manifest](../benchmark/representative/v1_2/p0/run_manifest.json), and the addendum in the [Compute Cluster RTM](compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md). Full V1.2 remains open.

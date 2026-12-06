@@ -1,7 +1,9 @@
 // Structural wrapper for the accelerator compute engines.
 module ai_accel_compute_cluster #(
     // 0 removes the bank-local CNM engine (opcodes 0x20/0x21) from the build.
-    parameter integer ENABLE_CNM = 1
+    parameter integer ENABLE_CNM = 1,
+    // 0 removes the Matrix GEMM B-tile cache; results are unchanged.
+    parameter integer ENABLE_MATRIX_B_CACHE = 1
 ) (
     input  wire        aclk,
     input  wire        aresetn,
@@ -264,7 +266,9 @@ module ai_accel_compute_cluster #(
         end
     endgenerate
 
-    ai_tensor_matrix_core tensor_matrix_u(
+    ai_tensor_matrix_core #(
+        .ENABLE_GEMM_B_TILE_CACHE(ENABLE_MATRIX_B_CACHE != 0)
+    ) tensor_matrix_u(
         .clk(aclk), .resetn(aresetn),
         .start(core_start && tensor_matrix_op), .abort(core_abort), .op_mode(launch_op),
         .src0_base(launch_src0), .src1_base(launch_src1),

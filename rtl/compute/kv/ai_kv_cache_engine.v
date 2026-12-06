@@ -70,12 +70,23 @@ module ai_kv_cache_engine(
                                               {2'b0,last_word_byte_offset};
   wire [33:0] linear_last_addr_wide = {2'b0,linear_base} +
                                                {2'b0,last_word_byte_offset};
-  wire [31:0] scatter_capacity_wide = (length != 0) ?
-                                       (src1_stride / length) : 32'd0;
+  // Both append modes accept only length and capacity = src1_stride/length
+  // in {4,8,12,16}. Matching src1_stride against the four legal products
+  // replaces a 32-bit divider; any other stride, including a non-multiple of
+  // length, yields 0 and so fails the geometry checks below as before.
+  wire [31:0] len_x4  = {14'd0,length,2'b00};
+  wire [31:0] len_x8  = {13'd0,length,3'b000};
+  wire [31:0] len_x12 = len_x8 + len_x4;
+  wire [31:0] len_x16 = {12'd0,length,4'b0000};
+  wire [31:0] append_capacity =
+      (src1_stride == len_x4)  ? 32'd4 :
+      (src1_stride == len_x8)  ? 32'd8 :
+      (src1_stride == len_x12) ? 32'd12 :
+      (src1_stride == len_x16) ? 32'd16 : 32'd0;
+  wire [31:0] scatter_capacity_wide = append_capacity;
   wire [47:0] scatter_head_offset = {32'd0,aux0[31:16]} *
                                      {16'd0,src1_stride};
-  wire [31:0] qk_capacity_wide = (length != 0) ?
-                                   (src1_stride / length) : 32'd0;
+  wire [31:0] qk_capacity_wide = append_capacity;
   wire [31:0] qk_groups = {16'd0,length} >> 2;
   wire [63:0] qk_last_word_index =
       ((({48'd0,aux0[15:2]} * {32'd0,qk_groups}) +
@@ -96,7 +107,7 @@ module ai_kv_cache_engine(
   wire scatter_geometry_error =
       !starts_kv_write || (length < 16'd4) || (length > 16'd16) ||
       (length[1:0] != 2'b00) || (src0_stride != 32'd16) ||
-      (src1_stride == 0) || ((src1_stride % length) != 0) ||
+      (src1_stride == 0) ||
       (scatter_capacity_wide < 4) || (scatter_capacity_wide > 16) ||
       ((scatter_capacity_wide & 32'd3) != 0) ||
       ({16'd0,aux0[15:0]} >= scatter_capacity_wide) ||
@@ -105,7 +116,7 @@ module ai_kv_cache_engine(
   wire qk_append_geometry_error =
       !starts_kv_write || (length < 16'd4) || (length > 16'd16) ||
       (length[1:0] != 2'b00) || (src0_stride != 32'd16) ||
-      (src1_stride == 0) || ((src1_stride % length) != 0) ||
+      (src1_stride == 0) ||
       (qk_capacity_wide < 4) || (qk_capacity_wide > 16) ||
       ((qk_capacity_wide & 32'd3) != 0) ||
       ({16'd0,aux0[15:0]} >= qk_capacity_wide) ||
