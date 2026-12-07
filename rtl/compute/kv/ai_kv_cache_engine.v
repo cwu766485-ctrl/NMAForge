@@ -131,6 +131,12 @@ module ai_kv_cache_engine(
         ((flags != 0) || (cache_offset_wide[48:32] != 0) ||
          (cache_last_addr_wide[33:32] != 0) ||
          (linear_last_addr_wide[33:32] != 0))));
+  // One read can be in flight. A failed command retires only after it
+  // returned (SPEC: accepted reads drain before a failed task completes), so
+  // a late response can never reach the next command.
+  reg rd_pending_r;
+  wire rd_accept = spad_valid && !spad_write && spad_ready;
+  wire rd_drained = !rd_accept && (!rd_pending_r || spad_rsp_valid);
   wire watchdog_expired = busy && watchdog_r != 0 &&
                           cycle_count >= watchdog_r;
   wire [31:0] cache_addr = cache_offset_r + ({16'd0,index_r}<<2);
@@ -173,6 +179,7 @@ module ai_kv_cache_engine(
   always @(posedge clk or negedge resetn) begin
     if(!resetn) begin
       state_r<=ST_IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; index_r<=0;
+      rd_pending_r<=1'b0;
       // Reset every register in this block; an omitted one would put resetn
       // into its clock-enable logic (STARC05-1.3.1.3).
       write_r<=1'b0; src_r<=32'd0; dst_r<=32'd0; cache_offset_r<=32'd0;
@@ -181,6 +188,7 @@ module ai_kv_cache_engine(
     end
     else begin
       done<=0;
+      if(rd_accept) rd_pending_r<=1'b1; else if(spad_rsp_valid) rd_pending_r<=1'b0;
       if(state_r==ST_IDLE && start && length!=0 && valid_operation) cycle_count<=0;
       else if(busy) cycle_count<=cycle_count+1;
       if(state_r!=ST_ERROR && watchdog_expired) begin error<=1; error_code<=ERR_WATCHDOG; state_r<=ST_ERROR; end
@@ -239,7 +247,7 @@ module ai_kv_cache_engine(
           else begin index_r<=index_r+1'b1; state_r<=ST_SCATTER_SRC_REQ; end
         end
         ST_DONE: begin busy<=0; done<=1; state_r<=ST_IDLE; end
-        ST_ERROR: begin busy<=0; done<=1; state_r<=ST_IDLE; end
+        ST_ERROR: if(rd_drained) begin busy<=0; done<=1; state_r<=ST_IDLE; end
       endcase
     end
   end

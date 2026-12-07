@@ -449,8 +449,12 @@ module ai_tensor_matrix_core #(
         (n_size > 16'd16) && !bias_enable &&
         ((({16'd0,k_words} + 32'd3) >> 2) <= A_TILE_CACHE_K_WORDS) &&
         !gemv_b_request_dst_overlap;
+    // The M>4 mode keeps one B panel across row tiles. Its entries carry no
+    // column-tile tag and are not invalidated when the column tile advances,
+    // so it is valid only with a single panel (N<=16); wide N with M>4 reads
+    // B per tile. (The M=1 bulk-fill/panel modes invalidate per panel.)
     wire gemv_b_cache_allowed = ENABLE_GEMV_B_TILE_CACHE && gemv_kfold_r &&
-                                ((m_r > 16'd4) || gemv_b_bulk_fill_r ||
+                                (((m_r > 16'd4) && (n_r <= 16'd16)) || gemv_b_bulk_fill_r ||
                                  gemv_b_panel_cached_r) &&
                                 !gemv_b_dst_overlap;
     wire gemv_b_cache_hit = gemv_b_cache_allowed &&
