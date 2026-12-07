@@ -22,6 +22,16 @@ package ccl_mem_pkg;
     bit [6:0]    parity_engines  = 7'h7f; // engines whose read responses may carry parity errors
     bit          parity_once     = 1'b0; // clear parity_pct after the first injected error
     int unsigned parity_skip     = 0;    // eligible read lanes to pass before injecting
+
+    // Per-engine fault arms for concurrent random injection (TP17): a denied
+    // window per engine, and one parity error on engine e after
+    // eparity_skip[e] good read lanes. Cleared by the scoreboard at the
+    // engine's completion.
+    bit              eprot_en[7];
+    longint unsigned eprot_lo[7], eprot_hi[7];
+    bit              eparity_arm[7];
+    int unsigned     eparity_skip[7];
+    int unsigned     rd_count[7];   // read admissions since the engine's last launch
     bit          line_raw_error  = 1'b0; // force spad_line_raw_error on line accepts
     bit          corrupt_next_write = 1'b0; // self-check: flip bit 0 of the next word write
 
@@ -65,6 +75,8 @@ package ccl_mem_pkg;
     function automatic bit denied(longint unsigned addr, int unsigned bytes);
         if (addr + bytes > spad_bytes) return 1'b1;
         if (prot_enable && (addr < prot_hi) && (addr + bytes > prot_lo)) return 1'b1;
+        for (int e = 0; e < 7; e++)
+            if (eprot_en[e] && (addr < eprot_hi[e]) && (addr + bytes > eprot_lo[e])) return 1'b1;
         return 1'b0;
     endfunction
 
@@ -75,6 +87,7 @@ package ccl_mem_pkg;
     function automatic void clear_fault(int e);
         fault_edge[e] = 0; late_writes[e] = 0; fault_writes[e] = 0;
         wr_log[e].delete();
+        rd_count[e] = 0;
     endfunction
 
     // Called by the responder for every admitted write of engine e whose
@@ -85,11 +98,15 @@ package ccl_mem_pkg;
         if (req_start > fault_edge[e] + FAULT_GRACE) late_writes[e]++;
     endfunction
 
+    function automatic void disarm(int e);
+        eprot_en[e] = 1'b0; eparity_arm[e] = 1'b0; eparity_skip[e] = 0;
+    endfunction
+
     function automatic void clear();
         mem.delete();
         stat_word_reads = 0; stat_word_writes = 0; stat_banked_reads = 0;
         stat_cnm_reads = 0; stat_line_writes = 0; stat_backpressure_cycles = 0;
         stat_prot_errors = 0; stat_parity_errors = 0; stat_max_latency = 0;
-        for (int e = 0; e < 7; e++) clear_fault(e);
+        for (int e = 0; e < 7; e++) begin clear_fault(e); disarm(e); end
     endfunction
 endpackage

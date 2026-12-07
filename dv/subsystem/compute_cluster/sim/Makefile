@@ -44,6 +44,7 @@ smoke: compile
 
 # Regression: smoke, checker self-check and seeded random/stress runs (see regress.sh).
 REGRESS_SEEDS ?= 1 2 3 4 5
+MIXED_SEEDS ?= 1 2 3 4 5 6 7 8 9 10
 .PHONY: regress
 regress: compile
-	bash regress.sh "$(REPO)" "$(OUT)" "$(RUN_STAMP)" "$(REGRESS_SEEDS)"
+	bash regress.sh "$(REPO)" "$(OUT)" "$(RUN_STAMP)" "$(REGRESS_SEEDS)" "$(MIXED_SEEDS)"

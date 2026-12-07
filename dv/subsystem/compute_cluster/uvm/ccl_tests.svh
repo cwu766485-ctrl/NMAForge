@@ -205,3 +205,78 @@ class ccl_directed_test extends ccl_base_test;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP17 + TP18: main constrained-random test. Mixed opcodes, parameters and
+// faults (see ccl_mixed_seq) while a phase thread changes SPAD back-pressure:
+// normal, slow (latency up to 8), bursty (ready 20-90%) and short starvation
+// (no admission for 50-300 cycles).
+class ccl_mixed_test extends ccl_base_test;
+    `uvm_component_utils(ccl_mixed_test)
+    bit seq_done;
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    task phase_thread();
+        while (!seq_done) begin
+            repeat ($urandom_range(2000, 300)) @(posedge env.agent.drv.vif.aclk);
+            if (seq_done) break;
+            case ($urandom_range(3, 0))
+                0: begin bp_phase = BP_NORMAL; ccl_mem_pkg::ready_pct = 100;
+                         ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2; end
+                1: begin bp_phase = BP_SLOW; ccl_mem_pkg::ready_pct = $urandom_range(90, 50);
+                         ccl_mem_pkg::lat_min = 1; ccl_mem_pkg::lat_max = $urandom_range(8, 4); end
+                2: begin bp_phase = BP_BURSTY; ccl_mem_pkg::ready_pct = $urandom_range(90, 20);
+                         ccl_mem_pkg::lat_min = 1; ccl_mem_pkg::lat_max = 3; end
+                default: begin
+                    int unsigned keep = ccl_mem_pkg::ready_pct;
+                    bp_phase = BP_STARVE; ccl_mem_pkg::ready_pct = 0;
+                    repeat ($urandom_range(300, 50)) @(posedge env.agent.drv.vif.aclk);
+                    ccl_mem_pkg::ready_pct = (keep == 0) ? 100 : keep;
+                end
+            endcase
+            ccl_mem_pkg::single_grant = $urandom_range(1, 0);
+        end
+        bp_phase = BP_NORMAL; ccl_mem_pkg::ready_pct = 100;
+    endtask
+
+    task run_seq();
+        ccl_mixed_seq s = ccl_mixed_seq::type_id::create("mixed");
+        int unsigned n;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.mixed_launches = n;
+        scramble_fields = !$test$plusargs("CCL_NO_SCRAMBLE");
+        seq_done = 0;
+        fork
+            phase_thread();
+            begin s.start(env.agent.sqr); seq_done = 1; end
+        join
+    endtask
+endclass
+
+// TP19: back-to-back launches on the same engine.
+class ccl_b2b_test extends ccl_stress_test;
+    `uvm_component_utils(ccl_b2b_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_b2b_seq s = ccl_b2b_seq::type_id::create("b2b");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP20: scratchpad address boundaries.
+class ccl_boundary_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_boundary_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_boundary_seq s = ccl_boundary_seq::type_id::create("boundary");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP21: illegal configurations.
+class ccl_config_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_config_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_config_seq s = ccl_config_seq::type_id::create("config");
+        s.start(env.agent.sqr);
+    endtask
+endclass

@@ -9,6 +9,9 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
     bit [3:0]    cov_err_code;
     int          cov_done_engine;
     bit [6:0]    cov_busy;
+    fault_e      cov_fault;
+    bp_phase_e   cov_phase;
+    bit [7:0]    cov_all_op;
 
     covergroup cg_launch;
         option.per_instance = 1;
@@ -26,6 +29,19 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         cp_lat: coverpoint cov_lat_max { bins product = {2}; bins fast = {1}; bins slow = {[3:16]}; }
         cp_grant: coverpoint cov_single_grant;
         cp_concurrency: coverpoint $countones(cov_busy) { bins idle = {0}; bins one = {1}; bins many = {[2:7]}; }
+        cp_fault: coverpoint cov_fault;
+        cp_phase: coverpoint cov_phase;
+        // every opcode of the cluster, for the op x fault/phase crosses
+        cp_all_op: coverpoint cov_all_op {
+            bins op[] = {8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h16, 8'h17, 8'h20, 8'h21,
+                         8'h30, 8'h31, 8'h52, 8'h53, 8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37,
+                         8'h38, 8'h39, 8'h43, 8'h44, 8'h50, 8'h51};
+        }
+        x_op_fault: cross cp_all_op, cp_fault {
+            // reset drops the launch and config errors are covered per engine
+            ignore_bins not_per_op = binsof(cp_fault) intersect {F_RESET, F_CONFIG};
+        }
+        x_op_phase: cross cp_all_op, cp_phase;
         x_engine_ready: cross cp_engine, cp_ready;
         x_engine_lat: cross cp_engine, cp_lat;
     endgroup
@@ -67,6 +83,9 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         cov_ready_pct = ccl_mem_pkg::ready_pct; cov_lat_max = ccl_mem_pkg::lat_max;
         cov_single_grant = ccl_mem_pkg::single_grant;
         cov_busy = (vif != null) ? vif.engine_busy : '0;
+        cov_fault = (t.engine >= 0) ? launch_fault[t.engine] : F_NONE;
+        cov_phase = bp_phase;
+        cov_all_op = t.op;
         cg_launch.sample();
     endfunction
     function void write_done(ccl_done_item d);

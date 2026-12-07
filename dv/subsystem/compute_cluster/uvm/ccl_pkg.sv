@@ -24,13 +24,20 @@ package ccl_pkg;
     // complete with (-1: use the golden model). Consumed at launch.
     int expect_error[7] = '{default: -1};
 
+    // Fault class of the next launch per engine and the back-pressure phase,
+    // for functional coverage (set by sequences/tests, sampled at launch).
+    typedef enum int {F_NONE, F_PROT_RD, F_PROT_WR, F_PARITY, F_WATCHDOG, F_ABORT, F_RESET, F_CONFIG} fault_e;
+    typedef enum int {BP_NORMAL, BP_SLOW, BP_BURSTY, BP_STARVE} bp_phase_e;
+    fault_e    launch_fault[7];
+    bp_phase_e bp_phase = BP_NORMAL;
+
     // TP13: the driver scrambles every launch field right after the launch.
     bit scramble_fields = 1'b0;
 
     // Build configuration (TP14). Without CNM, 0x20/0x21 complete with ERR_OP.
     localparam bit CNM_PRESENT = (`CCL_ENABLE_CNM != 0);
 
-    localparam bit [3:0] ERR_OP = 4'd2, ERR_ABORT = 4'd3, ERR_WATCHDOG = 4'd4, ERR_PARITY = 4'd5,
+    localparam bit [3:0] ERR_CONFIG = 4'd1, ERR_OP = 4'd2, ERR_ABORT = 4'd3, ERR_WATCHDOG = 4'd4, ERR_PARITY = 4'd5,
                          ERR_PROTECTION = 4'd6, ERR_SPAD = 4'd7;
     // Conv (5) and KV (6) have a single SPAD error input and report ERR_SPAD
     // for protection and parity alike; the other engines separate the two.

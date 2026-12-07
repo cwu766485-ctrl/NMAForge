@@ -21,7 +21,7 @@ class ccl_scoreboard extends uvm_component;
     int unsigned launches, completions, checked, words_checked, skipped, mismatches;
     int unsigned aborted, errors_expected, errors_seen;
     int unsigned inject_checked, abort_checked, abort_raced, late_write_errors;
-    int unsigned resets, reset_dropped, ledger_bytes, ledger_errors, early_done;
+    int unsigned resets, reset_dropped, ledger_bytes, ledger_errors, early_done, config_checked;
     int unsigned op_checked[bit [7:0]];
     int unsigned skip_reasons[string];
 
@@ -81,6 +81,7 @@ class ccl_scoreboard extends uvm_component;
             pending[e].delete();
             outstanding[e] = 0;
             ccl_mem_pkg::clear_fault(e);
+            ccl_mem_pkg::disarm(e);
         end
         `uvm_info("CCL_RESET", $sformatf("reset at edge %0d", r.edge_n), UVM_MEDIUM)
     endfunction
@@ -121,6 +122,7 @@ class ccl_scoreboard extends uvm_component;
             return;
         end
         p = pending[d.engine].pop_front();
+        ccl_mem_pkg::disarm(d.engine);
         // SPEC: a command completes only after its accepted SPAD reads drained
         if (ccl_mem_pkg::inflight[d.engine] != 0) begin
             early_done++;
@@ -134,6 +136,8 @@ class ccl_scoreboard extends uvm_component;
             `uvm_info("CCL_ABORT_DONE", $sformatf("op 0x%02h engine %0d completed %0d edges after abort: error=%0d code=%0d busy_at_abort=%0d",
                 p.it.op, d.engine, d.edge_n - p.abort_edge, d.error, d.error_code, p.abort_busy), UVM_MEDIUM)
             if (d.error && d.error_code == ERR_ABORT) abort_checked++;
+            // the injected fault may have been detected before the abort
+            else if (p.forced >= 0 && d.error && d.error_code == p.forced) inject_checked++;
             else if (!d.error && d.edge_n <= p.abort_edge + 2) abort_raced++;
             else if (p.abort_busy || d.error)
                 `uvm_error("CCL_ABORT", $sformatf("%s: after abort error=%0d code=%0d, expected ERR_ABORT",
@@ -146,9 +150,10 @@ class ccl_scoreboard extends uvm_component;
             errors_expected++;
             if (!op_checked.exists(p.it.op)) op_checked[p.it.op] = 0;
             op_checked[p.it.op]++;
-            // SPAD faults must have been injected; ERR_OP (absent engine) and
-            // ERR_WATCHDOG need no injection
-            if (p.forced != ERR_OP && p.forced != ERR_WATCHDOG && ccl_mem_pkg::fault_edge[d.engine] == 0)
+            // SPAD faults must have been injected; ERR_OP (absent engine),
+            // ERR_CONFIG (rejected at launch) and ERR_WATCHDOG need none
+            if (p.forced != ERR_OP && p.forced != ERR_CONFIG && p.forced != ERR_WATCHDOG &&
+                ccl_mem_pkg::fault_edge[d.engine] == 0)
                 `uvm_error("CCL_INJECT", $sformatf("%s: the injected fault never reached the engine",
                     p.it.convert2string()))
             if (!d.error || d.error_code != p.forced) begin
@@ -157,6 +162,13 @@ class ccl_scoreboard extends uvm_component;
                     p.it.convert2string(), d.error, d.error_code, p.forced))
             end
             check_late_writes(p, d.engine);
+            // a rejected command must not touch its destination
+            if (p.forced == ERR_CONFIG || p.forced == ERR_OP) begin
+                config_checked++;
+                if (ccl_mem_pkg::wr_log[d.engine].size() != 0)
+                    `uvm_error("CCL_CONFIG_WRITE", $sformatf("%s: rejected with code %0d but wrote %0d bytes",
+                        p.it.convert2string(), p.forced, ccl_mem_pkg::wr_log[d.engine].size()))
+            end
             `uvm_info("CCL_INJECT_CHECK", $sformatf("op 0x%02h engine %0d: code %0d, %0d writes after fault, %0d late",
                 p.it.op, d.engine, d.error_code, ccl_mem_pkg::fault_writes[d.engine],
                 ccl_mem_pkg::late_writes[d.engine]), UVM_MEDIUM)
@@ -209,9 +221,9 @@ class ccl_scoreboard extends uvm_component;
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(
-            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",
+            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d config=%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",
             launches, completions, checked, words_checked, skipped, inject_checked, aborted, abort_checked,
-            abort_raced, late_write_errors, early_done, resets, reset_dropped, ledger_bytes, ledger_errors,
+            abort_raced, late_write_errors, early_done, config_checked, resets, reset_dropped, ledger_bytes, ledger_errors,
             errors_expected, mismatches, ops), UVM_LOW)
     endfunction
 endclass

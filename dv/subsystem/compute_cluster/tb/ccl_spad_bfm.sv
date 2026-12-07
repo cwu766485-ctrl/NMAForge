@@ -74,6 +74,10 @@ module ccl_spad_bfm (
     logic [PORTS-1:0] port_valid, grant;
 
     function automatic bit [31:0] word_addr(int i); return req_addr[i*32 +: 32]; endfunction
+    // like ai_scratchpad: out of range, protected, or not word aligned
+    function automatic bit word_bad(int i);
+        return denied(word_addr(i), 4) || (word_addr(i) & 32'h3) != 0;
+    endfunction
     function automatic int unsigned pick_latency();
         return (lat_max > lat_min) ? $urandom_range(lat_max, lat_min) : lat_min;
     endfunction
@@ -84,6 +88,11 @@ module ccl_spad_bfm (
     endfunction
     function automatic bit parity_hit(int e);
         bit hit;
+        if (eparity_arm[e]) begin
+            if (eparity_skip[e] != 0) begin eparity_skip[e]--; return 1'b0; end
+            eparity_arm[e] = 1'b0;
+            return 1'b1;
+        end
         if (parity_pct == 0 || !parity_engines[e]) return 1'b0;
         if (parity_skip != 0) begin parity_skip--; return 1'b0; end
         hit = ($urandom_range(99, 0) < parity_pct);
@@ -104,7 +113,7 @@ module ccl_spad_bfm (
         end
         engine_core_ready = grant[6:0];
         for (int i = 0; i < 7; i++)
-            engine_core_protection_error[i] = grant[i] && denied(word_addr(i), 4);
+            engine_core_protection_error[i] = grant[i] && word_bad(i);
         arb_banked_ready = grant[P_BANKED];
         banked_protection_error = grant[P_BANKED] &&
             (denied(banked_addr, 16) || (banked_addr[3:0] != 4'd0));
@@ -136,7 +145,7 @@ module ccl_spad_bfm (
                 else if (req_start[p] == 0) req_start[p] = edge_count;
             // admissions
             for (int i = 0; i < 7; i++) if (grant[i]) begin
-                automatic bit prot = denied(word_addr(i), 4);
+                automatic bit prot = word_bad(i);
                 if (prot) begin stat_prot_errors++; mark_fault(i, edge_count); end
                 if (req_write[i]) begin
                     note_write(i, req_start[i]);
@@ -158,6 +167,7 @@ module ccl_spad_bfm (
                     if (lat > stat_max_latency) stat_max_latency = lat;
                     word_q[i].push_back(r);
                     inflight[i]++;
+                    rd_count[i]++;
                     stat_word_reads++;
                 end
             end
@@ -176,6 +186,7 @@ module ccl_spad_bfm (
                 if (|r.par) stat_parity_errors++;
                 banked_q.push_back(r);
                 inflight[3]++;
+                rd_count[3]++;
                 stat_banked_reads++;
             end
             if (grant[P_CNM]) begin
@@ -194,6 +205,7 @@ module ccl_spad_bfm (
                 end
                 cnm_q.push_back(r);
                 inflight[2]++;
+                rd_count[2]++;
                 stat_cnm_reads++;
             end
             if (grant[P_LINE] && (denied(line_addr, 16) || line_raw_error)) begin

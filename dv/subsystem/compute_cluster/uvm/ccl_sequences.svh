@@ -8,6 +8,10 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     int unsigned abort_after_next = 0;  // >0: the next launch pulses core_abort this many cycles later
     int unsigned reset_after_next = 0;  // >0: the next launch is followed by a reset
     bit [31:0]   watchdog_next = 0;     // watchdog_limit for the following launches
+    int unsigned addr_off = 0;          // offset added to every operand address (back-to-back pairs)
+    bit          no_wait = 1'b0;        // prep_launch does not wait for the engine to go idle
+    fault_e      fault_next = F_NONE;   // fault armed on the next prep_launch/finish_launch
+    fault_e      launch_fault_pending = F_NONE;
     function new(string name = "ccl_base_seq"); super.new(name); endfunction
 
     task pre_body();
@@ -56,6 +60,14 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
         it.reset_cycles = $urandom_range(5, 1);
         reset_after_next = 0;
         it.watchdog = watchdog_next;
+        begin
+            int e = 0;
+            bit [6:0] m = engine_mask(it.op);
+            for (int i = 0; i < 7; i++) if (m[i]) e = i;
+            launch_fault[e] = (it.abort_after != 0) ? F_ABORT :
+                              (it.reset_after != 0) ? F_RESET : launch_fault_pending;
+            launch_fault_pending = F_NONE;
+        end
         start_item(it);
         finish_item(it);
     endtask
@@ -63,8 +75,8 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     function ccl_launch_item new_item(bit [7:0] op, int engine);
         ccl_launch_item it = ccl_launch_item::type_id::create($sformatf("op%02h", op));
         it.op = op;
-        it.src0 = win(engine, 0); it.src1 = win(engine, 1);
-        it.bias_base = win(engine, 2); it.dst = win(engine, 3);
+        it.src0 = win(engine, 0) + addr_off; it.src1 = win(engine, 1) + addr_off;
+        it.bias_base = win(engine, 2) + addr_off; it.dst = win(engine, 3) + addr_off;
         it.instance_count = 1;
         return it;
     endfunction
@@ -162,18 +174,51 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     task prep_launch(ccl_launch_item it, int e, int unsigned a_bytes, int unsigned b_bytes,
                      int unsigned bias_words, int unsigned dst_bytes, bit word, int lo, int hi,
                      int blo = -64, int bhi = 63);
-        wait_engine_idle(e);
+        if (!no_wait) wait_engine_idle(e);
         if (word) begin
             fill_word(it.src0, a_bytes / 4, lo, hi);
-            fill_word(win(e, 1), b_bytes / 4, blo, bhi);
+            if (b_bytes != 0) fill_word(it.src1, b_bytes / 4, blo, bhi);
         end else begin
             fill_int8(it.src0, a_bytes, lo, hi);
-            fill_int8(win(e, 1), b_bytes, lo, hi);
+            if (b_bytes != 0) fill_int8(it.src1, b_bytes, lo, hi);
         end
         if (bias_words != 0) fill_word(it.bias_base, bias_words);
         clear_dst(it.dst, dst_bytes);
-        if ((it.op == 8'h20 || it.op == 8'h21) && !CNM_PRESENT) expect_error[2] = ERR_OP;
+        finish_launch(it, e);
+    endtask
+
+    // Arm the fault in fault_next for this launch (engine idle, operands
+    // ready), set the expected error and launch.
+    task finish_launch(ccl_launch_item it, int e);
+        fault_e f = fault_next;
+        bit [31:0] saved_wd = watchdog_next;
+        fault_next = F_NONE;
+        if ((it.op == 8'h20 || it.op == 8'h21) && !CNM_PRESENT) begin
+            expect_error[2] = ERR_OP;
+            f = F_NONE;
+        end
+        case (f)
+            F_PROT_RD, F_PROT_WR: begin
+                ccl_mem_pkg::eprot_lo[e] = win(e, (f == F_PROT_RD) ? 0 : 3);
+                ccl_mem_pkg::eprot_hi[e] = ccl_mem_pkg::eprot_lo[e] + 32'h4000;
+                ccl_mem_pkg::eprot_en[e] = 1'b1;
+                expect_error[e] = fault_code(e, 1'b0);
+            end
+            F_PARITY: begin
+                // tiny commands issue only a couple of reads: fault the first
+                ccl_mem_pkg::eparity_skip[e] = (it.length >= 8) ? $urandom_range(2, 0) : 0;
+                ccl_mem_pkg::eparity_arm[e] = 1'b1;
+                expect_error[e] = fault_code(e, 1'b1);
+            end
+            F_WATCHDOG: begin
+                watchdog_next = $urandom_range(3, 1);
+                expect_error[e] = ERR_WATCHDOG;
+            end
+            default: ;
+        endcase
+        launch_fault_pending = f;
         launch(it);
+        watchdog_next = saved_wd;
     endtask
 
     task wait_all_idle();
@@ -443,6 +488,48 @@ class ccl_opcode_seq extends ccl_base_seq;
                 it.src0_stride = 32'd16; it.src1_stride = 32'd64;
                 prep_launch(it, e, 4*len + 512, 0, 0, 4*len, 1, -100000, 100000);
             end
+            8'h10: begin  // INT8 VDOT
+                k = edge_v ? (($urandom_range(1, 0)) ? 1 : 256) : $urandom_range(64, 1);
+                it.length = k; it.k = k;
+                prep_launch(it, e, 4*k, 4*k, 0, 64, 0, lo, hi);
+            end
+            8'h50, 8'h51: begin  // BF16 / FP16 dot to FP32
+                len = edge_v ? (($urandom_range(1, 0)) ? 1 : 512) : $urandom_range(64, 1);
+                it.length = len; it.k = len; it.m = 1; it.n = 1;
+                if (!no_wait) wait_engine_idle(e);
+                fill_half(it.src0, (len + 1) / 2, op == 8'h51);
+                fill_half(it.src1, (len + 1) / 2, op == 8'h51);
+                clear_dst(it.dst, 64);
+                finish_launch(it, e);
+            end
+            8'h30: begin  // tensor GEMM, shapes of the random test
+                case ($urandom_range(3, 0))
+                    0: begin it.m = 16; it.n = 32; it.k = 16; end
+                    1: begin it.m = 16; it.n = 16; it.k = 16; end
+                    2: begin it.m = 16; it.n = 32; it.k = 64; end
+                    default: begin it.m = 32; it.n = 32; it.k = 16; end
+                endcase
+                it.length = it.k; it.bias_enable = $urandom_range(1, 0);
+                prep_launch(it, e, 'h4000, 'h4000, it.bias_enable ? 256 : 0, 'h1000, 0, lo, hi);
+            end
+            8'h35, 8'h37: begin  // GELU / SiLU Q8.8
+                len = edge_v ? (($urandom_range(1, 0)) ? 1 : 512) : 4 * $urandom_range(64, 1);
+                it.length = len; it.k = len; it.shift = 0;
+                prep_launch(it, e, 4*len, 0, 0, 4*len, 1, edge_v ? -32768 : -512, edge_v ? 32767 : 511);
+            end
+            8'h16: begin  // conv3x3 line buffer
+                m = edge_v ? (($urandom_range(1, 0)) ? 3 : 8) : $urandom_range(5, 3);
+                n = edge_v ? (($urandom_range(1, 0)) ? 3 : 32) : $urandom_range(8, 3);
+                it.m = m; it.n = n; it.length = 9; it.k = 9;
+                prep_launch(it, e, 4*m*n, 64, 0, 4*m*n, 0, lo, hi);
+            end
+            8'h43: begin  // KV write
+                len = 4 * $urandom_range(edge_v ? 64 : 16, 1);
+                it.length = len; it.k = len; it.src1 = 32'd0;
+                it.aux0 = {16'($urandom_range(3, 0)), 16'($urandom_range(3, 0))};
+                it.src0_stride = 32'd16; it.src1_stride = 32'd64;
+                prep_launch(it, e, 4*len, 0, 0, 4*len + 512, 1, -100000, 100000);
+            end
             default: `uvm_fatal("CCL_SEQ", $sformatf("no launch recipe for op 0x%02h", op))
         endcase
     endtask
@@ -505,6 +592,173 @@ class ccl_reset_seq extends ccl_base_seq;
                 run_engine(engines[i]);
             end
             wait_all_idle();
+        end
+    endtask
+endclass
+
+// Every cluster opcode (26).
+class ccl_all_ops;
+    static bit [7:0] ops[$] = '{8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h16, 8'h17,
+                                8'h20, 8'h21, 8'h30, 8'h31, 8'h52, 8'h53, 8'h32, 8'h33,
+                                8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39, 8'h43, 8'h44,
+                                8'h50, 8'h51};
+endclass
+
+// TP17: the main constrained-random vehicle. Concurrent launches of every
+// opcode with normal or boundary parameters; each launch independently gets
+// no fault (70%) or a protection fault on its source or destination, a parity
+// error or a watchdog expiry; some launches are followed by an abort or a
+// reset at a random time. The test varies SPAD back-pressure in phases (TP18).
+class ccl_mixed_seq extends ccl_opcode_seq;
+    `uvm_object_utils(ccl_mixed_seq)
+    int unsigned mixed_launches = 150;
+    int unsigned abort_pct = 4, reset_pct = 2;
+    function new(string name = "ccl_mixed_seq"); super.new(name); endfunction
+
+    function fault_e pick_fault();
+        int unsigned r = $urandom_range(99, 0);
+        if (r < 70) return F_NONE;
+        if (r < 78) return F_PROT_RD;
+        if (r < 86) return F_PROT_WR;
+        if (r < 94) return F_PARITY;
+        return F_WATCHDOG;
+    endfunction
+
+    task body();
+        concurrent = 1'b1;
+        repeat (mixed_launches) begin
+            bit [7:0] op = ccl_all_ops::ops[$urandom_range(ccl_all_ops::ops.size() - 1, 0)];
+            int unsigned r = $urandom_range(99, 0);
+            fault_next = pick_fault();
+            if (r < abort_pct) abort_after_next = $urandom_range(300, 1);
+            else if (r < abort_pct + reset_pct) reset_after_next = $urandom_range(300, 1);
+            run_op(op, $urandom_range(99, 0) < 25);
+        end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP19: back-to-back launches on one engine. The second command's operands
+// are prepared at +0x2000 while the first runs; the driver launches it the
+// cycle after the engine drops busy.
+class ccl_b2b_seq extends ccl_opcode_seq;
+    `uvm_object_utils(ccl_b2b_seq)
+    bit [7:0] b2b_ops[$] = '{8'h10, 8'h12, 8'h50, 8'h51, 8'h20, 8'h21, 8'h31, 8'h52, 8'h53,
+                             8'h32, 8'h34, 8'h36, 8'h37, 8'h16, 8'h17, 8'h43, 8'h44};
+    function new(string name = "ccl_b2b_seq"); super.new(name); endfunction
+    task body();
+        concurrent = 1'b1;
+        repeat (3) foreach (b2b_ops[i]) begin
+            bit [7:0] op2 = b2b_ops[$urandom_range(b2b_ops.size() - 1, 0)];
+            // the second command must run on the same engine
+            while (engine_mask(op2) != engine_mask(b2b_ops[i]))
+                op2 = b2b_ops[$urandom_range(b2b_ops.size() - 1, 0)];
+            addr_off = 0; no_wait = 1'b0;
+            run_op(b2b_ops[i], 1'b0);
+            addr_off = 32'h2000; no_wait = 1'b1;
+            run_op(op2, 1'b0);
+            addr_off = 0; no_wait = 1'b0;
+        end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP20: SPAD address boundaries. Operands placed in the last bytes of the
+// scratchpad must work; a source that runs past the end must fail with the
+// engine's protection code.
+class ccl_boundary_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_boundary_seq)
+    function new(string name = "ccl_boundary_seq"); super.new(name); endfunction
+
+    task top_launch(bit [7:0] op, int e, bit past_end);
+        ccl_launch_item it = new_item(op, e);
+        bit [31:0] top = ccl_mem_pkg::spad_bytes;
+        wait_engine_idle(e);
+        case (op)
+            8'h10: begin it.length = 16; it.k = 16;
+                   it.src0 = top - 64 + (past_end ? 32 : 0); it.src1 = top - 128;
+                   fill_int8(top - 128, 128); end
+            8'h35: begin it.length = 32; it.k = 32;
+                   it.src0 = top - 128 + (past_end ? 64 : 0);
+                   fill_word(top - 128, 32, -512, 511); end
+            8'h43: begin it.length = 16; it.k = 16; it.src1 = 0;
+                   it.aux0 = 0; it.src0_stride = 16; it.src1_stride = 64;
+                   it.src0 = top - 64 + (past_end ? 32 : 0);
+                   fill_word(top - 64, 16); end
+            8'h20: begin it.length = 2; it.k = 2;
+                   it.src0 = top - 32 + (past_end ? 16 : 0); it.src1 = top - 64;
+                   fill_int8(top - 64, 64); end
+            8'h30: begin it.m = 16; it.n = 16; it.k = 16; it.length = 16;
+                   it.src0 = past_end ? top - 'h80 : top - 'h400; it.src1 = top - 'h800;
+                   fill_int8(top - 'h800, 'h800); end
+        endcase
+        clear_dst(it.dst, 'h400);
+        if (past_end) expect_error[e] = fault_code(e, 1'b0);
+        if (op == 8'h20 && !CNM_PRESENT) expect_error[2] = ERR_OP;
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    task body();
+        bit [7:0] ops[5] = '{8'h10, 8'h35, 8'h43, 8'h20, 8'h30};
+        int engs[5] = '{0, 4, 6, 2, 3};
+        foreach (ops[i]) begin
+            top_launch(ops[i], engs[i], 1'b0);
+            top_launch(ops[i], engs[i], 1'b1);
+        end
+    endtask
+endclass
+
+// TP21: illegal configurations. Every engine must reject a zero size, a
+// misaligned source and a misaligned destination with ERR_CONFIG before it
+// writes anything, and then run normally.
+class ccl_config_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_config_seq)
+    function new(string name = "ccl_config_seq"); super.new(name); endfunction
+
+    task bad_launch(bit [7:0] op, int e, int kind);
+        ccl_launch_item it = new_item(op, e);
+        wait_engine_idle(e);
+        it.length = 16; it.k = 16; it.m = 16; it.n = 16;
+        if (op == 8'h16 || op == 8'h17) begin it.m = 4; it.n = 4; it.length = 9; it.k = 9; end
+        if (op == 8'h43) begin it.src1 = 0; it.aux0 = 0; it.src0_stride = 16; it.src1_stride = 64; end
+        fill_int8(it.src0, 'h400); fill_int8(it.src1, 'h400); clear_dst(it.dst, 'h400);
+        case (kind)
+            0: begin  // zero size
+                   it.length = 0; it.k = 0; it.m = 0; it.n = 0;
+               end
+            1: it.src0 = it.src0 + 2;   // misaligned source
+            2: it.dst = it.dst + 2;     // misaligned destination
+            3: begin  // engine-specific illegal field
+                   case (op)
+                       8'h16, 8'h17: it.m = 2;            // height < 3
+                       8'h43:        it.flags = 8'h80;    // unsupported flags
+                       8'h52:        it.n = 20;           // wide N must be a multiple of 16
+                       8'h35:        it.flags = 8'h10;    // pack without LUT mode
+                       8'h12, 8'h30: it.n = 0;            // zero output width
+                       default:      it.length = 0;
+                   endcase
+               end
+        endcase
+        expect_error[e] = (!CNM_PRESENT && e == 2) ? ERR_OP : ERR_CONFIG;
+        launch_fault_pending = F_CONFIG;
+        // Conv does not check alignment at launch; the scratchpad rejects the
+        // first misaligned access (SPEC: misaligned SPAD access must error)
+        if (e == 5 && (kind == 1 || kind == 2)) begin
+            expect_error[e] = fault_code(e, 1'b0);
+            launch_fault_pending = (kind == 1) ? F_PROT_RD : F_PROT_WR;
+        end
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    task body();
+        bit [7:0] ops[$] = '{8'h10, 8'h12, 8'h50, 8'h21, 8'h30, 8'h52, 8'h35, 8'h34, 8'h16, 8'h43};
+        foreach (ops[i]) begin
+            int e = 0;
+            bit [6:0] m = engine_mask(ops[i]);
+            for (int j = 0; j < 7; j++) if (m[j]) e = j;
+            for (int kind = 0; kind < 4; kind++) bad_launch(ops[i], e, kind);
         end
     endtask
 endclass
