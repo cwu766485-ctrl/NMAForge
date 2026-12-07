@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # usage: regress.sh <repo> <build_dir> <stamp> "<seeds>"
 set -e
+fail=0
 repo=$1 out=$2 stamp=$3 seeds=$4
 top="$repo/runs/compute_cluster_uvm/regress_$stamp"
 dbs=()
 run() {
-    make --no-print-directory run TEST="$1" SEED="$2" RUN_DIR="$top/$1_s$2"
+    if ! make --no-print-directory run TEST="$1" SEED="$2" RUN_DIR="$top/$1_s$2"; then
+        echo "CCL_RUN_FAIL $1 seed $2"; fail=$((fail + 1))
+    fi
     dbs+=("$top/$1_s$2/cov.vdb")
 }
 run ccl_smoke_test 1
@@ -15,5 +18,25 @@ for s in $seeds; do run ccl_stress_test "$s"; done
 for s in $seeds; do run ccl_prot_test "$s"; done
 for s in $seeds; do run ccl_parity_test "$s"; done
 for s in $seeds; do run ccl_abort_test "$s"; done
+for s in $seeds; do run ccl_watchdog_test "$s"; done
+for s in $seeds; do run ccl_reset_test "$s"; done
+for s in $seeds; do run ccl_opcode_test "$s"; done
 urg -full64 -dir "$out/simv.vdb" "${dbs[@]}" -dbname "$out/merged.vdb" -report "$out/urg" -format text > "$out/urg.log" 2>&1 || echo "urg failed, see $out/urg.log"
-echo "CCL_REGRESS_PASS runs=${#dbs[@]} dir=$top"
+# TP14: the two build options. Not merged into the default-build coverage.
+extra=0
+for cfg in "0 1" "1 0"; do
+    set -- $cfg
+    make --no-print-directory compile ENABLE_CNM=$1 ENABLE_MATRIX_B_CACHE=$2 > "$top/compile_cnm$1_bc$2.log" 2>&1
+    for t in ccl_smoke_test ccl_random_test ccl_opcode_test; do
+        if ! make --no-print-directory run TEST=$t SEED=1 ENABLE_CNM=$1 ENABLE_MATRIX_B_CACHE=$2 \
+            RUN_DIR="$top/cnm$1_bc$2_$t"; then
+            echo "CCL_RUN_FAIL $t cnm$1_bc$2"; fail=$((fail + 1))
+        fi
+        extra=$((extra + 1))
+    done
+done
+total=$(( ${#dbs[@]} + extra ))
+if [ "$fail" -ne 0 ]; then
+    echo "CCL_REGRESS_FAIL failed=$fail runs=$total dir=$top"; exit 1
+fi
+echo "CCL_REGRESS_PASS runs=$total default_build=${#dbs[@]} option_builds=$extra dir=$top"

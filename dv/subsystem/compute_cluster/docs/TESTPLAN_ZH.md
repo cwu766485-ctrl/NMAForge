@@ -30,12 +30,18 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
   写请求，就记为 late write，scoreboard 报错。故障发生时已经在等待的请求允许完成。
 - **注入有效性：** 如果注入的故障没有落到目标引擎上（地址没被访问），
   scoreboard 报错，避免“没注入也通过”。
+- **写入账本：** 响应模型记录每个引擎自上次 launch 以来写入的每个字节。
+  成功完成时，scoreboard 检查每个字节都在预期写入（按 strobe）之内。
+- **提前完成：** 响应模型记录每个引擎已接收、还没返回的读。引擎报 done 时
+  这个数必须为 0。
+- **复位：** SVA `a_reset_quiet` 要求复位期间没有 busy、done 和任何请求。
+  复位时 scoreboard 丢弃所有在途 launch；之后如有 done 没有对应 launch 即报错。
 - **检查器自检：** `ccl_selfcheck_test` 在响应模型中翻转一次结果写入的 1 个 bit，
   scoreboard 必须恰好报告这一处不一致。
 
 ## 3. 测试点
 
-状态：**完成** 表示已有测试且回归通过；**计划** 表示尚未实现。
+状态：**完成** 表示已有测试且回归通过；**发现问题** 表示测试已实现，失败原因是 RTL 问题（见第 6 节）；**计划** 表示尚未实现。
 
 | 编号 | 测试点 | 测试 | 状态 |
 |---|---|---|---|
@@ -47,29 +53,23 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP06 | 保护错误注入：7 个引擎的读和写，整个窗口或命令中途的 16 字节；Matrix line 写 raw error。预期 `ERR_PROTECTION`（Conv/KV 为 `ERR_SPAD`），故障后不再发起新的结果写入，之后能恢复 | `ccl_prot_test` | 完成 |
 | TP07 | 奇偶错误注入：每个引擎的读响应，第一笔或随机若干笔正常读之后（word、banked、CNM）。预期 `ERR_PARITY`（Conv/KV 为 `ERR_SPAD`），故障后不再写，之后能恢复 | `ccl_parity_test` | 完成 |
 | TP08 | 1–4 个引擎并发运行时，随机时刻 abort：忙的引擎报 `ERR_ABORT`，abort 后不再发起新的结果写入，之后能恢复 | `ccl_abort_test` | 完成 |
-| TP09 | watchdog 超时 | — | 计划 |
-| TP10 | 运算中途复位，复位后恢复 | — | 计划 |
-| TP11 | 其余 opcode：0x11–0x15、0x17、0x20、0x31、0x52、0x53、0x32–0x34、0x36、0x38、0x39、0x44 | — | 计划 |
-| TP12 | 参数边界：m/n/k 边界、shift、activation、饱和、bias | — | 计划 |
-| TP13 | launch 后修改 launch 字段，引擎应使用 start 时锁存的值 | — | 计划 |
-| TP14 | `ENABLE_CNM=0`（ASIC 配置）：0x20/0x21 返回 `ERR_OP`；`ENABLE_MATRIX_B_CACHE=0` 结果不变 | — | 计划 |
-| TP15 | 写入账本：除预期目的区外没有任何写入 | — | 计划 |
+| TP09 | 每个引擎 watchdog 超时报 `ERR_WATCHDOG`；宽松的 limit 不触发 | `ccl_watchdog_test` | 发现问题 F1 |
+| TP10 | 1–4 个引擎并发运行时随机复位：复位期间引擎空闲、无请求，复位后能恢复 | `ccl_reset_test` | 完成 |
+| TP11 | 其余 opcode：0x11–0x15、0x17、0x20、0x31、0x52、0x53、0x32–0x34、0x36、0x38、0x39、0x44 | `ccl_opcode_test` | 发现问题 F2（0x52），其余完成 |
+| TP12 | 参数边界：最小/最大尺寸、满量程 INT8、INT32 饱和、shift 到 31、ReLU6、bias | `ccl_opcode_test`（30% launch 用边界值） | 发现问题 F2，其余完成 |
+| TP13 | launch 后立即打乱全部 launch 字段，引擎应使用 start 时锁存的值 | `ccl_opcode_test` | 完成 |
+| TP14 | `ENABLE_CNM=0`（ASIC 配置）：0x20/0x21 返回 `ERR_OP`，其余结果不变；`ENABLE_MATRIX_B_CACHE=0` 结果不变 | regress 中两个选项构建 | 完成 |
+| TP15 | 写入账本：每个写入的字节都必须是预期结果字节 | 所有测试 | 完成 |
+| TP16 | 引擎报 done 时，它已接收的读必须全部返回（SPEC：已接受的读取须 drain） | 所有测试 | 发现问题 F1 |
 
-### 待确认的 SPEC 问题
+### 故障后撤销未接收的请求（已写入 SPEC）
 
-**故障后撤销未接收的请求。** SPEC 只允许一种情况：Matrix 在 parity 响应到达
-的那一拍撤销一笔尚未被接收的 banked 请求。RTL 实际采用更宽的规则：引擎一旦
-检测到故障，就撤销尚未被接收的请求。本环境观察到两种情况：
-
-- Matrix line 写保护错误后进入 `ST_ERROR_DRAIN`，撤销 prefetch banked 读。
-- SFU 收到 parity 响应后（`error_pending_r`），撤销保持中的 word 请求。
-- FP 引擎在故障后也撤销 word 请求（回归中 cover 计数 4 次）。
-
-由于 `ai_spad_arbiter` 的接收是组合逻辑，未被接收的请求不会留下状态，所以
-这种撤销没有功能影响。SVA 把它作为明确的例外：只允许把请求撤销（valid 变低），
-并且只在响应模型已经记录该引擎发生故障之后；每次发生都由 `c_*_fault_drop`
-cover 计数。需要 owner 决定：把规则写进 SPEC，还是修改 RTL 让它只在
-parity 情况下撤销。
+本环境发现：引擎检测到故障后，会撤销尚未被接收的请求。例如 Matrix 在 line
+写保护错误后撤销 prefetch banked 读，SFU 和 FP 在收到 parity 响应后撤销 word
+请求。原 SPEC 只允许 Matrix banked parity 这一种情况。2026-12-07 经 owner 决定，
+这条规则已写进 SPEC_ZH（“故障终止时撤销未接受的请求”）和 SPEC.md：只能撤销，
+不能改成另一个请求；已接受的读取仍须 drain；故障后不得再发起新的结果写入。
+SVA 只在响应模型记录到该引擎故障后才接受撤销，`c_*_fault_drop` cover 计数。
 
 ## 4. 覆盖率目标
 
@@ -80,21 +80,53 @@ parity 情况下撤销。
 
 ## 5. 当前结果
 
-2026-12-07，VCS V-2023.12-SP1，`make regress`：共 27 次运行，全部通过
-（`CCL_REGRESS_PASS runs=27`）。包括 smoke、selfcheck，以及 random、stress、
-prot、parity、abort 各 5 个种子。
+2026-12-07，VCS V-2023.12-SP1，`make regress`：默认构建 42 次运行（smoke、
+selfcheck，以及 random、stress、prot、parity、abort、watchdog、reset、opcode
+各 5 个种子），另加两个选项构建各 3 次运行（smoke、random、opcode）。
 
-- 随机/压力测试每次 40 个 launch，0 不一致。压力类测试覆盖 ready 40–62%、
-  延迟 1–8 个周期、单/多 grant 两种模式。
-- 保护测试每次注入 29 个故障，奇偶测试每次 28 个，错误码全部正确，
-  late write 为 0。
-- abort 测试 5 个种子共 112 个被 abort 的 launch，全部报 `ERR_ABORT`，
-  late write 为 0。abort 后的 smoke 全部通过。
-- SVA 0 失败。故障后撤销请求（见上面的 SPEC 问题）：banked 6 次，
-  banked parity 4 次，FP word 4 次，SFU word 11 次。
-- 合并后的覆盖率（`tb_ccl_top`）：
-  - 代码覆盖：line 66.9%，cond 57.0%，toggle 67.0%，FSM 33.6%，branch 55.4%。
-  - 功能覆盖：86.7%。
-  - 与 TP01–TP05 时相比：line 63.3% → 66.9%，FSM 20.2% → 33.6%，
-    功能覆盖 58.3% → 86.7%。
-- 下一步：TP09–TP15（watchdog、复位、其余 opcode、参数边界、`ENABLE_CNM=0`）。
+- 通过：smoke、selfcheck、random、stress、reset 全部种子；opcode 4/5 个种子；
+  两个选项构建的 6 次运行（运行前已修正一个环境问题：`ERR_OP` 不要求注入故障）。
+- 失败，原因都是 RTL 问题（第 6 节）：
+  - prot 5/5、parity 3/5、abort 3/5、watchdog 5/5：F1。
+  - opcode 种子 4：F2。
+- 结果：`CCL_REGRESS_FAIL failed=17 runs=48`，17 个失败全部来自 F1/F2。
+- 写入账本：48 次运行共检查 420,396 个写入字节，0 个意外写入。
+- reset：5 个种子共 50 次复位，丢弃 86 个在途 launch，复位后的 smoke 全部通过。
+- opcode：每个种子 96 个 launch，覆盖 18 个 opcode，launch 字段在启动后被打乱。
+- 合并后的覆盖率（默认构建 42 次运行，包括失败的运行，`tb_ccl_top`）：
+  - 代码覆盖：line 80.8%，cond 78.1%，toggle 82.2%，FSM 50.9%，branch 81.3%。
+  - assert 77.3%，功能覆盖 88.7%。
+  - 与 TP06–TP08 时相比：line 66.9% → 80.8%，FSM 33.6% → 50.9%，branch 55.4% → 81.3%。
+
+## 6. 发现的 RTL 问题（待 owner 决定是否修复）
+
+**F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
+读取必须 drain（abort 要求等待已接受的 SPAD 操作收尾；故障终止规则也要求 drain）。
+
+| 故障 | 出问题的引擎 |
+|---|---|
+| watchdog | scalar、CNM、Conv、KV |
+| protection | Conv、KV、CNM |
+| parity | CNM |
+| abort | Conv、CNM、SFU（随机时刻，少数情况） |
+
+- CNM 最严重。[ai_banked_cnm_core.v](../../../../rtl/compute/cnm/ai_banked_cnm_core.v)
+  在 watchdog 时进入 `ST_ERROR`，一个周期后就报 done，不停止四个 lane
+  controller（它们只接 `abort`），也不等读返回。lane controller 在 done 之后
+  继续运行，下一个 CNM 命令就算出错误结果，而且不报错
+  （watchdog 种子 1：下一个 0x21 结果 `0xffffff8c`，预期 `0xffffffd9`）。
+- 其他引擎残留的读响应会送到已经空闲的引擎。如果紧接着启动新命令，可能被
+  当作新命令的数据。
+- 复现：`make run TEST=ccl_watchdog_test SEED=1`。
+
+**F2：0x52 GEMV K-fold 在 M>4 且 N>16 时，第二个及之后的列 tile 结果错误。**
+SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些形状
+（不报 `ERR_CONFIG`），但输出列 16 以后全部不对。
+
+- M≤4（只有一个行 tile）或 N≤16（只有一个列 tile）时都正确。
+- 关掉 `ENABLE_MATRIX_B_CACHE` 结果不变，所以不是 GEMM B cache 的问题。
+  怀疑 GEMV 下一 panel 的 B prefetch（`gemv_b_fill_next_panel_r`）在多个行
+  tile 时用错了数据。
+- 之前的测试只覆盖了宽 N 配 M=1（top smoke），以及 M≤16 配 N≤16（block 测试），
+  这个组合从没测过。
+- 复现：`make run TEST=ccl_directed_test KNOBS="+CCL_OP=52 +CCL_M=5 +CCL_N=32 +CCL_K=16"`。

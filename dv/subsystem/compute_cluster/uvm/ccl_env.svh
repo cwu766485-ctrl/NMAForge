@@ -13,6 +13,7 @@ class ccl_env extends uvm_env;
         agent.mon.launch_ap.connect(sb.launch_imp);
         agent.mon.done_ap.connect(sb.done_imp);
         agent.mon.abort_ap.connect(sb.abort_imp);
+        agent.mon.reset_ap.connect(sb.reset_imp);
         agent.mon.launch_ap.connect(cov.analysis_export);
         agent.mon.done_ap.connect(cov.done_imp);
     endfunction

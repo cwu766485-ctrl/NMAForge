@@ -6,6 +6,8 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     virtual ccl_launch_if vif;
     bit concurrent = 1'b0;   // 1: do not wait for each launch to finish
     int unsigned abort_after_next = 0;  // >0: the next launch pulses core_abort this many cycles later
+    int unsigned reset_after_next = 0;  // >0: the next launch is followed by a reset
+    bit [31:0]   watchdog_next = 0;     // watchdog_limit for the following launches
     function new(string name = "ccl_base_seq"); super.new(name); endfunction
 
     task pre_body();
@@ -50,6 +52,10 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
         it.wait_done = !concurrent;
         it.abort_after = abort_after_next;
         abort_after_next = 0;
+        it.reset_after = reset_after_next;
+        it.reset_cycles = $urandom_range(5, 1);
+        reset_after_next = 0;
+        it.watchdog = watchdog_next;
         start_item(it);
         finish_item(it);
     endtask
@@ -83,6 +89,7 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
         wait_engine_idle(2);
         fill_int8(it.src0, 'h400); fill_int8(it.src1, 'h400); clear_dst(it.dst, 256);
         it.m = 16; it.n = 1; it.length = 1; it.k = 1;
+        if (!CNM_PRESENT) expect_error[2] = ERR_OP;
         launch(it);
     endtask
     task matrix_gemm(bit [15:0] m = 16, bit [15:0] n = 32, bit [15:0] k = 16, bit bias = 0,
@@ -148,6 +155,25 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             5: conv3x3();
             default: kv_write(64);
         endcase
+    endtask
+
+    // Fill the operand windows, clear the destination and launch. word=1
+    // fills 32-bit values in [lo,hi], otherwise INT8 lanes in [lo,hi].
+    task prep_launch(ccl_launch_item it, int e, int unsigned a_bytes, int unsigned b_bytes,
+                     int unsigned bias_words, int unsigned dst_bytes, bit word, int lo, int hi,
+                     int blo = -64, int bhi = 63);
+        wait_engine_idle(e);
+        if (word) begin
+            fill_word(it.src0, a_bytes / 4, lo, hi);
+            fill_word(win(e, 1), b_bytes / 4, blo, bhi);
+        end else begin
+            fill_int8(it.src0, a_bytes, lo, hi);
+            fill_int8(win(e, 1), b_bytes, lo, hi);
+        end
+        if (bias_words != 0) fill_word(it.bias_base, bias_words);
+        clear_dst(it.dst, dst_bytes);
+        if ((it.op == 8'h20 || it.op == 8'h21) && !CNM_PRESENT) expect_error[2] = ERR_OP;
+        launch(it);
     endtask
 
     task wait_all_idle();
@@ -283,6 +309,199 @@ class ccl_abort_seq extends ccl_base_seq;
                     `uvm_info("CCL_ABORT_ROUND", $sformatf("%0d engines, abort %0d cycles after the last launch",
                         count, abort_after_next), UVM_MEDIUM)
                 end
+                run_engine(engines[i]);
+            end
+            wait_all_idle();
+        end
+    endtask
+endclass
+
+// TP11 + TP12: every remaining cluster opcode with randomized legal
+// parameters. With boundary=1 a launch uses edge values: smallest and
+// largest sizes of the chosen shape set, full-range INT8 lanes, INT32
+// extremes for residual/requant (saturation), shift up to 31 and ReLU6.
+class ccl_opcode_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_opcode_seq)
+    int unsigned launches = 60;
+    int unsigned boundary_pct = 30;
+    bit directed = 1'b0;   // one launch from +CCL_OP/+CCL_M/+CCL_N/+CCL_K/+CCL_BIAS/+CCL_SHIFT
+    bit [7:0] ops[$] = '{8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h17, 8'h20, 8'h21,
+                         8'h31, 8'h52, 8'h53, 8'h32, 8'h33, 8'h34, 8'h36, 8'h38,
+                         8'h39, 8'h44};
+    function new(string name = "ccl_opcode_seq"); super.new(name); endfunction
+
+    function int engine_of(bit [7:0] op);
+        bit [6:0] m = engine_mask(op);
+        for (int e = 0; e < 7; e++) if (m[e]) return e;
+        return 0;
+    endfunction
+
+    task run_op(bit [7:0] op, bit edge_v);
+        int e = engine_of(op);
+        ccl_launch_item it = new_item(op, e);
+        int lo = edge_v ? -128 : -8, hi = edge_v ? 127 : 7;
+        int unsigned m, n, k, len;
+        it.shift = edge_v ? 5'($urandom_range(31, 0)) : 5'($urandom_range(4, 0));
+        it.activation = 2'($urandom_range(2, 0));
+        case (op)
+            8'h11: begin  // GEMV: m rows of k words
+                m = edge_v ? (($urandom_range(1, 0)) ? 1 : 64) : $urandom_range(16, 1);
+                k = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(8, 1);
+                it.m = m; it.k = k; it.length = k; it.bias_enable = $urandom_range(1, 0);
+                prep_launch(it, e, 4*k, 4*m*k, m, 4*m, 0, lo, hi);
+            end
+            8'h12, 8'h13, 8'h14: begin  // scalar GEMM / conv1x1 / conv3x3 (im2col, k=3)
+                m = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(8, 1);
+                n = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(8, 1);
+                k = (op == 8'h14) ? 3 : (edge_v ? (($urandom_range(1, 0)) ? 1 : 8) : $urandom_range(4, 1));
+                it.m = m; it.n = n; it.k = k; it.length = k; it.bias_enable = $urandom_range(1, 0);
+                prep_launch(it, e, 4*m*k, 4*n*k, n, 4*m*n, 0, lo, hi);
+            end
+            8'h15: begin  // depthwise conv3x3: one patch per {pixel, channel}
+                m = $urandom_range(edge_v ? 8 : 4, 1); n = $urandom_range(edge_v ? 8 : 4, 1); k = 3;
+                it.m = m; it.n = n; it.k = k; it.length = k; it.bias_enable = $urandom_range(1, 0);
+                prep_launch(it, e, 4*m*n*k, 4*n*k, n, 4*m*n, 0, lo, hi);
+            end
+            8'h17: begin  // line-buffer depthwise conv3x3, height x width
+                m = edge_v ? (($urandom_range(1, 0)) ? 3 : 8) : $urandom_range(6, 3);
+                n = edge_v ? (($urandom_range(1, 0)) ? 3 : 32) : $urandom_range(8, 3);
+                it.m = m; it.n = n; it.length = 9; it.k = 9;
+                prep_launch(it, e, m*n*4, 64, 0, 4*m*n, 0, lo, hi);
+            end
+            8'h20: begin  // banked VDOT: k groups of 16 bytes
+                k = edge_v ? (($urandom_range(1, 0)) ? 1 : 64) : $urandom_range(8, 1);
+                it.k = k; it.length = k; it.activation = 2'($urandom_range(1, 0));
+                prep_launch(it, e, 16*k, 16*k, 0, 16, 0, lo, hi);
+            end
+            8'h21: begin  // CNM GEMV: m rows, length K groups
+                m = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(16, 1);
+                len = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(4, 1);
+                it.m = m; it.n = 1; it.length = len; it.k = len;
+                prep_launch(it, e, 16*len, 16*len*m, 0, 4*m, 0, lo, hi);
+            end
+            8'h31: begin  // batched GEMM, optional transposes, two instances
+                it.m = 4; it.n = 4; it.k = 1; it.length = 1;
+                it.flags = 8'(2 * $urandom_range(3, 0)); it.aux0 = 32'd1;
+                it.src0_stride = 32'd16; it.src1_stride = 32'd16; it.dst_stride = 32'd64;
+                it.instance_count = 2;
+                prep_launch(it, e, 'h400, 'h400, 0, 'h400, 0, lo, hi);
+            end
+            8'h52: begin  // GEMV K-fold
+                m = edge_v ? (($urandom_range(1, 0)) ? 1 : 16) : $urandom_range(16, 1);
+                n = edge_v ? (($urandom_range(1, 0)) ? 1 : 32) : $urandom_range(16, 1);
+                k = edge_v ? (($urandom_range(1, 0)) ? 1 : 128) : 16 * $urandom_range(4, 1);
+                it.bias_enable = $urandom_range(1, 0);
+                if (directed) begin
+                    int unsigned v;
+                    if ($value$plusargs("CCL_M=%d", v)) m = v;
+                    if ($value$plusargs("CCL_N=%d", v)) n = v;
+                    if ($value$plusargs("CCL_K=%d", v)) k = v;
+                    if ($value$plusargs("CCL_BIAS=%d", v)) it.bias_enable = v;
+                    if ($value$plusargs("CCL_SHIFT=%d", v)) it.shift = v;
+                    if ($value$plusargs("CCL_ACT=%d", v)) it.activation = v;
+                end
+                it.m = m; it.n = n; it.k = k; it.length = k;
+                it.flags = {7'd0, it.bias_enable};
+                prep_launch(it, e, 16*m*((k+15)/16), k*((n+15)/16)*16, n, 4*m*n, 0, lo, hi);
+            end
+            8'h53: begin  // fused requant GEMM (packed INT8 tile output)
+                it.m = 16; it.n = 16 * $urandom_range(2, 1); it.k = 4 * $urandom_range(4, 1);
+                it.length = it.k;
+                prep_launch(it, e, 'h1000, 'h1000, 0, 'h1000, 0, lo, hi);
+            end
+            8'h32, 8'h39: begin  // softmax / causal softmax, Q8.8 log2 scores
+                len = edge_v ? (($urandom_range(1, 0)) ? 1 : 256) : $urandom_range(64, 1);
+                it.length = len; it.k = len;
+                if (op == 8'h39) it.aux0 = $urandom_range(len - 1, 0);
+                prep_launch(it, e, 4*len, 0, 0, 4*len, 1, -2048, 2047);
+            end
+            8'h33, 8'h38: begin  // RMSNorm / LayerNorm, gamma at src1, beta at bias
+                len = edge_v ? (($urandom_range(1, 0)) ? 1 : 256) : $urandom_range(64, 1);
+                it.length = len; it.k = len; it.aux0 = $urandom_range(16, 0);
+                it.bias_enable = (op == 8'h38) ? $urandom_range(1, 0) : 1'b0;
+                prep_launch(it, e, 4*len, 4*len, it.bias_enable ? len : 0, 4*len, 1,
+                            edge_v ? -32768 : -1024, edge_v ? 32767 : 1023, 0, 32767);
+            end
+            8'h34: begin  // residual add, saturating
+                len = $urandom_range(64, 1);
+                it.length = len; it.k = len; it.shift = 0;
+                if (edge_v) prep_launch(it, e, 4*len, 4*len, 0, 4*len, 1,
+                                        32'h4000_0000, 32'h7fff_ffff, 32'h4000_0000, 32'h7fff_ffff);
+                else prep_launch(it, e, 4*len, 4*len, 0, 4*len, 1, -100000, 100000, -100000, 100000);
+            end
+            8'h36: begin  // requant to INT8, saturating
+                len = $urandom_range(64, 1);
+                it.length = len; it.k = len; it.flags = 8'd0;
+                it.shift = 5'($urandom_range(edge_v ? 31 : 8, 0));
+                prep_launch(it, e, 4*len, 0, 0, 4*len, 1, edge_v ? -2147483647 : -40000,
+                            edge_v ? 2147483647 : 40000);
+            end
+            8'h44: begin  // KV cache read
+                len = 4 * $urandom_range(edge_v ? 64 : 16, 1);
+                it.length = len; it.k = len; it.src1 = 32'd0;
+                it.aux0 = {16'($urandom_range(3, 0)), 16'($urandom_range(3, 0))};
+                it.src0_stride = 32'd16; it.src1_stride = 32'd64;
+                prep_launch(it, e, 4*len + 512, 0, 0, 4*len, 1, -100000, 100000);
+            end
+            default: `uvm_fatal("CCL_SEQ", $sformatf("no launch recipe for op 0x%02h", op))
+        endcase
+    endtask
+
+    task body();
+        if (directed) begin
+            bit [7:0] op = 8'h52;
+            void'($value$plusargs("CCL_OP=%h", op));
+            run_op(op, 1'b0);
+            wait_all_idle();
+            return;
+        end
+        repeat (launches) run_op(ops[$urandom_range(ops.size() - 1, 0)],
+                                 $urandom_range(99, 0) < boundary_pct);
+        // every opcode at least once, normal and boundary
+        foreach (ops[i]) begin run_op(ops[i], 1'b0); run_op(ops[i], 1'b1); end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP09: a watchdog limit far below the command length on every engine must
+// end the command with ERR_WATCHDOG; a generous limit must not fire.
+class ccl_watchdog_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_watchdog_seq)
+    function new(string name = "ccl_watchdog_seq"); super.new(name); endfunction
+    task body();
+        for (int round = 0; round < 3; round++)
+            for (int e = 0; e < 7; e++) begin
+                if (e == 2 && !CNM_PRESENT) continue;
+                wait_engine_idle(e);
+                watchdog_next = $urandom_range(20, 4);
+                expect_error[e] = ERR_WATCHDOG;
+                run_engine_fixed(e);
+                wait_engine_idle(e);
+                watchdog_next = 32'd1_000_000;   // generous: must not fire
+                run_engine_fixed(e);
+                wait_engine_idle(e);
+                watchdog_next = 0;
+            end
+    endtask
+endclass
+
+// TP10: reset while one to four engines run, at a random time. In-flight
+// launches are dropped; engines must be idle during reset and work again.
+class ccl_reset_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_reset_seq)
+    int unsigned rounds = 10;
+    function new(string name = "ccl_reset_seq"); super.new(name); endfunction
+
+    task body();
+        concurrent = 1'b1;
+        repeat (rounds) begin
+            int unsigned engines[$];
+            int unsigned count = $urandom_range(4, 1);
+            for (int e = 0; e < 7; e++) engines.push_back(e);
+            engines.shuffle();
+            wait_all_idle();
+            for (int i = 0; i < count; i++) begin
+                if (i == count - 1) reset_after_next = $urandom_range(400, 1);
                 run_engine(engines[i]);
             end
             wait_all_idle();

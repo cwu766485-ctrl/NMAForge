@@ -1,6 +1,7 @@
 `uvm_analysis_imp_decl(_launch)
 `uvm_analysis_imp_decl(_done)
 `uvm_analysis_imp_decl(_abort)
+`uvm_analysis_imp_decl(_reset)
 
 // Predicts every launch with the shared golden-model registry (the same
 // models as the full-chip UVM) on a snapshot of the SPAD image taken at
@@ -10,6 +11,7 @@ class ccl_scoreboard extends uvm_component;
     uvm_analysis_imp_launch #(ccl_launch_item, ccl_scoreboard) launch_imp;
     uvm_analysis_imp_done   #(ccl_done_item,   ccl_scoreboard) done_imp;
     uvm_analysis_imp_abort  #(ccl_done_item,   ccl_scoreboard) abort_imp;
+    uvm_analysis_imp_reset  #(ccl_done_item,   ccl_scoreboard) reset_imp;
 
     ai_golden_model_registry registry;
     typedef struct { ccl_launch_item it; ai_expected_result exp; bit aborted;
@@ -19,6 +21,7 @@ class ccl_scoreboard extends uvm_component;
     int unsigned launches, completions, checked, words_checked, skipped, mismatches;
     int unsigned aborted, errors_expected, errors_seen;
     int unsigned inject_checked, abort_checked, abort_raced, late_write_errors;
+    int unsigned resets, reset_dropped, ledger_bytes, ledger_errors, early_done;
     int unsigned op_checked[bit [7:0]];
     int unsigned skip_reasons[string];
 
@@ -27,6 +30,7 @@ class ccl_scoreboard extends uvm_component;
         launch_imp = new("launch_imp", this);
         done_imp = new("done_imp", this);
         abort_imp = new("abort_imp", this);
+        reset_imp = new("reset_imp", this);
     endfunction
     function void build_phase(uvm_phase phase);
         registry = ai_golden_model_registry::type_id::create("registry");
@@ -45,6 +49,9 @@ class ccl_scoreboard extends uvm_component;
         p.forced = expect_error[it.engine];
         expect_error[it.engine] = -1;
         ccl_mem_pkg::clear_fault(it.engine);
+        // the watchdog expires about watchdog cycles after start
+        if (p.forced == ERR_WATCHDOG)
+            ccl_mem_pkg::mark_fault(it.engine, ccl_mem_pkg::edge_count + it.watchdog + 4);
         p.exp = registry.predict(snapshot, 16'd0, it.op, it.src0, it.src1, it.dst,
             it.length, it.m, it.n, it.k, it.shift, it.activation, it.bias_base,
             it.bias_enable, it.flags, it.aux0, it.src0_stride, it.src1_stride,
@@ -66,6 +73,37 @@ class ccl_scoreboard extends uvm_component;
         end
     endfunction
 
+    // TP10: reset drops every launch in flight; no completion may follow.
+    function void write_reset(ccl_done_item r);
+        resets++;
+        foreach (pending[e]) begin
+            reset_dropped += pending[e].size();
+            pending[e].delete();
+            outstanding[e] = 0;
+            ccl_mem_pkg::clear_fault(e);
+        end
+        `uvm_info("CCL_RESET", $sformatf("reset at edge %0d", r.edge_n), UVM_MEDIUM)
+    endfunction
+
+    // TP15: every byte the engine wrote must be an expected result byte.
+    function void check_write_ledger(pending_t p, int e);
+        bit allowed[longint unsigned];
+        int unsigned bad = 0;
+        foreach (p.exp.expected_writes[i])
+            for (int b = 0; b < 4; b++)
+                if (p.exp.expected_writes[i].strb[b]) allowed[p.exp.expected_writes[i].addr + b] = 1'b1;
+        foreach (ccl_mem_pkg::wr_log[e][i]) begin
+            ledger_bytes++;
+            if (!allowed.exists(ccl_mem_pkg::wr_log[e][i])) begin
+                if (bad < 4)
+                    `uvm_error("CCL_LEDGER", $sformatf("%s: unexpected write to SPAD byte 0x%08h",
+                        p.it.convert2string(), ccl_mem_pkg::wr_log[e][i]))
+                bad++;
+            end
+        end
+        if (bad != 0) ledger_errors++;
+    endfunction
+
     function void check_late_writes(pending_t p, int e);
         if (ccl_mem_pkg::late_writes[e] != 0) begin
             late_write_errors++;
@@ -83,6 +121,12 @@ class ccl_scoreboard extends uvm_component;
             return;
         end
         p = pending[d.engine].pop_front();
+        // SPEC: a command completes only after its accepted SPAD reads drained
+        if (ccl_mem_pkg::inflight[d.engine] != 0) begin
+            early_done++;
+            `uvm_error("CCL_EARLY_DONE", $sformatf("%s: completed (error=%0d code=%0d) with %0d accepted reads still in flight",
+                p.it.convert2string(), d.error, d.error_code, ccl_mem_pkg::inflight[d.engine]))
+        end
         if (outstanding[d.engine] != 0) outstanding[d.engine]--;
         if (p.aborted) begin
             aborted++;
@@ -102,7 +146,9 @@ class ccl_scoreboard extends uvm_component;
             errors_expected++;
             if (!op_checked.exists(p.it.op)) op_checked[p.it.op] = 0;
             op_checked[p.it.op]++;
-            if (ccl_mem_pkg::fault_edge[d.engine] == 0)
+            // SPAD faults must have been injected; ERR_OP (absent engine) and
+            // ERR_WATCHDOG need no injection
+            if (p.forced != ERR_OP && p.forced != ERR_WATCHDOG && ccl_mem_pkg::fault_edge[d.engine] == 0)
                 `uvm_error("CCL_INJECT", $sformatf("%s: the injected fault never reached the engine",
                     p.it.convert2string()))
             if (!d.error || d.error_code != p.forced) begin
@@ -148,6 +194,7 @@ class ccl_scoreboard extends uvm_component;
                         p.it.convert2string(), w.addr, actual, w.data, w.strb))
             end
         end
+        check_write_ledger(p, d.engine);
         `uvm_info("CCL_CHECK", $sformatf("op 0x%02h engine %0d: %0d words checked, %0d cycles",
             p.it.op, d.engine, p.exp.expected_writes.size(), d.cycles), UVM_MEDIUM)
     endfunction
@@ -162,8 +209,9 @@ class ccl_scoreboard extends uvm_component;
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(
-            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d errors_expected=%0d mismatches=%0d ops={%s }",
+            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",
             launches, completions, checked, words_checked, skipped, inject_checked, aborted, abort_checked,
-            abort_raced, late_write_errors, errors_expected, mismatches, ops), UVM_LOW)
+            abort_raced, late_write_errors, early_done, resets, reset_dropped, ledger_bytes, ledger_errors,
+            errors_expected, mismatches, ops), UVM_LOW)
     endfunction
 endclass

@@ -21,7 +21,8 @@ uvm/ ccl_pkg.sv         package; reuses dv/uvm/env/model golden models
                         completion code and every expected SPAD word
      ccl_coverage       launch/completion covergroups
      ccl_sequences      per-engine legal launches, random mix
-     ccl_tests          smoke, selfcheck, random, stress, prot, parity, abort
+     ccl_tests          smoke, selfcheck, random, stress, prot, parity, abort,
+                        watchdog, reset, opcode, directed
 sim/ Makefile, ccl.f, regress.sh
 ```
 
@@ -49,6 +50,12 @@ sim/ Makefile, ccl.f, regress.sh
   must not start new result writes after the fault (the responder keeps a
   per-engine fault ledger). Each test ends with a smoke pass to prove recovery.
   SPAD request-protocol SVA failures fail the test.
+- **Other checks.** `ccl_watchdog_test`, `ccl_reset_test` and `ccl_opcode_test`
+  (all 18 remaining opcodes, boundary values, launch fields scrambled right
+  after each launch). Every successful launch must write only expected bytes
+  (write ledger), and no engine may complete while its accepted reads are
+  still in flight. Known RTL failures are listed in `docs/TESTPLAN_ZH.md`
+  section 6.
 
 ## Use
 
@@ -60,7 +67,8 @@ make run TEST=ccl_random_test SEED=7         # 40 concurrent random launches
 make run TEST=ccl_stress_test SEED=7         # random + back-pressure/latency
 make run TEST=ccl_random_test CCL_READY_PCT=30 CCL_LAT_MAX=8 CCL_SINGLE_GRANT=0
 make run TEST=ccl_prot_test SEED=3           # TP06 protection faults (also ccl_parity_test, ccl_abort_test)
-make regress                                 # smoke, selfcheck, 5 seeds each of random/stress/prot/parity/abort, merged coverage
+make run TEST=ccl_directed_test KNOBS="+CCL_OP=52 +CCL_M=5 +CCL_N=32 +CCL_K=16"   # one directed launch
+make regress                                 # 42 default-build runs + 2 option builds (3 runs each), merged coverage
 ```
 
 Build options: `ENABLE_CNM` and `ENABLE_MATRIX_B_CACHE` (default 1, the RTL

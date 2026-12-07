@@ -38,6 +38,12 @@ package ccl_mem_pkg;
     int unsigned     late_writes[7];
     int unsigned     fault_writes[7];   // write admissions after fault_edge (any start)
 
+    // Write ledger: byte addresses each engine wrote since its last launch.
+    longint unsigned wr_log[7][$];
+
+    // Accepted reads not yet answered, per engine (word, banked and CNM).
+    int unsigned inflight[7];
+
     // Statistics for coverage and reports.
     int unsigned stat_word_reads, stat_word_writes, stat_banked_reads;
     int unsigned stat_cnm_reads, stat_line_writes, stat_backpressure_cycles;
@@ -68,6 +74,7 @@ package ccl_mem_pkg;
 
     function automatic void clear_fault(int e);
         fault_edge[e] = 0; late_writes[e] = 0; fault_writes[e] = 0;
+        wr_log[e].delete();
     endfunction
 
     // Called by the responder for every admitted write of engine e whose

@@ -157,3 +157,51 @@ class ccl_abort_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP11-TP13: every remaining opcode with legal and boundary parameters,
+// under random back-pressure, while the driver scrambles all launch fields
+// right after each launch (engines must use the values latched at start).
+class ccl_opcode_test extends ccl_stress_test;
+    `uvm_component_utils(ccl_opcode_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_opcode_seq s = ccl_opcode_seq::type_id::create("opcodes");
+        int unsigned n;
+        scramble_fields = !$test$plusargs("CCL_NO_SCRAMBLE");
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.launches = n;
+        s.concurrent = 1'b1;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP09: watchdog expiry on every engine, then a generous limit that must not fire.
+class ccl_watchdog_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_watchdog_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_watchdog_seq s = ccl_watchdog_seq::type_id::create("watchdog");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP10: reset in the middle of concurrent commands, then recovery.
+class ccl_reset_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_reset_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_reset_seq s = ccl_reset_seq::type_id::create("reset");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// Directed single launch for debugging, e.g.
+//   make run TEST=ccl_directed_test KNOBS="+CCL_OP=52 +CCL_M=16 +CCL_N=32 +CCL_K=1 +CCL_BIAS=1 +CCL_SHIFT=8"
+class ccl_directed_test extends ccl_base_test;
+    `uvm_component_utils(ccl_directed_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_opcode_seq s = ccl_opcode_seq::type_id::create("directed");
+        s.directed = 1'b1;
+        s.start(env.agent.sqr);
+    endtask
+endclass

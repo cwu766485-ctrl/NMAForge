@@ -1,5 +1,38 @@
 # Project update log
 
+## Compute cluster UVM: TP09–TP15, two RTL findings — 2026-12-07
+
+`dv/subsystem/compute_cluster/` and SPEC. No RTL change. VCS V-2023.12-SP1,
+UVM 1.2, pre-layout RTL.
+
+- SPEC (owner decision): SPEC_ZH and SPEC.md now state that a compute engine
+  that detected a SPAD fault may drop a request not yet accepted, may not
+  change it, must drain accepted reads, and starts no new result writes. The
+  Matrix banked parity rule is a special case.
+- New tests: `ccl_watchdog_test` (TP09), `ccl_reset_test` (TP10),
+  `ccl_opcode_test` (TP11–TP13: 18 remaining opcodes, boundary values, launch
+  fields scrambled after launch), `ccl_directed_test`. The regression adds the
+  `ENABLE_CNM=0` and `ENABLE_MATRIX_B_CACHE=0` builds (TP14).
+- New checks in all tests: write ledger (TP15), no completion with accepted
+  reads in flight, reset SVA.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_FAIL failed=17 runs=48` (42 default-build runs + 6 option-build runs), all 17 from F1/F2 below |
+
+- Pass: smoke, selfcheck, random, stress, reset (5 seeds each), opcode 4/5
+  seeds, both option builds (3 runs each, rerun after the bench fix).
+- Write ledger: 420,396 written bytes checked, 0 unexpected writes.
+- F1 (RTL): on watchdog, protection, parity and some aborts, scalar, CNM,
+  Conv, KV and SFU report done while accepted reads are still in flight. CNM
+  keeps its lane controllers running after done, and the next CNM command
+  computes a wrong result without an error. Fails prot 5/5, parity 3/5, abort
+  3/5, watchdog 5/5 seeds.
+- F2 (RTL): `0x52` with M>4 and N>16 writes wrong values in every column tile
+  after the first. M<=4 or N<=16 is correct; the GEMM B cache is not involved.
+- Merged coverage (42 default-build runs, failing runs included): line 80.79%, cond 78.05%, toggle
+  82.18%, FSM 50.86%, branch 81.32%, assert 77.27%, functional groups 88.65%.
+
 ## Compute cluster UVM: fault injection and abort (TP06–TP08) — 2026-12-07
 
 `dv/subsystem/compute_cluster/`. No RTL change. VCS V-2023.12-SP1, UVM 1.2,

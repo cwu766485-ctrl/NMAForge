@@ -36,11 +36,15 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         // fault classes the bench injects; Conv/KV report ERR_SPAD for both
         // protection and parity, the other engines separate the two
         cp_err: coverpoint cov_err_code {
-            bins none = {0}; bins abort = {3}; bins parity = {5}; bins protection = {6}; bins spad = {7};
-            bins other = {1, 2, 4, [8:15]};
+            bins none = {0}; bins op = {2}; bins abort = {3}; bins watchdog = {4};
+            bins parity = {5}; bins protection = {6}; bins spad = {7};
+            bins other = {1, [8:15]};
         }
         x_engine_err: cross cp_engine, cp_err {
             ignore_bins other = binsof(cp_err.other);
+            // ERR_OP is reachable only on the absent CNM engine (ENABLE_CNM=0)
+            ignore_bins op_not_cnm = binsof(cp_engine) intersect {0, 1, [3:6]} &&
+                                     binsof(cp_err) intersect {2};
             ignore_bins conv_kv_split = binsof(cp_engine) intersect {5, 6} &&
                                         binsof(cp_err) intersect {5, 6};
             ignore_bins no_spad_code = binsof(cp_engine) intersect {[0:4]} &&

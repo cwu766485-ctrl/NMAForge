@@ -48,6 +48,7 @@ class ccl_launch_driver extends uvm_driver #(ccl_launch_item);
         vif.drv_cb.launch_src0_stride <= it.src0_stride; vif.drv_cb.launch_src1_stride <= it.src1_stride;
         vif.drv_cb.launch_dst_stride <= it.dst_stride;
         vif.drv_cb.launch_instance_count <= it.instance_count;
+        vif.drv_cb.watchdog_limit <= it.watchdog;
         @(vif.drv_cb);
         while (|(vif.drv_cb.engine_busy & engine_mask(it.op))) begin
             @(vif.drv_cb);
@@ -56,6 +57,27 @@ class ccl_launch_driver extends uvm_driver #(ccl_launch_item);
         vif.drv_cb.launch_valid <= 1'b1;
         @(vif.drv_cb);
         vif.drv_cb.launch_valid <= 1'b0;
+        // TP13: engines must use the fields latched at start, not live ones
+        if (scramble_fields) begin
+            vif.drv_cb.launch_op <= 8'($urandom); vif.drv_cb.launch_src0 <= $urandom;
+            vif.drv_cb.launch_src1 <= $urandom; vif.drv_cb.launch_dst <= $urandom;
+            vif.drv_cb.launch_length <= 16'($urandom); vif.drv_cb.launch_m <= 16'($urandom);
+            vif.drv_cb.launch_n <= 16'($urandom); vif.drv_cb.launch_k <= 16'($urandom);
+            vif.drv_cb.launch_shift <= 5'($urandom); vif.drv_cb.launch_activation <= 2'($urandom);
+            vif.drv_cb.launch_bias_base <= $urandom; vif.drv_cb.launch_bias_enable <= 1'($urandom);
+            vif.drv_cb.launch_flags <= 8'($urandom); vif.drv_cb.launch_aux0 <= $urandom;
+            vif.drv_cb.launch_src0_stride <= $urandom; vif.drv_cb.launch_src1_stride <= $urandom;
+            vif.drv_cb.launch_dst_stride <= $urandom; vif.drv_cb.launch_instance_count <= $urandom;
+            vif.drv_cb.watchdog_limit <= $urandom;
+        end
+        if (it.reset_after != 0) begin
+            repeat (it.reset_after) @(vif.drv_cb);
+            vif.aresetn <= 1'b0;
+            repeat (it.reset_cycles) @(posedge vif.aclk);
+            vif.aresetn <= 1'b1;
+            repeat (2) @(posedge vif.aclk);
+            return;
+        end
         if (it.abort_after != 0) begin
             repeat (it.abort_after) @(vif.drv_cb);
             vif.drv_cb.core_abort <= 1'b1;
@@ -80,11 +102,14 @@ class ccl_monitor extends uvm_monitor;
     uvm_analysis_port #(ccl_launch_item) launch_ap;
     uvm_analysis_port #(ccl_done_item)   done_ap;
     uvm_analysis_port #(ccl_done_item)   abort_ap;   // engine index -1: abort pulse
+    uvm_analysis_port #(ccl_done_item)   reset_ap;   // aresetn asserted
+    bit prev_resetn = 1'b0;
     function new(string name, uvm_component parent);
         super.new(name, parent);
         launch_ap = new("launch_ap", this);
         done_ap = new("done_ap", this);
         abort_ap = new("abort_ap", this);
+        reset_ap = new("reset_ap", this);
     endfunction
     function void build_phase(uvm_phase phase);
         if (!uvm_config_db#(virtual ccl_launch_if)::get(this, "", "lif", vif))
@@ -94,6 +119,12 @@ class ccl_monitor extends uvm_monitor;
     task run_phase(uvm_phase phase);
         forever begin
             @(vif.mon_cb);
+            if (prev_resetn && !vif.mon_cb.aresetn) begin
+                ccl_done_item r = ccl_done_item::type_id::create("reset");
+                r.engine = -2; r.done_time = $time; r.edge_n = ccl_mem_pkg::edge_count;
+                reset_ap.write(r);
+            end
+            prev_resetn = vif.mon_cb.aresetn;
             if (!vif.mon_cb.aresetn) continue;
             if (vif.mon_cb.core_abort) begin
                 ccl_done_item a = ccl_done_item::type_id::create("abort");
@@ -126,6 +157,7 @@ class ccl_monitor extends uvm_monitor;
                 it.src1_stride = vif.mon_cb.launch_src1_stride;
                 it.dst_stride = vif.mon_cb.launch_dst_stride;
                 it.instance_count = vif.mon_cb.launch_instance_count;
+                it.watchdog = vif.mon_cb.watchdog_limit;
                 it.engine = -1;
                 for (int e = 0; e < 7; e++) if (vif.mon_cb.start_engine[e]) it.engine = e;
                 it.start_time = $time;

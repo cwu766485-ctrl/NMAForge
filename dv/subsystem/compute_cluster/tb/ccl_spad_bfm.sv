@@ -120,6 +120,7 @@ module ccl_spad_bfm (
             banked_q.delete(); cnm_q.delete();
             banked_last_due = 0; cnm_last_due = 0; edge_count = 0;
             for (int p = 0; p < PORTS; p++) req_start[p] = 0;
+            for (int e = 0; e < 7; e++) inflight[e] = 0;
             allow_r <= 1'b0; rr_r <= 0;
             engine_core_rsp_valid <= '0; engine_core_rsp_rdata <= '0; engine_core_rsp_error <= '0;
             banked_rsp_valid <= 1'b0; banked_parity <= '0;
@@ -139,7 +140,10 @@ module ccl_spad_bfm (
                 if (prot) begin stat_prot_errors++; mark_fault(i, edge_count); end
                 if (req_write[i]) begin
                     note_write(i, req_start[i]);
-                    if (!prot) write_word(word_addr(i), req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write});
+                    if (!prot) begin
+                        write_word(word_addr(i), req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write});
+                        for (int b = 0; b < 4; b++) wr_log[i].push_back(word_addr(i) + b);
+                    end
                     corrupt_next_write = 1'b0;
                     stat_word_writes++;
                 end else begin
@@ -153,6 +157,7 @@ module ccl_spad_bfm (
                     if (r.err && !prot) stat_parity_errors++;
                     if (lat > stat_max_latency) stat_max_latency = lat;
                     word_q[i].push_back(r);
+                    inflight[i]++;
                     stat_word_reads++;
                 end
             end
@@ -170,6 +175,7 @@ module ccl_spad_bfm (
                 end
                 if (|r.par) stat_parity_errors++;
                 banked_q.push_back(r);
+                inflight[3]++;
                 stat_banked_reads++;
             end
             if (grant[P_CNM]) begin
@@ -187,6 +193,7 @@ module ccl_spad_bfm (
                     if (cnm_valid[b] && (denied(a[b], 4) || (a[b][1:0] != 2'd0))) r.prot = 1'b1;
                 end
                 cnm_q.push_back(r);
+                inflight[2]++;
                 stat_cnm_reads++;
             end
             if (grant[P_LINE] && (denied(line_addr, 16) || line_raw_error)) begin
@@ -195,7 +202,10 @@ module ccl_spad_bfm (
             if (grant[P_LINE] && line_write) note_write(3, req_start[P_LINE]);
             if (grant[P_LINE] && line_write && !denied(line_addr, 16) && !line_raw_error) begin
                 for (int b = 0; b < 16; b++)
-                    if (line_wstrb[b]) mem[{line_addr[31:4], 4'd0} + b] = line_wdata[b*8 +: 8];
+                    if (line_wstrb[b]) begin
+                        mem[{line_addr[31:4], 4'd0} + b] = line_wdata[b*8 +: 8];
+                        wr_log[3].push_back({line_addr[31:4], 4'd0} + b);
+                    end
                 stat_line_writes++;
             end
             if (grant[P_LINE] && !line_write)
@@ -210,6 +220,7 @@ module ccl_spad_bfm (
             for (int i = 0; i < 7; i++)
                 if (word_q[i].size() != 0 && word_q[i][0].due <= edge_count) begin
                     automatic word_rsp_t r = word_q[i].pop_front();
+                    inflight[i]--;
                     engine_core_rsp_valid[i] <= 1'b1;
                     engine_core_rsp_rdata[i*32 +: 32] <= r.data;
                     engine_core_rsp_error[i] <= r.err;
@@ -218,6 +229,7 @@ module ccl_spad_bfm (
             banked_rsp_valid <= 1'b0; banked_parity <= '0;
             if (banked_q.size() != 0 && banked_q[0].due <= edge_count) begin
                 automatic banked_rsp_t r = banked_q.pop_front();
+                inflight[3]--;
                 banked_rsp_valid <= 1'b1;
                 {banked_data3, banked_data2, banked_data1, banked_data0} <= {r.d[3], r.d[2], r.d[1], r.d[0]};
                 banked_parity <= r.par;
@@ -226,6 +238,7 @@ module ccl_spad_bfm (
             cnm_rsp_valid <= '0; cnm_parity <= '0; cnm_protection_error <= 1'b0;
             if (cnm_q.size() != 0 && cnm_q[0].due <= edge_count) begin
                 automatic cnm_rsp_t r = cnm_q.pop_front();
+                inflight[2]--;
                 cnm_rsp_valid <= r.lanes;
                 {cnm_data3, cnm_data2, cnm_data1, cnm_data0} <= {r.d[3], r.d[2], r.d[1], r.d[0]};
                 cnm_parity <= r.par;

@@ -61,7 +61,7 @@ interface ccl_launch_if(input logic aclk);
               launch_shift, launch_activation, launch_bias_base,
               launch_bias_enable, launch_flags, launch_aux0,
               launch_src0_stride, launch_src1_stride, launch_dst_stride,
-              launch_instance_count, engine_busy, engine_done, engine_error,
+              launch_instance_count, watchdog_limit, engine_busy, engine_done, engine_error,
               engine_error_code, engine_result, engine_cycle_count,
               engine_element_count, req_valid, req_ready, req_write, req_addr,
               banked_valid, banked_ready, line_valid, line_ready, cnm_valid,
@@ -71,15 +71,12 @@ interface ccl_launch_if(input logic aclk);
     // Request protocol: a request that is not admitted must stay asserted with
     // the same command until it is admitted, unless an abort intervenes.
     //
-    // Fault exception. SPEC only allows Matrix to withdraw a pending banked
-    // request in the cycle a parity response arrives. The RTL applies a
-    // wider rule: an engine that has detected an injected fault drops its
-    // request that was not yet accepted (Matrix after a line write fault,
-    // SFU after a parity response). This is harmless with the combinational
-    // arbiter but is not written in SPEC; it is an open SPEC item in
-    // docs/TESTPLAN_ZH.md. The assertions allow only a drop (valid low),
-    // only after the responder recorded a fault for that engine, and the
-    // c_*_fault_drop covers count each occurrence.
+    // Fault exception (SPEC_ZH, "故障终止时撤销未接受的请求"): an engine that
+    // has detected a SPAD fault of its task may drop a request not yet
+    // accepted (Matrix after a line write fault, SFU/FP after a parity
+    // response); the Matrix banked parity rule is a special case. The
+    // assertions allow only a drop (valid low), only after the responder
+    // recorded a fault for that engine; c_*_fault_drop covers count them.
     int unsigned protocol_errors = 0;
     function automatic bit faulted(int e);
         return ccl_mem_pkg::fault_edge[e] != 0;
@@ -103,6 +100,11 @@ interface ccl_launch_if(input logic aclk);
         banked_valid && !banked_ready ##1 !banked_valid && banked_rsp_valid && |banked_rsp_parity);
     c_banked_fault_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
         banked_valid && !banked_ready ##1 !banked_valid && !(banked_rsp_valid && |banked_rsp_parity));
+    // Reset: while aresetn is low no engine is busy, completes or requests.
+    a_reset_quiet: assert property (@(posedge aclk)
+        !aresetn |-> engine_busy == 7'd0 && engine_done == 7'd0 && req_valid == 7'd0 &&
+                     !banked_valid && !line_valid && cnm_valid == 4'd0)
+        else begin protocol_errors++; $error("CCL_PROTOCOL engine active during reset"); end
     a_line_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
         line_valid && !line_ready |=> (line_valid && $stable(line_addr) &&
         $stable(line_wdata) && $stable(line_wstrb)) || (!line_valid && faulted(3)))
