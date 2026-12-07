@@ -40,6 +40,12 @@ module ai_conv3x3_linebuffer_core #(
   reg signed [7:0] line1 [0:MAX_WIDTH-1];
   reg signed [7:0] line2 [0:MAX_WIDTH-1];
   reg signed [31:0] sum_comb;
+  // One read can be in flight. A failed command retires only after it
+  // returned (SPEC: accepted reads drain before a failed task completes), so
+  // a late response can never reach the next command.
+  reg rd_pending_r;
+  wire rd_accept = spad_valid && !spad_write && spad_ready;
+  wire rd_drained = !rd_accept && (!rd_pending_r || spad_rsp_valid);
   function signed [31:0] mul_i8;
     input signed [7:0] lhs;
     input signed [7:0] rhs;
@@ -74,9 +80,10 @@ module ai_conv3x3_linebuffer_core #(
     else if(state_r==WRITE) begin spad_valid=1; spad_write=1; spad_addr=calc_addr_r; end
   end
   always @(posedge clk or negedge resetn) begin
-    if(!resetn) begin state_r<=IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; row_r<=0; col_r<=0; weight_idx_r<=0; row_bank_r<=0; calc_addr_r<=0; calc_sum_r<=0; end
+    if(!resetn) begin rd_pending_r<=0; state_r<=IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; row_r<=0; col_r<=0; weight_idx_r<=0; row_bank_r<=0; calc_addr_r<=0; calc_sum_r<=0; end
     else begin
       done<=0;
+      if(rd_accept) rd_pending_r<=1; else if(spad_rsp_valid) rd_pending_r<=0;
       if(state_r==IDLE && start && op_mode==OP_CONV3X3 && height>=3 && width>=3 && width<=MAX_WIDTH)
         cycle_count<=0;
       else if(state_r==IDLE && start && op_mode==OP_DWCONV3X3 && height>=3 && width>=3 && width<=MAX_WIDTH)
@@ -104,7 +111,7 @@ module ai_conv3x3_linebuffer_core #(
         WRITE: if(spad_ready) begin result<=calc_sum_r; element_count<=element_count+1; state_r<=NEXT; end
         NEXT: if(col_r+1>=w_r) begin col_r<=0; if(row_r+1>=h_r) state_r<=DONE; else begin row_r<=row_r+1; row_bank_r<=row_bank_r==2?0:row_bank_r+1; state_r<=P_REQ; end end else begin col_r<=col_r+1; state_r<=P_REQ; end
         DONE: begin busy<=0; done<=1; state_r<=IDLE; end
-        ERROR: begin busy<=0; done<=1; state_r<=IDLE; end
+        ERROR: if(rd_drained) begin busy<=0; done<=1; state_r<=IDLE; end
         default: state_r<=IDLE;
       endcase
     end
