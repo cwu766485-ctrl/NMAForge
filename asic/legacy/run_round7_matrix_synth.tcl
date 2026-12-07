@@ -1,7 +1,7 @@
 # Bounded, standalone Matrix Array synthesis for NMAForge Round 7.
 # Foundry libraries and generated outputs are supplied outside the repository.
 set script_dir [file dirname [file normalize [info script]]]
-set repo_root [file normalize [file join $script_dir ..]]
+set repo_root [file normalize [file join $script_dir .. ..]]
 set array_size [getenv NMAFORGE_R7_ARRAY_SIZE]
 set period_ns [getenv NMAFORGE_R7_PERIOD_NS]
 set run_dir [getenv NMAFORGE_R7_RUN_DIR]

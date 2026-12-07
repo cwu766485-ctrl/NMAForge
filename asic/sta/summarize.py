@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Summarize one or more syn/out/<run> directories as Markdown.
+"""Summarize one or more asic/out/<run> directories as Markdown.
 
-    python3 syn/asic/scripts/summarize.py syn/out/opt_top_5ns [syn/out/base_top_5ns ...]
+    python3 asic/sta/summarize.py asic/out/opt_top_5ns [asic/out/base_top_5ns ...]
 
 Reads reports/qor.rpt, reports/area_hier.rpt, reports/power_vectorless.rpt,
 reports/constraints.rpt and sta/*/summary.txt. Library and macro names are not

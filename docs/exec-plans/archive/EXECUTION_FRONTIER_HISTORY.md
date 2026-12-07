@@ -1,8 +1,25 @@
-# NMAForge execution frontier history (to 2026-11-26)
+# NMAForge execution frontier history (to 2026-12-04)
 
-> Archived on 2026-12-04. These entries are dated snapshots; "current" and
-> "latest" refer to their own dates. See the
-> [active frontier](../active/execution-frontier.md).
+> Archived on 2026-12-04; the 2026-12-04 snapshot was added on 2026-12-07.
+> These entries are dated snapshots; "current" and "latest" refer to their
+> own dates. See the [active frontier](../active/execution-frontier.md).
+
+## V1.7 pre-synthesis frontier (2026-12-04)
+
+Branch `integration/nmaforge-v1.7`.
+
+- **Baseline:** V1.7 RTL was functionally regressed at the pre-layout RTL
+  level. It was not coverage-closed, not formally re-proven and not
+  synthesized.
+- **Next action:** prepare the V1.7 ASIC synthesis and PrimeTime STA run:
+  1. Fix or disposition the open lint item in
+     `rtl/compute/kv/ai_kv_cache_engine.v` (closed by 59144409).
+  2. Confirm the configuration to synthesize (V1.7.1 chose the ASIC
+     configuration `ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`).
+  3. Provide the SRAM wrapper, SDC and full-top script in the private overlay
+     and run the comparison plan in
+     [PRE_SYNTHESIS_DECISIONS.md](../../verification/PRE_SYNTHESIS_DECISIONS.md)
+     (done in V1.7.1, merged as PR #15).
 
 ## Round 35 deployment status (2026-11-26)
 

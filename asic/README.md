@@ -5,13 +5,19 @@ Design Compiler and PrimeTime flow for `ai_accel_top` or any block of it.
 | Path | Content |
 |---|---|
 | `run.sh` | Entry point: `libs`, `elab`, `compile`, `sta` |
-| `scripts/dc.tcl`, `scripts/pt.tcl` | DC and PrimeTime flows |
-| `scripts/sram_lib2db.tcl` | Converts the SRAM Liberty views to `.db` |
-| `sdc/ai_accel_top.sdc` | Constraints, shared by DC and PrimeTime |
-| `rtl/ai_scratchpad_asic.v` | Scratchpad on single-port 4096x32 SRAMs; replaces `rtl/memory/ai_scratchpad.v` in this flow only |
-| `rtl/ai_sram_1rw_asic.v` | `ai_sram_1rw` (SFU operand caches) on 2048x32 / 2048x64 SRAMs; replaces `rtl/memory/ai_sram_1rw.v` in this flow only |
-| `rtl/ai_spad_sram_4096x32_model.v` | Simulation model of the SRAM cell |
-| `tb/run_spad_checks.sh` | Checks the ASIC scratchpad against the product RTL |
+| `syn/scripts/dc.tcl` | DC flow |
+| `syn/scripts/sram_lib2db.tcl` | Converts the SRAM Liberty views to `.db` |
+| `syn/sdc/ai_accel_top.sdc` | Constraints, shared by DC and PrimeTime |
+| `syn/rtl/ai_scratchpad_asic.v` | Scratchpad on single-port 4096x32 SRAMs; replaces `rtl/memory/ai_scratchpad.v` in this flow only |
+| `syn/rtl/ai_sram_1rw_asic.v` | `ai_sram_1rw` (SFU operand caches) on 2048x32 / 2048x64 SRAMs; replaces `rtl/memory/ai_sram_1rw.v` in this flow only |
+| `syn/rtl/ai_spad_sram_4096x32_model.v` | Simulation model of the SRAM cell |
+| `syn/tb/run_spad_checks.sh` | Checks the ASIC scratchpad against the product RTL |
+| `sta/pt.tcl` | PrimeTime flow, one corner per run |
+| `sta/summarize.py` | Summarizes run directories as Markdown |
+| `power/` | SAIF power scripts and an experimental UPF, not part of the product flow |
+| `lec/`, `dft/` | Placeholders; no LEC or DFT runs yet |
+| `legacy/` | Earlier block-level DC scripts (Round 5 compute cluster, Round 7 Matrix) |
+| `out/`, `private/` | Run results and private library bindings; ignored by Git |
 
 ## Configuration
 
@@ -30,7 +36,7 @@ defaults apply to `ai_accel_top` only; set `NMA_PARAMS` yourself for
 
 ## Private files
 
-Foundry data stays out of Git. `run.sh` sources `syn/private/env.sh` (ignored, or
+Foundry data stays out of Git. `run.sh` sources `asic/private/env.sh` (ignored, or
 set `NMA_PRIVATE_ENV`), which must export:
 
 | Variable | Meaning |
@@ -46,16 +52,16 @@ set `NMA_PRIVATE_ENV`), which must export:
 ## Use
 
 ```sh
-syn/asic/run.sh libs libs                  # once
-syn/asic/tb/run_spad_checks.sh             # VCS, about 2 minutes
-syn/asic/run.sh elab    elab_product
-NMA_PERIOD_NS=5.0 syn/asic/run.sh compile opt_top_5ns   # slow corner, hours
-NMA_PERIOD_NS=5.0 syn/asic/run.sh sta     opt_top_5ns   # five corners
+asic/run.sh libs libs                  # once
+asic/syn/tb/run_spad_checks.sh             # VCS, about 2 minutes
+asic/run.sh elab    elab_product
+NMA_PERIOD_NS=5.0 asic/run.sh compile opt_top_5ns   # slow corner, hours
+NMA_PERIOD_NS=5.0 asic/run.sh sta     opt_top_5ns   # five corners
 NMA_TOP=ai_accel_compute_cluster NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0 \
-  NMA_PERIOD_NS=5.0 syn/asic/run.sh compile cluster_5ns
+  NMA_PERIOD_NS=5.0 asic/run.sh compile cluster_5ns
 ```
 
-Results go to `syn/out/<run>/` (ignored): `manifest.txt`, `reports/`, `netlist/`,
+Results go to `asic/out/<run>/` (ignored): `manifest.txt`, `reports/`, `netlist/`,
 `sta/<corner>/`. A full-top compile needs about 14 GB of memory, so run one at a
 time. Run `sta` with the same `NMA_PERIOD_NS` as `compile`.
 

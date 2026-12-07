@@ -58,5 +58,5 @@ licensed foundry collateral.
 
 The private ASIC overlay contains the foundry library views, a macro adapter,
 technology constraints and generated reports. It is deliberately excluded from
-Git; see [`../syn/README.md`](../../syn/README.md). A public clone cannot
+Git; see [`asic/README.md`](../../asic/README.md). A public clone cannot
 reproduce this exact run without independently licensed equivalent collateral.

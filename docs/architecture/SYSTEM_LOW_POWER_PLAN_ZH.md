@@ -20,7 +20,7 @@ network 约占 95%。这说明优先级应为：安全 clock-enable/ICG 边界�
 | 电源域 | 定义 AON/compute/SRAM 的控制协议、隔离与保存恢复接口 | UPF cell mapping、power switch、isolation、retention、power-aware 仿真 |
 | 电压/频率 | 单时钟频率与工作负载 PPA sweep | 多电压 level shifter、DVFS 电源状态签核 |
 
-`power/upf/ai_accel_top_experimental.upf` 仍仅为意图草案；在取得 isolation、retention、
+`asic/power/upf/ai_accel_top_experimental.upf` 仍仅为意图草案；在取得 isolation、retention、
 level-shifter、power-switch 的可综合/可时序分析 library view 及 UPF/CPF kit 前，禁止
 将任何 UPF、power-domain 或 ICG 结果描述为已实现或已签核。
 

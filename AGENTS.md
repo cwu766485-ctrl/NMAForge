@@ -28,7 +28,8 @@ SFU, KV-cache, and Transformer-style datapaths.
 - `dv/subsystem/top_smoke/sim/` — top-level VCS smoke and microbenchmarks.
 - `dv/block/control/` and `dv/block/dma/` — block-level UVM environments.
 - `dv/spyglass/` — SpyGlass project and lint/CDC/RDC entry script.
-- `syn/` — Synopsys DC scripts; foundry libraries and SRAM macros stay outside
+- `asic/` — DC/PrimeTime flow (`run.sh`, `syn/`, `sta/`), power, LEC and DFT
+  placeholders; foundry libraries and SRAM macros stay outside
   the public repository.
 
 # Before Work
@@ -52,8 +53,9 @@ Run commands from the indicated directory in the Linux/VCS or EDA environment.
 - Shared top UVM bring-up: `cd dv/uvm/sim && make uvm_compile`;
   run only a named test after checking its current environment.
 - SpyGlass: `cd dv/spyglass && ./run_spyglass_a8.sh {lint|cdc|rdc|all}`
-- TSMC28 DC: configure private `TSMC28_STDCELL_DB`/SRAM variables and run
-  `bash syn/run_ai_accel_28nm_dc.sh 4.0` from the repository root.
+- ASIC DC/PT: provide the private `asic/private/env.sh` (see `asic/README.md`)
+  and run `NMA_PERIOD_NS=4.0 asic/run.sh compile <run>`, then
+  `asic/run.sh sta <run>`, from the repository root.
 
 For RTL changes, run the focused target plus `make ai_smoke`; for queue, DMA,
 scratchpad, top, or source-list changes, also run the seeded regression when

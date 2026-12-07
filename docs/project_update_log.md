@@ -1,5 +1,29 @@
 # Project update log
 
+## Implementation files moved under `asic/` — 2026-12-07
+
+The DC/PrimeTime flow and the implementation placeholders now share one
+directory. Moves (history kept with `git mv`):
+
+| Before | After |
+|---|---|
+| `syn/asic/run.sh`, `syn/asic/README.md` | `asic/run.sh`, `asic/README.md` |
+| `syn/asic/scripts/dc.tcl`, `sram_lib2db.tcl`; `syn/asic/sdc/`, `rtl/`, `tb/` | `asic/syn/scripts/`, `asic/syn/sdc/`, `asic/syn/rtl/`, `asic/syn/tb/` |
+| `syn/asic/scripts/pt.tcl`, `summarize.py`; `sta/README.md` | `asic/sta/` |
+| `power/`, `lec/`, `dft/` | `asic/power/`, `asic/lec/`, `asic/dft/` |
+| `syn/README.md`, `syn/run_compute_cluster_round5.tcl`, `syn/run_round7_matrix_synth.*` | `asic/legacy/` |
+| `syn/out/`, `syn/private/` (ignored) | `asic/out/`, `asic/private/` (ignored) |
+
+- `asic/run.sh` and `asic/syn/tb/run_spad_checks.sh` default to `asic/private/env.sh`
+  and `asic/out/`. `NMA_PRIVATE_ENV` and `NMA_OUT_ROOT` still override them.
+- The live references are updated in AGENTS.md, `eda.yaml`, `.gitignore`,
+  the product baseline, the SAIF target in the top-smoke Makefile, and the
+  scratchpad SRAM comment in `rtl/memory/ai_sram_1rw.v`. Dated records (this log,
+  `docs/archive/`, round decisions and audits) keep the paths of their time.
+- Check: `bash asic/syn/tb/run_spad_checks.sh` with the private overlay prints
+  `SPAD_ASIC_SHADOW_PASS` (0 mismatches) and `SPAD_ASIC_CHECKS_PASS`, including
+  the real macro model.
+
 ## V1.7.1 pre-merge gates — 2026-12-06
 
 Branch `integration/nmaforge-v1.7.1` (250 MHz ASIC configuration) before merging

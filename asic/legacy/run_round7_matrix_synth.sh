@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 array_size=${1:-8}
 period_ns=${2:-4.0}
 compile_mode=${3:-medium}
@@ -35,8 +35,8 @@ timeout_s=${NMAFORGE_R7_TIMEOUT_S:-3600}
 {
   printf 'run_id=R7-%s-%s-%s-%s\n' "$synth_top" "$array_size" "$compile_mode" "$period_ns"
   printf 'source_sha=%s\n' "$(git -C "$root" rev-parse HEAD)"
-  printf 'runner_sha256=%s\n' "$(sha256sum "$root/syn/run_round7_matrix_synth.sh" | awk '{print $1}')"
-  printf 'tcl_sha256=%s\n' "$(sha256sum "$root/syn/run_round7_matrix_synth.tcl" | awk '{print $1}')"
+  printf 'runner_sha256=%s\n' "$(sha256sum "$root/asic/legacy/run_round7_matrix_synth.sh" | awk '{print $1}')"
+  printf 'tcl_sha256=%s\n' "$(sha256sum "$root/asic/legacy/run_round7_matrix_synth.tcl" | awk '{print $1}')"
   printf 'tool=Synopsys Design Compiler V-2023.12-SP1\n'
   printf 'pvt=TSMC28 HPC+ RVT TT 0.9V 25C\n'
   printf 'opcond=%s\nperiod_ns=%s\narray_size=%s\ncompile_mode=%s\nmax_cores=2\ntimeout_s=%s\n' \
@@ -52,7 +52,7 @@ timeout_s=${NMAFORGE_R7_TIMEOUT_S:-3600}
 set +e
 /usr/bin/time -v -o "$run_dir/resource_usage.txt" \
   timeout --signal=TERM --kill-after=30s "${timeout_s}s" \
-  "$dc_bin" -f "$root/syn/run_round7_matrix_synth.tcl" \
+  "$dc_bin" -f "$root/asic/legacy/run_round7_matrix_synth.tcl" \
   > "$run_dir/console.log" 2>&1
 status=$?
 set -e
