@@ -1,5 +1,29 @@
 # Project update log
 
+## Stand-alone compute cluster UVM environment — 2026-12-07
+
+New block-level environment in `dv/subsystem/compute_cluster/` with
+`ai_accel_compute_cluster` as the only DUT. A reactive SPAD responder replaces
+the compute SPAD mux, arbiter and scratchpad, and controls ready, read latency,
+grant mode and error injection. The scoreboard reuses
+`ai_golden_model_registry::predict` on a SPAD snapshot taken at launch. No RTL
+change. Test plan: `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+VCS V-2023.12-SP1, UVM 1.2, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Smoke | `make -C dv/subsystem/compute_cluster/sim smoke` | `CCL_TEST_PASS`, 8 launches, 660 words, 0 mismatches |
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=12` (smoke, selfcheck, random and stress seeds 1–5) |
+
+- Random and stress runs: 40 launches each, 2,682–5,538 checked words per run,
+  0 mismatches. Stress seeds used ready 40–62%, latency 1–8, both grant modes.
+- `ccl_selfcheck_test` flips one bit of one result write; the scoreboard
+  reports exactly that mismatch.
+- Merged coverage (`tb_ccl_top.dut`): line 63.26%, cond 52.49%, toggle 66.74%,
+  FSM 20.15%, branch 52.33%, assert 75%, functional groups 58.26%. Error,
+  abort, reset and remaining-opcode testpoints (TP06–TP15) are still planned.
+
 ## V1.7.1 pre-merge gates — 2026-12-06
 
 Branch `integration/nmaforge-v1.7.1` (250 MHz ASIC configuration) before merging

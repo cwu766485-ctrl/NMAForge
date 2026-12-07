@@ -1,0 +1,110 @@
+class ccl_base_test extends uvm_test;
+    `uvm_component_utils(ccl_base_test)
+    ccl_env env;
+    bit expect_mismatch = 1'b0;
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    function void build_phase(uvm_phase phase);
+        int unsigned v;
+        env = ccl_env::type_id::create("env", this);
+        ccl_mem_pkg::clear();
+        if ($value$plusargs("CCL_READY_PCT=%d", v)) ccl_mem_pkg::ready_pct = v;
+        if ($value$plusargs("CCL_LAT_MIN=%d", v)) ccl_mem_pkg::lat_min = v;
+        if ($value$plusargs("CCL_LAT_MAX=%d", v)) ccl_mem_pkg::lat_max = v;
+        if ($value$plusargs("CCL_SINGLE_GRANT=%d", v)) ccl_mem_pkg::single_grant = v;
+        if (ccl_mem_pkg::lat_min == 0) ccl_mem_pkg::lat_min = 1;
+        if (ccl_mem_pkg::lat_max < ccl_mem_pkg::lat_min) ccl_mem_pkg::lat_max = ccl_mem_pkg::lat_min;
+    endfunction
+
+    function void end_of_elaboration_phase(uvm_phase phase);
+        `uvm_info("CCL_CFG", $sformatf("ready_pct=%0d latency=%0d..%0d single_grant=%0d",
+            ccl_mem_pkg::ready_pct, ccl_mem_pkg::lat_min, ccl_mem_pkg::lat_max,
+            ccl_mem_pkg::single_grant), UVM_LOW)
+    endfunction
+
+    virtual task run_seq(); endtask
+
+    task run_phase(uvm_phase phase);
+        phase.raise_objection(this);
+        @(posedge env.agent.drv.vif.aresetn);
+        run_seq();
+        repeat (20) @(posedge env.agent.drv.vif.aclk);
+        phase.drop_objection(this);
+    endtask
+
+    function void report_phase(uvm_phase phase);
+        uvm_report_server rs = uvm_report_server::get_server();
+        `uvm_info("CCL_SPAD_STATS", $sformatf(
+            "word_rd=%0d word_wr=%0d banked_rd=%0d cnm_rd=%0d line_wr=%0d backpressure=%0d prot=%0d parity=%0d",
+            ccl_mem_pkg::stat_word_reads, ccl_mem_pkg::stat_word_writes, ccl_mem_pkg::stat_banked_reads,
+            ccl_mem_pkg::stat_cnm_reads, ccl_mem_pkg::stat_line_writes,
+            ccl_mem_pkg::stat_backpressure_cycles, ccl_mem_pkg::stat_prot_errors,
+            ccl_mem_pkg::stat_parity_errors), UVM_LOW)
+        if (expect_mismatch) begin
+            // self-check: exactly the injected corruption must be reported
+            if (env.sb.mismatches == 1 && rs.get_severity_count(UVM_FATAL) == 0) begin
+                rs.set_severity_count(UVM_ERROR, rs.get_severity_count(UVM_ERROR) - 1);
+                `uvm_info("CCL_TEST_PASS", $sformatf("%s scoreboard caught the injected write corruption",
+                    get_type_name()), UVM_NONE)
+            end else
+                `uvm_error("CCL_TEST_FAIL", $sformatf("%s expected exactly 1 mismatch, saw %0d",
+                    get_type_name(), env.sb.mismatches))
+        end else if (rs.get_severity_count(UVM_ERROR) == 0 && rs.get_severity_count(UVM_FATAL) == 0 &&
+            env.sb.checked != 0 && env.sb.mismatches == 0)
+            `uvm_info("CCL_TEST_PASS", $sformatf("%s checked=%0d skipped=%0d",
+                get_type_name(), env.sb.checked, env.sb.skipped), UVM_NONE)
+        else
+            `uvm_error("CCL_TEST_FAIL", $sformatf("%s checked=%0d mismatches=%0d",
+                get_type_name(), env.sb.checked, env.sb.mismatches))
+    endfunction
+endclass
+
+class ccl_smoke_test extends ccl_base_test;
+    `uvm_component_utils(ccl_smoke_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_smoke_seq s = ccl_smoke_seq::type_id::create("smoke");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// Random concurrent launches with the knobs given on the command line.
+class ccl_random_test extends ccl_base_test;
+    `uvm_component_utils(ccl_random_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_random_seq s = ccl_random_seq::type_id::create("random");
+        int unsigned n;
+        s.concurrent = 1'b1;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.launches = n;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// Random concurrent launches under SPAD back-pressure and variable latency.
+class ccl_stress_test extends ccl_random_test;
+    `uvm_component_utils(ccl_stress_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    function void build_phase(uvm_phase phase);
+        super.build_phase(phase);
+        if (!$test$plusargs("CCL_READY_PCT")) ccl_mem_pkg::ready_pct = $urandom_range(80, 30);
+        if (!$test$plusargs("CCL_LAT_MAX")) begin
+            ccl_mem_pkg::lat_min = 1;
+            ccl_mem_pkg::lat_max = $urandom_range(8, 3);
+        end
+        if (!$test$plusargs("CCL_SINGLE_GRANT")) ccl_mem_pkg::single_grant = $urandom_range(1, 0);
+    endfunction
+endclass
+
+// Self-check of the checker: the responder flips one bit of the scalar
+// engine's result write, and the scoreboard must report exactly that word.
+class ccl_selfcheck_test extends ccl_base_test;
+    `uvm_component_utils(ccl_selfcheck_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_seq();
+        ccl_smoke_seq s = ccl_smoke_seq::type_id::create("selfcheck");
+        expect_mismatch = 1'b1;
+        ccl_mem_pkg::corrupt_next_write = 1'b1;
+        s.start(env.agent.sqr);
+    endtask
+endclass
