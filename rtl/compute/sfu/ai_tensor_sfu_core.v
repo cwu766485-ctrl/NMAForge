@@ -429,7 +429,6 @@ module ai_tensor_sfu_core #(
     wire [31:0] requant_spad;
     wire [31:0] residual_output;
     wire [31:0] gamma_scaled_output;
-    wire [31:0] normalization_output;
     wire [31:0] gelu_output;
     wire [31:0] silu_output;
     wire [31:0] gelu_piecewise_output =
@@ -453,32 +452,44 @@ module ai_tensor_sfu_core #(
                     spad_signed : gamma_r),
         .residual_shift((op_r == OP_RESIDUAL_REQUANT_I8) ? 5'd0 :
                         scale_shift_r),
-        .gamma_x(x_r), .gamma(gamma_r), .norm_x(x_r),
-        .norm_inv_rms(inv_rms_r), .norm_beta(beta_r),
-        .norm_add_beta(is_layernorm), .gelu_product(vector_product_r),
+        .gamma_x(x_r), .gamma(gamma_r), .norm_x(32'sd0),
+        .norm_inv_rms(32'd0), .norm_beta(32'sd0),
+        .norm_add_beta(1'b0), .gelu_product(vector_product_r),
         .silu_product(vector_product_r), .softmax_exp_q15(softmax_exp_q15),
         .requant_i8_value(requant_spad), .residual_value(residual_output),
         .gamma_scaled_value(gamma_scaled_output),
-        .normalization_value(normalization_output),
+        .normalization_value(),  // pipelined below
         .gelu_q8_8_value(gelu_output), .silu_q8_8_value(silu_output)
     );
 
     // GELU/SiLU (64-bit product, divide by a constant) and the normalization
-    // multiply are registered before output_word_r. ST_VEC_POST spends one
-    // settle cycle when it produces an output word (400 MHz).
+    // multiply are registered before output_word_r (400 MHz). ST_VEC_POST
+    // spends one settle cycle per GELU/SiLU word and two per normalization
+    // word: x * inv_rms is registered first, then shift, beta and saturation.
+    // The arithmetic is the same as ai_tensor_sfu_math normalization_value.
     reg [31:0] gelu_post_r, silu_post_r, norm_post_r;
-    reg post_ready_r;
+    reg signed [63:0] norm_product_r;
+    reg [1:0] post_count_r;
     wire post_needs_wait = !(is_normalization && !rms_normalize_phase_r);
+    wire [1:0] post_cycles = is_normalization ? 2'd2 : 2'd1;
+    wire post_done = (post_count_r == post_cycles);
+    wire signed [63:0] norm_product = x_r * $signed(inv_rms_r);
+    wire signed [63:0] norm_scaled = norm_product_r >>> 30;
+    wire signed [63:0] norm_biased = is_layernorm ? (norm_scaled + beta_r) : norm_scaled;
+    wire [31:0] norm_clamped =
+        (norm_biased > 64'sh0000_0000_7fff_ffff) ? 32'h7fff_ffff :
+        (norm_biased < -64'sd2147483648) ? 32'h8000_0000 : norm_biased[31:0];
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             gelu_post_r <= 32'd0; silu_post_r <= 32'd0; norm_post_r <= 32'd0;
-            post_ready_r <= 1'b0;
+            norm_product_r <= 64'sd0; post_count_r <= 2'd0;
         end else begin
             gelu_post_r <= gelu_piecewise_output;
             silu_post_r <= silu_piecewise_output;
-            norm_post_r <= normalization_output;
-            post_ready_r <= (state_r == ST_VEC_POST) && post_needs_wait &&
-                            !post_ready_r;
+            norm_product_r <= norm_product;
+            norm_post_r <= norm_clamped;
+            post_count_r <= ((state_r == ST_VEC_POST) && post_needs_wait && !post_done) ?
+                            post_count_r + 2'd1 : 2'd0;
         end
     end
 
@@ -844,7 +855,7 @@ module ai_tensor_sfu_core #(
                         (x_r*(x_r+32'sd768));
                     state_r<=ST_VEC_POST;
                 end
-                ST_VEC_POST: if (!post_needs_wait || post_ready_r) begin
+                ST_VEC_POST: if (!post_needs_wait || post_done) begin
                     if (is_normalization) begin
                         if (!rms_normalize_phase_r) begin
                             sum_sq_r<=sum_sq_r+vector_product_r;

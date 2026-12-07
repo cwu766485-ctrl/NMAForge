@@ -200,6 +200,15 @@ module ai_tensor_sfu_stream #(
     reg [17:0] row_idx_r;              // var/sum iteration index
     reg signed [63:0] sum_x_r;
     reg [63:0] sum_sq_r, sum_exp_r, mean_sq_r, recip_r;
+    // LayerNorm accumulators are fed through pipeline registers (400 MHz):
+    // the x response is registered before sum_x_r, and the variance term is
+    // centered, then squared, before sum_sq_r. P_LN_MEAN / P_LN_MSQ start
+    // their divide only after the pipeline has drained.
+    reg        sx_pend_r;
+    reg signed [31:0] sx_val_r;
+    reg        vc_pend_r, vp_pend_r;
+    reg signed [31:0] vc_val_r;
+    reg [63:0] vp_val_r;
     reg signed [31:0] mean_r, max_r;
     reg [31:0] inv_r;
     // Output pipeline (stage A -> staged write).
@@ -277,7 +286,6 @@ module ai_tensor_sfu_stream #(
     // Cached-row operands for the next output element / iteration.
     wire signed [31:0] out_x_centered = out_x - mean_r;     // 32-bit wrap
     wire signed [31:0] var_centered   = row_x - mean_r;     // 32-bit wrap
-    wire signed [63:0] var_product    = var_centered * var_centered;
     wire out_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
                       (out_idx_r[15:0] > epsilon_r[15:0]);
     wire row_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
@@ -383,6 +391,8 @@ module ai_tensor_sfu_stream #(
             pack_word_r <= 32'd0; pack_row_r <= 16'd0; pack_k_group_r <= 16'd0;
             pack_group_base_r <= 32'd0; row_idx_r <= 18'd0; sum_x_r <= 64'sd0;
             sum_sq_r <= 64'd0; sum_exp_r <= 64'd0; mean_sq_r <= 64'd0; recip_r <= 64'd0;
+            sx_pend_r <= 1'b0; sx_val_r <= 32'sd0; vc_pend_r <= 1'b0; vc_val_r <= 32'sd0;
+            vp_pend_r <= 1'b0; vp_val_r <= 64'd0;
             mean_r <= 32'sd0; max_r <= 32'sh8000_0000; inv_r <= 32'd0;
             out_idx_r <= 18'd0; sa_valid_r <= 1'b0; sa_idx_r <= 18'd0; sa_p1_r <= 32'sd0;
             sa_beta_r <= 32'sd0; sa_masked_r <= 1'b0; sa_qest_r <= 64'd0; sa_a_r <= 64'd0;
@@ -400,6 +410,7 @@ module ai_tensor_sfu_stream #(
             // ---------------- command snapshot
             if (phase_r == P_IDLE) begin
                 busy <= 1'b0;
+                sx_pend_r <= 1'b0; vc_pend_r <= 1'b0; vp_pend_r <= 1'b0;
                 if (start) begin
                     busy <= 1'b1; op_r <= op_mode; src0_r <= src0_base;
                     src1_r <= src1_base; beta_base_r <= beta_base; dst_r <= dst_base;
@@ -436,6 +447,17 @@ module ai_tensor_sfu_stream #(
                                 (op_mode == OP_CAUSAL_SOFTMAX_Q15)) ? P_XREAD : P_STREAM;
                 end
             end else begin
+                // ---------------- LayerNorm accumulator pipelines
+                sx_pend_r <= spad_rsp_valid && (outstanding_r != 0) && !rsp_is_lut &&
+                             is_rowop && (rsp_seg == 2'd0) && is_ln;
+                sx_val_r <= spad_rdata;
+                if (sx_pend_r) sum_x_r <= sum_x_r + {{32{sx_val_r[31]}}, sx_val_r};
+                vc_pend_r <= (phase_r == P_LN_VAR);
+                vc_val_r <= var_centered;
+                vp_pend_r <= vc_pend_r;
+                vp_val_r <= vc_val_r * vc_val_r;
+                if (vp_pend_r) sum_sq_r <= sum_sq_r + vp_val_r;
+
                 // ---------------- read issue / response bookkeeping
                 if (rd_fire) begin
                     rd_issued_r <= rd_issued_r + 18'd1;
@@ -447,9 +469,9 @@ module ai_tensor_sfu_stream #(
                     if (!rsp_is_lut && !is_rowop) begin
                         fifo_tail_r <= fifo_tail_r + 3'd1;
                     end else if (!rsp_is_lut && is_rowop && (rsp_seg == 2'd0)) begin
-                        if (is_ln)
-                            sum_x_r <= sum_x_r + {{32{spad_rdata[31]}}, spad_rdata};
-                        else if (!rsp_masked && $signed(spad_rdata) > max_r)
+                        if (is_ln) begin
+                            // accumulated next cycle from sx_val_r
+                        end else if (!rsp_masked && $signed(spad_rdata) > max_r)
                             max_r <= spad_rdata;
                     end
                 end
@@ -550,7 +572,7 @@ module ai_tensor_sfu_stream #(
 
                     // -------------------------------- LayerNorm statistics
                     P_LN_MEAN: begin
-                        if (!div_wait_r) begin
+                        if (!div_wait_r && !sx_pend_r) begin
                             div_start <= 1'b1; div_accelerate <= 1'b1;
                             div_dividend <= sum_x_r[63] ? -sum_x_r : sum_x_r;
                             div_divisor <= {48'd0, length_r};
@@ -560,18 +582,18 @@ module ai_tensor_sfu_stream #(
                             if (!(div_error || div_quotient > 64'h0000_0000_8000_0000)) begin
                                 mean_r <= sum_x_r[63] ? -$signed(div_quotient[31:0]) :
                                                         $signed(div_quotient[31:0]);
-                                sum_sq_r <= 64'd0; row_idx_r <= 18'd0;
+                                // sum_sq_r is still zero from the command start.
+                                row_idx_r <= 18'd0;
                                 phase_r <= P_LN_VAR;
                             end
                         end
                     end
                     P_LN_VAR: begin
-                        sum_sq_r <= sum_sq_r + var_product;
                         if (row_idx_r == len18 - 18'd1) phase_r <= P_LN_MSQ;
                         else row_idx_r <= row_idx_r + 18'd1;
                     end
                     P_LN_MSQ: begin
-                        if (!div_wait_r) begin
+                        if (!div_wait_r && !vc_pend_r && !vp_pend_r) begin
                             div_start <= 1'b1; div_accelerate <= 1'b1;
                             div_dividend <= sum_sq_r; div_divisor <= {48'd0, length_r};
                             div_wait_r <= 1'b1;

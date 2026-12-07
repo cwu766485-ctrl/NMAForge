@@ -1,5 +1,78 @@
 # Project update log
 
+## 400 MHz margin work: SFU and dispatcher pipelining, FP16 golden fix — 2026-12-07
+
+Over-constrained full-top runs (pre-layout; DC V-2023.12-SP1 at the ssg 0.81 V −40 °C corner,
+PT V-2023.12-SP2 at five corners, derate 1.0, ideal clock):
+
+| Run | DC period | PT period | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 250 MHz, SVT (`main` RTL) | 3.6 ns | 4.0 ns | +0.280 | +0.526 | +1.093 | +1.179 | +1.160 |
+| 400 MHz, SVT+LVT (this branch before this entry) | 2.3 ns | 2.5 ns | +0.045 | +0.173 | +0.505 | +0.585 | +0.558 |
+
+- 250 MHz: register-to-register WNS +0.400 ns at ssg −40C. The I/O groups
+  (30 % I/O delay) limit the total. Area 1,712,043 µm²; design-rule violations 0.
+- 400 MHz: DC itself missed 2.3 ns (REG2REG −0.155 ns). The worst paths at
+  2.3 ns are:
+  - the SFU core normalization (`x_r` to `norm_post_r`);
+  - the SFU stream LayerNorm accumulators (scratchpad or cache SRAM output to
+    `sum_x_r` / `sum_sq_r`);
+  - the dispatcher descriptor check (top-level descriptor source select →
+    `ai_descriptor_validator` → `descriptor_invalid`).
+
+  DC also reported 1 max-transition and 2 max-capacitance violations inside
+  the SFU stream.
+- Commands: `syn/out/queue_margin.sh` (private helper). It sets
+  `NMA_PERIOD_NS=3.6` / `2.3` for `syn/asic/run.sh compile` and `4.0` / `2.5`
+  for `run.sh sta`.
+
+RTL changes on this branch (not synthesized yet):
+
+- `ai_tensor_sfu_core`: normalization in two registered stages. The first
+  registers `x * inv_rms`; the second does the shift, adds beta and saturates.
+  The arithmetic is the same as `ai_tensor_sfu_math`. Each normalization
+  output word waits two cycles instead of one.
+- `ai_tensor_sfu_stream`: the LayerNorm `x` response is registered before
+  `sum_x_r`. The variance term is centered, then squared, in two registers
+  before `sum_sq_r`. `P_LN_MEAN` and `P_LN_MSQ` start their divide only after
+  this pipeline has drained. Iteration order and cache reads are unchanged.
+- `ai_parallel_compute_dispatcher`: the validator sees a registered copy of
+  the fetched descriptor, so the top-level source select is not on its path.
+  DECODE waits two settle cycles instead of one. The shared validator and the
+  command processor are unchanged.
+- SpyGlass waiver for the SFU core's unconnected `normalization_value` port
+  on the shared math block.
+
+DV fix: `ai_accel_reference_model::fp16_to_fp32_exact` converted FP16
+subnormals with exponent 127 − 14 instead of 127 − 15, doubling every
+subnormal operand. The dispatcher timing change altered the CRV stimulus.
+`crv_s1` then drew an FP16 dot of (0x03ff, 0xbe00), (0x0000, 0x8000),
+(0x3800, 0x03ff). The RTL result 0xb87fc000 matches the IEEE value,
+−1023 × 2⁻²⁴. The old golden gave 0xb8ffc000. The bug is also on `main`.
+
+Verification on the final RTL (VCS V-2023.12-SP1):
+- SFU `random-latency-regress`, `stream-equiv-regress` and `act-modes-regress` pass.
+- Control UVM and DMA UVM pass.
+- `ai_smoke`, the seeded 20-case regression, `ai_precheck`,
+  `ai_no_cnm_check` and `ai_cnm_signoff` pass.
+- `uvm_p2_dut_cov_regress` (`P2_DUT_ONLY_COV_REGRESS_PASS`) and `uvm_xprop` pass.
+- `uvm_compute_cluster_regress` passes every functional check, with UVM
+  error/fatal/warning 0. It still fails only the existing 80 % coverage gate.
+- SpyGlass lint: 0 warnings, baseline gate passes.
+
+Cycle cost against the 250 MHz base, from
+[`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv),
+now regenerated:
+
+| Workload | Change in cycles |
+|---|---|
+| H16 Transformer | +77 (+0.15 %) |
+| H64 decoder block | +97 (+0.04 %) |
+| H64 four layers | +113 (+0.06 %) |
+| Representative CNN, digits | +1 each |
+| Compute cluster, parallel | +1 |
+| Matrix GEMM/GEMV | unchanged |
+
 ## 400 MHz branch performance against the 250 MHz base — 2026-12-06
 
 The same targets were run on `main` (9c9c322d, V1.7.1, 250 MHz base) and on this

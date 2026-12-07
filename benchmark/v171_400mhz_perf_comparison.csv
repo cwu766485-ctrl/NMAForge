@@ -31,15 +31,15 @@ FP dot actual_tile_pipeline pingpong_random_rvalid_wready FP16 n=256 tiles=3,138
 FP dot actual_tile_pipeline pingpong_random_rvalid_wready FP16 n=64 tiles=3,386,388,+2,1.54,0.97,1.59
 SFU residual+requant baseline command,374,374,+0,1.50,0.94,1.60
 SFU residual+requant baseline sfu_busy,295,295,+0,1.18,0.74,1.60
-ai_h16_transformer_top command,12242,12242,+0,48.97,30.61,1.60
-ai_h16_transformer_top end_to_end,50329,50329,+0,201.32,125.82,1.60
-ai_h64_decoder_block_top command,107224,107224,+0,428.90,268.06,1.60
-ai_h64_decoder_block_top end_to_end,235887,235887,+0,943.55,589.72,1.60
-ai_h64_four_layer_top command,110830,110830,+0,443.32,277.07,1.60
-ai_h64_four_layer_top end_to_end,202670,202670,+0,810.68,506.68,1.60
-ai_representative_cnn command,26865,26865,+0,107.46,67.16,1.60
-ai_representative_cnn end_to_end,163280,163280,+0,653.12,408.20,1.60
-cluster parallel cycles,767,767,+0,3.07,1.92,1.60
+ai_h16_transformer_top command,12242,12319,+77,48.97,30.80,1.59
+ai_h16_transformer_top end_to_end,50329,50406,+77,201.32,126.02,1.60
+ai_h64_decoder_block_top command,107224,107321,+97,428.90,268.30,1.60
+ai_h64_decoder_block_top end_to_end,235887,235984,+97,943.55,589.96,1.60
+ai_h64_four_layer_top command,110830,110943,+113,443.32,277.36,1.60
+ai_h64_four_layer_top end_to_end,202670,202783,+113,810.68,506.96,1.60
+ai_representative_cnn command,26865,26866,+1,107.46,67.17,1.60
+ai_representative_cnn end_to_end,163280,163281,+1,653.12,408.20,1.60
+cluster parallel cycles,767,768,+1,3.07,1.92,1.60
 cluster serial total,1042,1042,+0,4.17,2.60,1.60
 cluster staged total,686,686,+0,2.74,1.72,1.60
-digits 360 samples,21898,21898,+0,87.59,54.74,1.60
+digits 360 samples,21898,21899,+1,87.59,54.75,1.60
