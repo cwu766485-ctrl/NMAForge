@@ -61,6 +61,8 @@ module tb_ccl_top;
     assign lif.banked_valid = banked_rv;
     assign lif.banked_ready = banked_ready;
     assign lif.banked_addr  = banked_ra;
+    assign lif.banked_rsp_valid  = banked_rsp;
+    assign lif.banked_rsp_parity = banked_par;
     assign lif.line_valid = line_v;
     assign lif.line_ready = line_ready;
     assign lif.line_addr  = line_a;

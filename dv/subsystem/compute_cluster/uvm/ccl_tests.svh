@@ -40,6 +40,9 @@ class ccl_base_test extends uvm_test;
             ccl_mem_pkg::stat_cnm_reads, ccl_mem_pkg::stat_line_writes,
             ccl_mem_pkg::stat_backpressure_cycles, ccl_mem_pkg::stat_prot_errors,
             ccl_mem_pkg::stat_parity_errors), UVM_LOW)
+        if (env.agent.drv.vif.protocol_errors != 0)
+            `uvm_error("CCL_PROTOCOL", $sformatf("%0d SPAD request protocol assertion failures",
+                env.agent.drv.vif.protocol_errors))
         if (expect_mismatch) begin
             // self-check: exactly the injected corruption must be reported
             if (env.sb.mismatches == 1 && rs.get_severity_count(UVM_FATAL) == 0) begin
@@ -105,6 +108,52 @@ class ccl_selfcheck_test extends ccl_base_test;
         ccl_smoke_seq s = ccl_smoke_seq::type_id::create("selfcheck");
         expect_mismatch = 1'b1;
         ccl_mem_pkg::corrupt_next_write = 1'b1;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// Error-injection tests run under random back-pressure (stress knobs) and
+// finish with a smoke pass: every engine must work again after its fault.
+class ccl_fault_test_base extends ccl_stress_test;
+    `uvm_component_utils(ccl_fault_test_base)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    virtual task run_fault_seq(); endtask
+    task run_seq();
+        ccl_smoke_seq recover = ccl_smoke_seq::type_id::create("recover");
+        run_fault_seq();
+        `uvm_info("CCL_RECOVERY", "fault phase done; smoke pass on every engine", UVM_LOW)
+        recover.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP06: protection faults on reads and writes of every engine.
+class ccl_prot_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_prot_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_prot_seq s = ccl_prot_seq::type_id::create("prot");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP07: parity errors on read responses of every engine.
+class ccl_parity_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_parity_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_parity_seq s = ccl_parity_seq::type_id::create("parity");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP08: abort at random times while several engines run.
+class ccl_abort_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_abort_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_abort_seq s = ccl_abort_seq::type_id::create("abort");
+        int unsigned n;
+        if ($value$plusargs("CCL_ABORT_ROUNDS=%d", n)) s.rounds = n;
         s.start(env.agent.sqr);
     endtask
 endclass

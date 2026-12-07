@@ -21,7 +21,7 @@ uvm/ ccl_pkg.sv         package; reuses dv/uvm/env/model golden models
                         completion code and every expected SPAD word
      ccl_coverage       launch/completion covergroups
      ccl_sequences      per-engine legal launches, random mix
-     ccl_tests          smoke, selfcheck, random, stress
+     ccl_tests          smoke, selfcheck, random, stress, prot, parity, abort
 sim/ Makefile, ccl.f, regress.sh
 ```
 
@@ -43,6 +43,12 @@ sim/ Makefile, ccl.f, regress.sh
 - **Self-check.** `ccl_selfcheck_test` flips one bit of one result write in
   the responder. The test passes only if the scoreboard reports exactly that
   mismatch.
+- **Fault injection.** `ccl_prot_test`, `ccl_parity_test` and `ccl_abort_test`
+  inject protection faults, parity errors and aborts under random
+  back-pressure. Each faulted launch must end with the expected error code and
+  must not start new result writes after the fault (the responder keeps a
+  per-engine fault ledger). Each test ends with a smoke pass to prove recovery.
+  SPAD request-protocol SVA failures fail the test.
 
 ## Use
 
@@ -53,7 +59,8 @@ make smoke                                   # compile + ccl_smoke_test
 make run TEST=ccl_random_test SEED=7         # 40 concurrent random launches
 make run TEST=ccl_stress_test SEED=7         # random + back-pressure/latency
 make run TEST=ccl_random_test CCL_READY_PCT=30 CCL_LAT_MAX=8 CCL_SINGLE_GRANT=0
-make regress                                 # smoke, selfcheck, 5 random, 5 stress, merged coverage
+make run TEST=ccl_prot_test SEED=3           # TP06 protection faults (also ccl_parity_test, ccl_abort_test)
+make regress                                 # smoke, selfcheck, 5 seeds each of random/stress/prot/parity/abort, merged coverage
 ```
 
 Build options: `ENABLE_CNM` and `ENABLE_MATRIX_B_CACHE` (default 1, the RTL

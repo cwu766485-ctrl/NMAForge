@@ -5,6 +5,7 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     `uvm_object_utils(ccl_base_seq)
     virtual ccl_launch_if vif;
     bit concurrent = 1'b0;   // 1: do not wait for each launch to finish
+    int unsigned abort_after_next = 0;  // >0: the next launch pulses core_abort this many cycles later
     function new(string name = "ccl_base_seq"); super.new(name); endfunction
 
     task pre_body();
@@ -47,6 +48,8 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
 
     task launch(ccl_launch_item it);
         it.wait_done = !concurrent;
+        it.abort_after = abort_after_next;
+        abort_after_next = 0;
         start_item(it);
         finish_item(it);
     endtask
@@ -114,6 +117,42 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
         it.aux0 = {16'd1, 16'd1}; it.src0_stride = 32'd16; it.src1_stride = 32'd64;
         launch(it);
     endtask
+
+    // One legal launch on engine e with randomized parameters.
+    task run_engine(int e);
+        case (e)
+            0: scalar_dot($urandom_range(64, 1));
+            1: fp_dot($urandom_range(1, 0), $urandom_range(64, 1));
+            2: cnm_gemv();
+            3: case ($urandom_range(3, 0))
+                   0: matrix_gemm(16, 32, 16, $urandom_range(1, 0), $urandom_range(4, 0), $urandom_range(2, 0));
+                   1: matrix_gemm(16, 16, 16, $urandom_range(1, 0));
+                   2: matrix_gemm(16, 32, 64);
+                   default: matrix_gemm(32, 32, 16, $urandom_range(1, 0));
+               endcase
+            4: sfu_gelu(4 * $urandom_range(64, 1), $urandom_range(1, 0));
+            5: conv3x3();
+            default: kv_write(4 * $urandom_range(32, 1));
+        endcase
+    endtask
+
+    // Fixed-size launch whose read and write footprints are known, for
+    // faults placed in the middle of a command.
+    task run_engine_fixed(int e);
+        case (e)
+            0: scalar_dot(16);
+            1: fp_dot(1, 16);
+            2: cnm_gemv();
+            3: matrix_gemm(16, 32, 16);
+            4: sfu_gelu(64);
+            5: conv3x3();
+            default: kv_write(64);
+        endcase
+    endtask
+
+    task wait_all_idle();
+        for (int e = 0; e < 7; e++) wait_engine_idle(e);
+    endtask
 endclass
 
 // One launch per engine, serially.
@@ -138,22 +177,115 @@ class ccl_random_seq extends ccl_base_seq;
     int unsigned launches = 40;
     function new(string name = "ccl_random_seq"); super.new(name); endfunction
     task body();
-        repeat (launches) begin
-            case ($urandom_range(6, 0))
-                0: scalar_dot($urandom_range(64, 1));
-                1: fp_dot($urandom_range(1, 0), $urandom_range(64, 1));
-                2: cnm_gemv();
-                3: case ($urandom_range(3, 0))
-                       0: matrix_gemm(16, 32, 16, $urandom_range(1, 0), $urandom_range(4, 0), $urandom_range(2, 0));
-                       1: matrix_gemm(16, 16, 16, $urandom_range(1, 0));
-                       2: matrix_gemm(16, 32, 64);
-                       default: matrix_gemm(32, 32, 16, $urandom_range(1, 0));
-                   endcase
-                4: sfu_gelu(4 * $urandom_range(64, 1), $urandom_range(1, 0));
-                5: conv3x3();
-                default: kv_write(4 * $urandom_range(32, 1));
-            endcase
-        end
+        repeat (launches) run_engine($urandom_range(6, 0));
         for (int e = 0; e < 7; e++) wait_engine_idle(e);
+    endtask
+endclass
+
+// TP06: SPAD protection faults on every engine. Each launch runs with a
+// denied window over its source (read fault) or destination (write fault),
+// either the whole window or one 16-byte slot in the middle of the command.
+// The engine must complete with its protection code and must not start new
+// result writes after the fault.
+class ccl_prot_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_prot_seq)
+    // bytes each fixed launch reads from src0 and writes from dst
+    int unsigned src_bytes[7] = '{64, 32, 16, 256, 256, 16, 256};
+    int unsigned dst_bytes[7] = '{4, 4, 64, 'h800, 256, 4, 256};
+    function new(string name = "ccl_prot_seq"); super.new(name); endfunction
+
+    task fault_launch(int e, bit write_side, bit mid);
+        bit [31:0] base = win(e, write_side ? 3 : 0);
+        int unsigned span = write_side ? dst_bytes[e] : src_bytes[e];
+        bit [31:0] lo = base, hi = base + 32'h4000;
+        if (mid && span > 32) begin
+            lo = base + 16 * $urandom_range(span / 16 - 1, span / 32);
+            hi = lo + 16;
+        end
+        wait_engine_idle(e);
+        ccl_mem_pkg::prot_lo = lo; ccl_mem_pkg::prot_hi = hi;
+        ccl_mem_pkg::prot_enable = 1'b1;
+        expect_error[e] = fault_code(e, 1'b0);
+        `uvm_info("CCL_PROT", $sformatf("engine %0d %s fault, denied [0x%08h,0x%08h)", e,
+            write_side ? "write" : "read", lo, hi), UVM_MEDIUM)
+        run_engine_fixed(e);
+        wait_engine_idle(e);
+        ccl_mem_pkg::prot_enable = 1'b0;
+    endtask
+
+    task body();
+        for (int e = 0; e < 7; e++) begin
+            fault_launch(e, 1'b0, 1'b0);
+            fault_launch(e, 1'b1, 1'b0);
+            fault_launch(e, 1'b0, 1'b1);
+            fault_launch(e, 1'b1, 1'b1);
+        end
+        // Matrix line write rejected by the SPAD (raw line error)
+        wait_engine_idle(3);
+        ccl_mem_pkg::line_raw_error = 1'b1;
+        expect_error[3] = ERR_PROTECTION;
+        matrix_gemm();
+        wait_engine_idle(3);
+        ccl_mem_pkg::line_raw_error = 1'b0;
+    endtask
+endclass
+
+// TP07: SPAD parity errors on read responses of one engine at a time, on the
+// first read or after a random number of good read lanes.
+class ccl_parity_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_parity_seq)
+    // read lanes each fixed launch is certain to receive
+    int unsigned min_reads[7] = '{16, 16, 1, 32, 64, 9, 64};
+    function new(string name = "ccl_parity_seq"); super.new(name); endfunction
+
+    task parity_launch(int e, bit mid);
+        wait_engine_idle(e);
+        ccl_mem_pkg::parity_engines = 7'(1 << e);
+        ccl_mem_pkg::parity_skip = mid ? $urandom_range(min_reads[e] - 1, 0) : 0;
+        ccl_mem_pkg::parity_once = 1'b1;
+        ccl_mem_pkg::parity_pct = 100;
+        expect_error[e] = fault_code(e, 1'b1);
+        `uvm_info("CCL_PARITY", $sformatf("engine %0d parity error after %0d good read lanes", e,
+            ccl_mem_pkg::parity_skip), UVM_MEDIUM)
+        run_engine_fixed(e);
+        wait_engine_idle(e);
+        ccl_mem_pkg::parity_pct = 0;
+        ccl_mem_pkg::parity_skip = 0;
+    endtask
+
+    task body();
+        for (int e = 0; e < 7; e++) begin
+            parity_launch(e, 1'b0);
+            repeat (3) parity_launch(e, 1'b1);
+        end
+    endtask
+endclass
+
+// TP08: abort at a random time while one to four engines run. Engines busy
+// at the abort must finish with ERR_ABORT and stop starting result writes.
+class ccl_abort_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_abort_seq)
+    int unsigned rounds = 12;
+    int unsigned max_delay = 400;
+    function new(string name = "ccl_abort_seq"); super.new(name); endfunction
+
+    task body();
+        concurrent = 1'b1;
+        repeat (rounds) begin
+            int unsigned engines[$];
+            int unsigned count = $urandom_range(4, 1);
+            for (int e = 0; e < 7; e++) engines.push_back(e);
+            engines.shuffle();
+            wait_all_idle();
+            for (int i = 0; i < count; i++) begin
+                if (i == count - 1) begin
+                    abort_after_next = $urandom_range(max_delay, 1);
+                    `uvm_info("CCL_ABORT_ROUND", $sformatf("%0d engines, abort %0d cycles after the last launch",
+                        count, abort_after_next), UVM_MEDIUM)
+                end
+                run_engine(engines[i]);
+            end
+            wait_all_idle();
+        end
     endtask
 endclass

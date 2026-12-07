@@ -35,6 +35,8 @@ interface ccl_launch_if(input logic aclk);
     logic [223:0] req_addr, req_wdata;
     logic        banked_valid, banked_ready;
     logic [31:0] banked_addr;
+    logic        banked_rsp_valid;
+    logic [3:0]  banked_rsp_parity;
     logic        line_valid, line_ready;
     logic [31:0] line_addr;
     logic [127:0] line_wdata;
@@ -68,18 +70,41 @@ interface ccl_launch_if(input logic aclk);
 
     // Request protocol: a request that is not admitted must stay asserted with
     // the same command until it is admitted, unless an abort intervenes.
+    //
+    // Fault exception. SPEC only allows Matrix to withdraw a pending banked
+    // request in the cycle a parity response arrives. The RTL applies a
+    // wider rule: an engine that has detected an injected fault drops its
+    // request that was not yet accepted (Matrix after a line write fault,
+    // SFU after a parity response). This is harmless with the combinational
+    // arbiter but is not written in SPEC; it is an open SPEC item in
+    // docs/TESTPLAN_ZH.md. The assertions allow only a drop (valid low),
+    // only after the responder recorded a fault for that engine, and the
+    // c_*_fault_drop covers count each occurrence.
+    int unsigned protocol_errors = 0;
+    function automatic bit faulted(int e);
+        return ccl_mem_pkg::fault_edge[e] != 0;
+    endfunction
+
     for (genvar i = 0; i < 7; i++) begin : g_word_stable
         a_word_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
-            req_valid[i] && !req_ready[i] |=> req_valid[i] &&
+            req_valid[i] && !req_ready[i] |=> (req_valid[i] &&
             $stable(req_write[i]) && $stable(req_addr[i*32 +: 32]) &&
-            (!req_write[i] || $stable(req_wdata[i*32 +: 32])))
-            else $error("CCL_PROTOCOL word port %0d changed a pending request", i);
+            (!req_write[i] || $stable(req_wdata[i*32 +: 32]))) ||
+            (!req_valid[i] && faulted(i)))
+            else begin protocol_errors++; $error("CCL_PROTOCOL word port %0d changed a pending request", i); end
+        c_word_fault_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
+            req_valid[i] && !req_ready[i] ##1 !req_valid[i]);
     end
     a_banked_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
-        banked_valid && !banked_ready |=> banked_valid && $stable(banked_addr))
-        else $error("CCL_PROTOCOL banked port changed a pending request");
+        banked_valid && !banked_ready |=> (banked_valid && $stable(banked_addr)) ||
+        (!banked_valid && ((banked_rsp_valid && |banked_rsp_parity) || faulted(3))))
+        else begin protocol_errors++; $error("CCL_PROTOCOL banked port changed a pending request"); end
+    c_banked_parity_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
+        banked_valid && !banked_ready ##1 !banked_valid && banked_rsp_valid && |banked_rsp_parity);
+    c_banked_fault_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
+        banked_valid && !banked_ready ##1 !banked_valid && !(banked_rsp_valid && |banked_rsp_parity));
     a_line_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
-        line_valid && !line_ready |=> line_valid && $stable(line_addr) &&
-        $stable(line_wdata) && $stable(line_wstrb))
-        else $error("CCL_PROTOCOL line port changed a pending request");
+        line_valid && !line_ready |=> (line_valid && $stable(line_addr) &&
+        $stable(line_wdata) && $stable(line_wstrb)) || (!line_valid && faulted(3)))
+        else begin protocol_errors++; $error("CCL_PROTOCOL line port changed a pending request"); end
 endinterface

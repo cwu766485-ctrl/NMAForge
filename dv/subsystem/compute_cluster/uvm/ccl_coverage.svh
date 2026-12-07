@@ -33,8 +33,19 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
     covergroup cg_done;
         option.per_instance = 1;
         cp_engine: coverpoint cov_done_engine { bins e[] = {[0:6]}; }
-        cp_err: coverpoint cov_err_code { bins none = {0}; bins errs[] = {[1:15]}; }
-        x_engine_err: cross cp_engine, cp_err;
+        // fault classes the bench injects; Conv/KV report ERR_SPAD for both
+        // protection and parity, the other engines separate the two
+        cp_err: coverpoint cov_err_code {
+            bins none = {0}; bins abort = {3}; bins parity = {5}; bins protection = {6}; bins spad = {7};
+            bins other = {1, 2, 4, [8:15]};
+        }
+        x_engine_err: cross cp_engine, cp_err {
+            ignore_bins other = binsof(cp_err.other);
+            ignore_bins conv_kv_split = binsof(cp_engine) intersect {5, 6} &&
+                                        binsof(cp_err) intersect {5, 6};
+            ignore_bins no_spad_code = binsof(cp_engine) intersect {[0:4]} &&
+                                       binsof(cp_err) intersect {7};
+        }
     endgroup
 
     virtual ccl_launch_if vif;

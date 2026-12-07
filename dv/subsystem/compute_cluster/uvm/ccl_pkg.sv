@@ -20,6 +20,19 @@ package ccl_pkg;
     // Sequences wait for 0 before they rewrite that engine's SPAD window.
     int unsigned outstanding[7];
 
+    // Error-injection tests: the error code the next launch on an engine must
+    // complete with (-1: use the golden model). Consumed at launch.
+    int expect_error[7] = '{default: -1};
+
+    localparam bit [3:0] ERR_OP = 4'd2, ERR_ABORT = 4'd3, ERR_PARITY = 4'd5,
+                         ERR_PROTECTION = 4'd6, ERR_SPAD = 4'd7;
+    // Conv (5) and KV (6) have a single SPAD error input and report ERR_SPAD
+    // for protection and parity alike; the other engines separate the two.
+    function automatic int fault_code(int engine, bit parity);
+        if (engine >= 5) return ERR_SPAD;
+        return parity ? ERR_PARITY : ERR_PROTECTION;
+    endfunction
+
     // shared golden models of the full-chip environment
     `include "model/ai_accel_reference_model.svh"
     `include "model/ai_golden_model_registry.svh"

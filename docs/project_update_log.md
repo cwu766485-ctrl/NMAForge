@@ -1,5 +1,34 @@
 # Project update log
 
+## Compute cluster UVM: fault injection and abort (TP06–TP08) — 2026-12-07
+
+`dv/subsystem/compute_cluster/`. No RTL change. VCS V-2023.12-SP1, UVM 1.2,
+pre-layout RTL.
+
+- New tests `ccl_prot_test`, `ccl_parity_test`, `ccl_abort_test`, all under
+  random back-pressure and followed by a smoke pass.
+- The SPAD responder keeps a per-engine fault ledger. A write request first
+  presented more than 2 cycles after the engine could observe the fault is a
+  late write, and the scoreboard reports it. The scoreboard also fails a
+  launch if the injected fault never reached the engine.
+- SVA failures now fail the UVM test (before, they only printed `$error`).
+- Open SPEC item: after a fault, Matrix (banked prefetch after a line write
+  fault), SFU and FP drop a SPAD request that was not yet accepted. SPEC allows
+  this only for the Matrix banked parity case. The SVA accepts such a drop
+  only after a recorded fault, and covers count it. Details are in
+  `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=27` |
+
+- Protection: 29 injected faults per run; parity: 28 per run. All error codes
+  correct, 0 late writes.
+- Abort: 112 aborted launches over 5 seeds, all `ERR_ABORT`, 0 late writes.
+- Merged coverage (`tb_ccl_top`): line 66.93%, cond 56.97%, toggle 67.02%,
+  FSM 33.59%, branch 55.39%, functional groups 86.73% (were 63.26 / 52.49 /
+  66.74 / 20.15 / 52.33 / 58.26).
+
 ## Stand-alone compute cluster UVM environment — 2026-12-07
 
 New block-level environment in `dv/subsystem/compute_cluster/` with

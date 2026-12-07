@@ -12,11 +12,13 @@ class ccl_scoreboard extends uvm_component;
     uvm_analysis_imp_abort  #(ccl_done_item,   ccl_scoreboard) abort_imp;
 
     ai_golden_model_registry registry;
-    typedef struct { ccl_launch_item it; ai_expected_result exp; bit aborted; } pending_t;
+    typedef struct { ccl_launch_item it; ai_expected_result exp; bit aborted;
+                     int forced; bit abort_busy; longint unsigned abort_edge; } pending_t;
     pending_t pending[7][$];
 
     int unsigned launches, completions, checked, words_checked, skipped, mismatches;
     int unsigned aborted, errors_expected, errors_seen;
+    int unsigned inject_checked, abort_checked, abort_raced, late_write_errors;
     int unsigned op_checked[bit [7:0]];
     int unsigned skip_reasons[string];
 
@@ -39,7 +41,10 @@ class ccl_scoreboard extends uvm_component;
             return;
         end
         snapshot = ccl_mem_pkg::mem;
-        p.it = it; p.aborted = 1'b0;
+        p.it = it; p.aborted = 1'b0; p.abort_busy = 1'b0; p.abort_edge = 0;
+        p.forced = expect_error[it.engine];
+        expect_error[it.engine] = -1;
+        ccl_mem_pkg::clear_fault(it.engine);
         p.exp = registry.predict(snapshot, 16'd0, it.op, it.src0, it.src1, it.dst,
             it.length, it.m, it.n, it.k, it.shift, it.activation, it.bias_base,
             it.bias_enable, it.flags, it.aux0, it.src0_stride, it.src1_stride,
@@ -49,8 +54,24 @@ class ccl_scoreboard extends uvm_component;
         `uvm_info("CCL_LAUNCH", it.convert2string(), UVM_MEDIUM)
     endfunction
 
+    // core_abort reaches every engine. Engines busy at the abort must finish
+    // with ERR_ABORT (or complete normally within the same couple of cycles)
+    // and must not start new result writes afterwards.
     function void write_abort(ccl_done_item a);
-        foreach (pending[e]) foreach (pending[e][i]) pending[e][i].aborted = 1'b1;
+        foreach (pending[e]) foreach (pending[e][i]) begin
+            pending[e][i].aborted = 1'b1;
+            pending[e][i].abort_busy = a.busy[e];
+            pending[e][i].abort_edge = a.edge_n;
+            ccl_mem_pkg::mark_fault(e, a.edge_n);
+        end
+    endfunction
+
+    function void check_late_writes(pending_t p, int e);
+        if (ccl_mem_pkg::late_writes[e] != 0) begin
+            late_write_errors++;
+            `uvm_error("CCL_LATE_WRITE", $sformatf("%s: %0d result writes started after the fault (edge %0d)",
+                p.it.convert2string(), ccl_mem_pkg::late_writes[e], ccl_mem_pkg::fault_edge[e]))
+        end
     endfunction
 
     function void write_done(ccl_done_item d);
@@ -65,8 +86,34 @@ class ccl_scoreboard extends uvm_component;
         if (outstanding[d.engine] != 0) outstanding[d.engine]--;
         if (p.aborted) begin
             aborted++;
-            `uvm_info("CCL_ABORT_DONE", $sformatf("op 0x%02h engine %0d completed after abort: error=%0d code=%0d",
-                p.it.op, d.engine, d.error, d.error_code), UVM_MEDIUM)
+            check_late_writes(p, d.engine);
+            `uvm_info("CCL_ABORT_DONE", $sformatf("op 0x%02h engine %0d completed %0d edges after abort: error=%0d code=%0d busy_at_abort=%0d",
+                p.it.op, d.engine, d.edge_n - p.abort_edge, d.error, d.error_code, p.abort_busy), UVM_MEDIUM)
+            if (d.error && d.error_code == ERR_ABORT) abort_checked++;
+            else if (!d.error && d.edge_n <= p.abort_edge + 2) abort_raced++;
+            else if (p.abort_busy || d.error)
+                `uvm_error("CCL_ABORT", $sformatf("%s: after abort error=%0d code=%0d, expected ERR_ABORT",
+                    p.it.convert2string(), d.error, d.error_code))
+            return;
+        end
+        if (p.forced >= 0) begin
+            inject_checked++;
+            checked++;
+            errors_expected++;
+            if (!op_checked.exists(p.it.op)) op_checked[p.it.op] = 0;
+            op_checked[p.it.op]++;
+            if (ccl_mem_pkg::fault_edge[d.engine] == 0)
+                `uvm_error("CCL_INJECT", $sformatf("%s: the injected fault never reached the engine",
+                    p.it.convert2string()))
+            if (!d.error || d.error_code != p.forced) begin
+                mismatches++;
+                `uvm_error("CCL_MISMATCH", $sformatf("%s: error=%0d code=%0d, expected injected code %0d",
+                    p.it.convert2string(), d.error, d.error_code, p.forced))
+            end
+            check_late_writes(p, d.engine);
+            `uvm_info("CCL_INJECT_CHECK", $sformatf("op 0x%02h engine %0d: code %0d, %0d writes after fault, %0d late",
+                p.it.op, d.engine, d.error_code, ccl_mem_pkg::fault_writes[d.engine],
+                ccl_mem_pkg::late_writes[d.engine]), UVM_MEDIUM)
             return;
         end
         if (!p.exp.supported) begin
@@ -115,7 +162,8 @@ class ccl_scoreboard extends uvm_component;
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(
-            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d aborted=%0d errors_expected=%0d mismatches=%0d ops={%s }",
-            launches, completions, checked, words_checked, skipped, aborted, errors_expected, mismatches, ops), UVM_LOW)
+            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d errors_expected=%0d mismatches=%0d ops={%s }",
+            launches, completions, checked, words_checked, skipped, inject_checked, aborted, abort_checked,
+            abort_raced, late_write_errors, errors_expected, mismatches, ops), UVM_LOW)
     endfunction
 endclass

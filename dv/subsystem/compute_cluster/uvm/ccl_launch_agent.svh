@@ -98,6 +98,7 @@ class ccl_monitor extends uvm_monitor;
             if (vif.mon_cb.core_abort) begin
                 ccl_done_item a = ccl_done_item::type_id::create("abort");
                 a.engine = -1; a.done_time = $time;
+                a.edge_n = ccl_mem_pkg::edge_count; a.busy = vif.mon_cb.engine_busy;
                 abort_ap.write(a);
             end
             for (int e = 0; e < 7; e++) if (vif.mon_cb.engine_done[e]) begin
@@ -109,6 +110,7 @@ class ccl_monitor extends uvm_monitor;
                 d.cycles = vif.mon_cb.engine_cycle_count[e*32 +: 32];
                 d.elements = vif.mon_cb.engine_element_count[e*32 +: 32];
                 d.done_time = $time;
+                d.edge_n = ccl_mem_pkg::edge_count;
                 done_ap.write(d);
             end
             if (vif.mon_cb.core_start) begin

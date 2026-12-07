@@ -19,8 +19,24 @@ package ccl_mem_pkg;
     longint unsigned prot_lo     = 0;    // [prot_lo, prot_hi) is denied
     longint unsigned prot_hi     = 0;
     int unsigned parity_pct      = 0;    // chance that a read response carries a parity error
+    bit [6:0]    parity_engines  = 7'h7f; // engines whose read responses may carry parity errors
+    bit          parity_once     = 1'b0; // clear parity_pct after the first injected error
+    int unsigned parity_skip     = 0;    // eligible read lanes to pass before injecting
     bit          line_raw_error  = 1'b0; // force spad_line_raw_error on line accepts
     bit          corrupt_next_write = 1'b0; // self-check: flip bit 0 of the next word write
+
+    // Responder clock edge counter (advanced by ccl_spad_bfm).
+    longint unsigned edge_count;
+
+    // Fault ledger, per engine. fault_edge is the first edge at which the
+    // engine could observe an injected error or an abort (0: none). A write
+    // whose request was first presented more than FAULT_GRACE edges after
+    // that edge is a late write: the engine kept producing results after the
+    // fault. Requests already pending at the fault may still complete.
+    localparam int unsigned FAULT_GRACE = 2;
+    longint unsigned fault_edge[7];
+    int unsigned     late_writes[7];
+    int unsigned     fault_writes[7];   // write admissions after fault_edge (any start)
 
     // Statistics for coverage and reports.
     int unsigned stat_word_reads, stat_word_writes, stat_banked_reads;
@@ -46,10 +62,27 @@ package ccl_mem_pkg;
         return 1'b0;
     endfunction
 
+    function automatic void mark_fault(int e, longint unsigned edge_n);
+        if (fault_edge[e] == 0 || edge_n < fault_edge[e]) fault_edge[e] = edge_n;
+    endfunction
+
+    function automatic void clear_fault(int e);
+        fault_edge[e] = 0; late_writes[e] = 0; fault_writes[e] = 0;
+    endfunction
+
+    // Called by the responder for every admitted write of engine e whose
+    // request was first presented at edge req_start.
+    function automatic void note_write(int e, longint unsigned req_start);
+        if (fault_edge[e] == 0 || edge_count <= fault_edge[e]) return;
+        fault_writes[e]++;
+        if (req_start > fault_edge[e] + FAULT_GRACE) late_writes[e]++;
+    endfunction
+
     function automatic void clear();
         mem.delete();
         stat_word_reads = 0; stat_word_writes = 0; stat_banked_reads = 0;
         stat_cnm_reads = 0; stat_line_writes = 0; stat_backpressure_cycles = 0;
         stat_prot_errors = 0; stat_parity_errors = 0; stat_max_latency = 0;
+        for (int e = 0; e < 7; e++) clear_fault(e);
     endfunction
 endpackage

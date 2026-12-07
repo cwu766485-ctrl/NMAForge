@@ -37,6 +37,8 @@ class ccl_done_item extends uvm_sequence_item;
     bit [3:0]    error_code;
     bit [31:0]   result, cycles, elements;
     longint unsigned done_time;
+    longint unsigned edge_n;     // responder edge count when observed
+    bit [6:0]    busy;           // abort items: engines busy at the abort
     `uvm_object_utils(ccl_done_item)
     function new(string name = "ccl_done_item"); super.new(name); endfunction
 endclass

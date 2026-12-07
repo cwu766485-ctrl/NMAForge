@@ -68,7 +68,7 @@ module ccl_spad_bfm (
     banked_rsp_t banked_q[$];
     cnm_rsp_t    cnm_q[$];
     longint unsigned word_last_due[7], banked_last_due, cnm_last_due;
-    longint unsigned edge_count;
+    longint unsigned req_start[PORTS];  // edge at which the pending request was first seen
     logic            allow_r;
     int unsigned     rr_r;
     logic [PORTS-1:0] port_valid, grant;
@@ -77,8 +77,18 @@ module ccl_spad_bfm (
     function automatic int unsigned pick_latency();
         return (lat_max > lat_min) ? $urandom_range(lat_max, lat_min) : lat_min;
     endfunction
-    function automatic bit parity_hit();
-        return (parity_pct != 0) && ($urandom_range(99, 0) < parity_pct);
+    // Engine that owns a port: word ports map 1:1, banked and line are
+    // Matrix (3), the CNM lanes belong to the banked/CNM engine (2).
+    function automatic int port_engine(int p);
+        return (p < 7) ? p : (p == P_CNM) ? 2 : 3;
+    endfunction
+    function automatic bit parity_hit(int e);
+        bit hit;
+        if (parity_pct == 0 || !parity_engines[e]) return 1'b0;
+        if (parity_skip != 0) begin parity_skip--; return 1'b0; end
+        hit = ($urandom_range(99, 0) < parity_pct);
+        if (hit && parity_once) parity_pct = 0;
+        return hit;
     endfunction
 
     always_comb begin
@@ -109,6 +119,7 @@ module ccl_spad_bfm (
             for (int i = 0; i < 7; i++) begin word_q[i].delete(); word_last_due[i] = 0; end
             banked_q.delete(); cnm_q.delete();
             banked_last_due = 0; cnm_last_due = 0; edge_count = 0;
+            for (int p = 0; p < PORTS; p++) req_start[p] = 0;
             allow_r <= 1'b0; rr_r <= 0;
             engine_core_rsp_valid <= '0; engine_core_rsp_rdata <= '0; engine_core_rsp_error <= '0;
             banked_rsp_valid <= 1'b0; banked_parity <= '0;
@@ -119,11 +130,15 @@ module ccl_spad_bfm (
             edge_count++;
             allow_r <= (ready_pct >= 100) || ($urandom_range(99, 0) < ready_pct);
             if (|port_valid && !(|grant)) stat_backpressure_cycles++;
+            for (int p = 0; p < PORTS; p++)
+                if (!port_valid[p]) req_start[p] = 0;
+                else if (req_start[p] == 0) req_start[p] = edge_count;
             // admissions
             for (int i = 0; i < 7; i++) if (grant[i]) begin
                 automatic bit prot = denied(word_addr(i), 4);
-                if (prot) stat_prot_errors++;
+                if (prot) begin stat_prot_errors++; mark_fault(i, edge_count); end
                 if (req_write[i]) begin
+                    note_write(i, req_start[i]);
                     if (!prot) write_word(word_addr(i), req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write});
                     corrupt_next_write = 1'b0;
                     stat_word_writes++;
@@ -134,7 +149,7 @@ module ccl_spad_bfm (
                     if (r.due <= word_last_due[i]) r.due = word_last_due[i] + 1;
                     word_last_due[i] = r.due;
                     r.data = prot ? 32'd0 : read_word(word_addr(i));
-                    r.err = prot || parity_hit();
+                    r.err = prot || parity_hit(i);
                     if (r.err && !prot) stat_parity_errors++;
                     if (lat > stat_max_latency) stat_max_latency = lat;
                     word_q[i].push_back(r);
@@ -146,9 +161,12 @@ module ccl_spad_bfm (
                 r.due = edge_count + pick_latency() - 1;
                 if (r.due <= banked_last_due) r.due = banked_last_due + 1;
                 banked_last_due = r.due;
+                if (denied(banked_addr, 16) || (banked_addr[3:0] != 4'd0)) begin
+                    stat_prot_errors++; mark_fault(3, edge_count);
+                end
                 for (int b = 0; b < 4; b++) begin
                     r.d[b] = read_word({banked_addr[31:4], 4'd0} + 4*b);
-                    r.par[b] = parity_hit();
+                    r.par[b] = parity_hit(3);
                 end
                 if (|r.par) stat_parity_errors++;
                 banked_q.push_back(r);
@@ -165,12 +183,16 @@ module ccl_spad_bfm (
                 for (int b = 0; b < 4; b++) begin
                     // lane b reads bank b of the row its address selects
                     r.d[b] = read_word({a[b][31:4], b[1:0], 2'b00});
-                    r.par[b] = cnm_valid[b] && parity_hit();
+                    r.par[b] = cnm_valid[b] && parity_hit(2);
                     if (cnm_valid[b] && (denied(a[b], 4) || (a[b][1:0] != 2'd0))) r.prot = 1'b1;
                 end
                 cnm_q.push_back(r);
                 stat_cnm_reads++;
             end
+            if (grant[P_LINE] && (denied(line_addr, 16) || line_raw_error)) begin
+                stat_prot_errors++; mark_fault(3, edge_count);
+            end
+            if (grant[P_LINE] && line_write) note_write(3, req_start[P_LINE]);
             if (grant[P_LINE] && line_write && !denied(line_addr, 16) && !line_raw_error) begin
                 for (int b = 0; b < 16; b++)
                     if (line_wstrb[b]) mem[{line_addr[31:4], 4'd0} + b] = line_wdata[b*8 +: 8];
@@ -179,7 +201,10 @@ module ccl_spad_bfm (
             if (grant[P_LINE] && !line_write)
                 $error("ccl_spad_bfm: Matrix line read admitted; the cluster has no line read data path");
             if (|grant)
-                for (int p = 0; p < PORTS; p++) if (grant[p]) rr_r <= (p + 1) % PORTS;
+                for (int p = 0; p < PORTS; p++) if (grant[p]) begin
+                    rr_r <= (p + 1) % PORTS;
+                    req_start[p] = 0;
+                end
             // responses due at this edge
             engine_core_rsp_valid <= '0; engine_core_rsp_error <= '0;
             for (int i = 0; i < 7; i++)
@@ -188,6 +213,7 @@ module ccl_spad_bfm (
                     engine_core_rsp_valid[i] <= 1'b1;
                     engine_core_rsp_rdata[i*32 +: 32] <= r.data;
                     engine_core_rsp_error[i] <= r.err;
+                    if (r.err) mark_fault(i, edge_count + 1);
                 end
             banked_rsp_valid <= 1'b0; banked_parity <= '0;
             if (banked_q.size() != 0 && banked_q[0].due <= edge_count) begin
@@ -195,6 +221,7 @@ module ccl_spad_bfm (
                 banked_rsp_valid <= 1'b1;
                 {banked_data3, banked_data2, banked_data1, banked_data0} <= {r.d[3], r.d[2], r.d[1], r.d[0]};
                 banked_parity <= r.par;
+                if (|r.par) mark_fault(3, edge_count + 1);
             end
             cnm_rsp_valid <= '0; cnm_parity <= '0; cnm_protection_error <= 1'b0;
             if (cnm_q.size() != 0 && cnm_q[0].due <= edge_count) begin
@@ -204,6 +231,8 @@ module ccl_spad_bfm (
                 cnm_parity <= r.par;
                 cnm_protection_error <= r.prot;
                 if (r.prot) stat_prot_errors++;
+                if (|r.par) stat_parity_errors++;
+                if (r.prot || |r.par) mark_fault(2, edge_count + 1);
             end
         end
     end
