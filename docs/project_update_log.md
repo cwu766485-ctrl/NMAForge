@@ -1,5 +1,70 @@
 # Project update log
 
+## 400 MHz margin work, batch 2: MAC product register, registered tile geometry, protection compare — 2026-12-07
+
+Targets the paths left after batch 1 in the 2.3 ns PrimeTime probe of the
+previous netlist (pre-layout, ssg −40C, 12,502 violating endpoints, WNS
+−0.141 ns). RTL changes (not synthesized yet):
+
+- `ai_tensor_matrix_array`: new parameter `PRODUCT_PIPELINE` (default 0).
+  With 1 the INT8 products are registered and accumulated one cycle after
+  `mac_enable`. `ai_tensor_matrix_core` sets it to 1. This takes the operand
+  select (`lane_r`) off the multiply/accumulate path (916 endpoints,
+  −0.141 ns). It adds 16 × 16 × 16 product flops.
+- `ai_tensor_matrix_core`:
+  - Each exit from `ST_MAC` waits one drain cycle (`mac_drain_r`) so the last
+    product is accumulated before the result is read or cleared. That is
+    about one cycle per output tile. `st_mac_live` replaces `state_r == ST_MAC`
+    in the controls that must not see the drain cycle.
+  - `matrix_overlap_output_r` is written from its own block, on
+    `matrix_overlap_launch` only. The request-time fault and abort clear
+    (`overlap_abort_clear`) no longer gate its 8,192 enables (7,030 endpoints).
+    A fault still cancels the overlap through its control flags, so a stale
+    buffer is never committed.
+  - `valid_rows` / `valid_cols` are registers (`valid_rows_r`, `valid_cols_r`).
+    They are updated at every write of `m_r`, `n_r`, `row_tile_r`, `col_tile_r`
+    and `gemv_kfold_r` through `tile_valid_rows` / `tile_valid_cols`, the old
+    arithmetic. The SPAD request path (`a_group_count`, `read_request_pending`)
+    now starts at a register instead of `m_r` (the `m_r` → `bias_words_r`
+    group, 257 endpoints, shares this path). `+define+NMA_MATRIX_GEOMETRY_CHECK`
+    turns on a simulation check that compares the registers with the
+    combinational values every cycle.
+- `ai_tensor_sfu_core`: the repack geometry (`n_size / 3`, the head column
+  offset and the V panel stride) is registered. A new `ST_RP_SETUP` state
+  gives it one cycle after the command snapshot, so each repack command takes
+  one extra cycle. This targets SFU `n_size_r` → DMA `wr_data_r` (633 endpoints).
+- `ai_spad_protection`: `addr + bytes <= limit` is written as
+  `limit >= bytes && addr <= limit - bytes`. The result is the same, including
+  when `bytes > limit`. Every instance ties `bytes` to a constant, so the
+  subtraction depends only on the region registers, and the request address
+  meets one comparator instead of an adder and a comparator. This shortens
+  the compute and completion checks on the SFU → DMA and
+  `cpl_size_r` → `pending_elements_r` paths (362 endpoints, −0.130 ns).
+
+Verification on the final RTL (VCS V-2023.12-SP1):
+- Matrix block: `datapath-random`, `core-random`, `product-gemv`,
+  `product-opcode-fault`, `product-opcode-handshake`, `core-tile-forward`,
+  `core-no-prefetch-fallback`, `core-no-prefetch-gemv` and `array-random`
+  regressions pass. They ran with the geometry check on and reported 0
+  mismatches (the final run used
+  `make <target> VCS="vcs -licwait 1 +define+NMA_MATRIX_GEOMETRY_CHECK"`).
+  `product-opcode-mutation-regress` and `core-prefetch-handoff-regress` fail
+  the same way on `main`. The mutation script looks for a `line_wdata` source
+  line that no longer exists, and the handoff grep expects `array=4`.
+- SFU `random-latency-regress`, `stream-equiv-regress` and `act-modes-regress`
+  pass. `ai_deit_round29_top_repack_256k` and `ai_deit_round30_top_repack_256k`
+  pass (run with `AI_DEIT_R29_PYTHON=python3.12 AI_DEIT_R30_PYTHON=python3.12`).
+  `ai_deit_round30_qkv_repack_256k` was not run because it needs the round-26
+  workload in `/tmp`.
+- `dv/block/spad_protection` `make verify`: `SPAD_PROTECTION_TEST_PASS`
+  (25 directed, 512 random).
+- Control UVM and DMA UVM pass. `ai_smoke`, the seeded 20-case regression,
+  `ai_precheck`, `ai_no_cnm_check` and `ai_cnm_signoff` pass.
+- `uvm_p2_dut_cov_regress` and `uvm_xprop` pass.
+- `uvm_compute_cluster_regress` passes every functional check. It still fails
+  only the existing 80 % coverage gate, as on `main`.
+- SpyGlass lint: 0 reported warnings, baseline gate passes.
+
 ## 400 MHz margin work: SFU and dispatcher pipelining, FP16 golden fix — 2026-12-07
 
 Over-constrained full-top runs (pre-layout; DC V-2023.12-SP1 at the ssg 0.81 V −40 °C corner,

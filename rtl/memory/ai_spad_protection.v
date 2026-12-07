@@ -32,7 +32,6 @@ module ai_spad_protection(
 );
 
     wire any_enabled;
-    wire [32:0] req_end;
     wire r0_match;
     wire r1_match;
     wire r2_match;
@@ -40,7 +39,6 @@ module ai_spad_protection(
 
     assign any_enabled = region0_perm[3] || region1_perm[3] ||
                          region2_perm[3] || region3_perm[3];
-    assign req_end = {1'b0, req_addr} + {1'b0, req_bytes};
 
     function region_allows;
         input [31:0] base;
@@ -55,18 +53,36 @@ module ai_spad_protection(
         end
     endfunction
 
+    // req_addr + req_bytes <= limit, written as limit >= req_bytes and
+    // req_addr <= limit - req_bytes. Every instance ties req_bytes to a
+    // constant, so the subtraction depends only on region configuration and
+    // the request address meets a single comparator instead of an adder
+    // followed by a comparator.
+    function region_fits;
+        input [31:0] addr;
+        input [31:0] limit;
+        input [31:0] bytes;
+        begin
+            region_fits = (limit >= bytes) && (addr <= limit - bytes);
+        end
+    endfunction
+
     assign r0_match = region_allows(region0_base, region0_limit, region0_perm,
                                     req_write, req_execute) &&
-                      (req_addr >= region0_base) && (req_end <= {1'b0, region0_limit});
+                      (req_addr >= region0_base) &&
+                      region_fits(req_addr, region0_limit, req_bytes);
     assign r1_match = region_allows(region1_base, region1_limit, region1_perm,
                                     req_write, req_execute) &&
-                      (req_addr >= region1_base) && (req_end <= {1'b0, region1_limit});
+                      (req_addr >= region1_base) &&
+                      region_fits(req_addr, region1_limit, req_bytes);
     assign r2_match = region_allows(region2_base, region2_limit, region2_perm,
                                     req_write, req_execute) &&
-                      (req_addr >= region2_base) && (req_end <= {1'b0, region2_limit});
+                      (req_addr >= region2_base) &&
+                      region_fits(req_addr, region2_limit, req_bytes);
     assign r3_match = region_allows(region3_base, region3_limit, region3_perm,
                                     req_write, req_execute) &&
-                      (req_addr >= region3_base) && (req_end <= {1'b0, region3_limit});
+                      (req_addr >= region3_base) &&
+                      region_fits(req_addr, region3_limit, req_bytes);
 
     always @(*) begin
         if (!req_valid || !any_enabled)

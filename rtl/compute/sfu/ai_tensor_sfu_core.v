@@ -151,6 +151,9 @@ module ai_tensor_sfu_core #(
     localparam [5:0] ST_RP_REQ             = 6'd41;
     localparam [5:0] ST_RP_WAIT            = 6'd42;
     localparam [5:0] ST_RP_WRITE           = 6'd43;
+    // One cycle between the command snapshot and the first repack request,
+    // so the registered repack geometry below is valid when it is used.
+    localparam [5:0] ST_RP_SETUP           = 6'd44;
     localparam [15:0] LN_SMALL_FAST_MAX    = 16'd16;
 
     reg [5:0] state_r;
@@ -259,10 +262,16 @@ module ai_tensor_sfu_core #(
     // control in the command snapshot just like other SFU auxiliary modes.
     wire [1:0] rp_mode = epsilon_r[1:0];
     wire [1:0] rp_head = epsilon_r[3:2];
-    wire [15:0] rp_head_dim = n_size_r / 16'd3;
+    // Repack geometry depends only on the command snapshot. It is registered
+    // so the n_size/3 division and the head offset product stay off the SPAD
+    // address path; ST_RP_SETUP gives it the cycle it needs after the snapshot.
+    reg  [15:0] rp_head_dim_r;
+    reg  [15:0] rp_head_col_base_r;
+    reg  [31:0] rp_v_panel_stride_r;
+    wire [15:0] rp_head_dim = rp_head_dim_r;
     wire [15:0] rp_source_row = (rp_mode == 2'd0) ? rp_row_r :
                                 (rp_row_r + {14'd0,rp_lane_r});
-    wire [15:0] rp_source_col = (rp_head * rp_head_dim) + rp_feature_r;
+    wire [15:0] rp_source_col = rp_head_col_base_r + rp_feature_r;
     wire [31:0] rp_tile_index =
         ({16'd0,rp_source_row[15:4]} * ({16'd0,n_size_r} >> 4)) +
         {28'd0,rp_source_col[15:4]};
@@ -281,8 +290,20 @@ module ai_tensor_sfu_core #(
     wire [31:0] rp_k_dst_addr = dst_r +
         (({16'd0,rp_row_r} >> 4) * rp_k_tile_stride) +
         ({16'd0,rp_k_feature} << 4) + {28'd0,rp_row_r[3:0]};
-    wire [31:0] rp_v_panel_stride =
-        (({16'd0,m_size_r} << 4) + 32'd4095) & 32'hffff_f000;
+    wire [31:0] rp_v_panel_stride = rp_v_panel_stride_r;
+    wire [15:0] rp_head_dim_next = n_size_r / 16'd3;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            rp_head_dim_r <= 16'd0;
+            rp_head_col_base_r <= 16'd0;
+            rp_v_panel_stride_r <= 32'd0;
+        end else begin
+            rp_head_dim_r <= rp_head_dim_next;
+            rp_head_col_base_r <= rp_head * rp_head_dim_next;
+            rp_v_panel_stride_r <=
+                (({16'd0,m_size_r} << 4) + 32'd4095) & 32'hffff_f000;
+        end
+    end
     wire [15:0] rp_v_col = rp_feature_r + rp_write_lane_r;
     wire [15:0] rp_v_col_in_panel = rp_v_col[3:0];
     wire [15:0] rp_v_col_group = {rp_v_col_in_panel[3:2],2'b00};
@@ -599,7 +620,7 @@ module ai_tensor_sfu_core #(
                             OP_RESIDUAL_I32,OP_RESIDUAL_REQUANT_I8,
                             OP_GELU_Q8_8,OP_REQUANT_I8,OP_SILU_Q8_8:
                                 state_r<=ST_VEC_A_REQ;
-                            OP_TENSOR_REPACK: state_r<=ST_RP_REQ;
+                            OP_TENSOR_REPACK: state_r<=ST_RP_SETUP;
                             default: begin l_error_code<=ERR_OP; state_r<=ST_ERROR; end
                         endcase
                     end
@@ -1016,6 +1037,7 @@ module ai_tensor_sfu_core #(
                 // SPAD port as all other SFU operations. K/V repacking gathers
                 // a 4x4 INT8 block, then emits four words with token lanes
                 // packed in little-endian byte order.
+                ST_RP_SETUP: state_r <= ST_RP_REQ;
                 ST_RP_REQ: begin
                     if (rp_source_row >= length_r) begin
                         rp_words[rp_lane_r] <= 32'd0;
