@@ -184,8 +184,9 @@ module ai_parallel_compute_dispatcher #(
     wire descriptor_invalid_comb, validator_descriptor_invalid;
     // The validator sees a registered copy of the fetched descriptor, so the
     // descriptor source select in the top level is not part of its path
-    // (400 MHz). DECODE waits two settle cycles: one for this copy and one for
-    // the registered validator result.
+    // (400 MHz). DECODE waits three settle cycles: one for this copy, one for
+    // the validator's registered arithmetic (PIPE=1) and one for the
+    // registered validator result.
     reg [7:0]  v_op, v_version, v_flags;
     reg [31:0] v_src0, v_src1, v_dst, v_bias_base, v_aux0;
     reg [31:0] v_src0_stride, v_src1_stride, v_dst_stride;
@@ -214,7 +215,8 @@ module ai_parallel_compute_dispatcher #(
             v_bias_enable <= desc_bias_enable;
         end
     end
-    ai_descriptor_validator descriptor_validator_u(
+    ai_descriptor_validator #(.PIPE(1)) descriptor_validator_u(
+        .clk(clk), .resetn(resetn),
         .op(v_op), .version(v_version), .src0(v_src0), .src1(v_src1),
         .dst(v_dst), .bias_base(v_bias_base), .length(v_length),
         .m_size(v_m), .n_size(v_n), .k_words(v_k),
@@ -258,7 +260,7 @@ module ai_parallel_compute_dispatcher #(
     wire [2:0] desc_engine_comb = validator_is_tensor_matrix ? 3'd3 :
                              validator_is_tensor_sfu ? 3'd4 :
                              engine_for_op(v_op);
-    // The validator's size arithmetic is registered: DECODE spends two settle
+    // The validator's size arithmetic is registered: DECODE spends three settle
     // cycles (decode_settle_r) while the fetched descriptor, which the fetch
     // unit holds until the next fetch, is copied and checked; decisions use
     // the registered result in the following cycles.
@@ -670,7 +672,7 @@ module ai_parallel_compute_dispatcher #(
                                                  ISSUE_FETCH : ISSUE_IDLE;
                         end else begin
                             issue_state_r <= ISSUE_DECODE;
-                            decode_settle_r <= 2'd2;
+                            decode_settle_r <= 2'd3;
                             dependency_wait_cycles_r <= 16'd0;
                         end
                     end
@@ -678,7 +680,7 @@ module ai_parallel_compute_dispatcher #(
 
                 ISSUE_DECODE: begin
                     if (decode_settle_r != 2'd0) begin
-                        // descriptor copy, then the validator result, are registered
+                        // descriptor copy, validator arithmetic and validator result are registered
                         decode_settle_r <= decode_settle_r - 2'd1;
                     end else if (abort || aborting_r) begin
                         if (can_enqueue)

@@ -28,10 +28,13 @@ DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
   (−0.075 ns, 1,180 endpoints, mostly SFU/KV/command processor; DMA only 6).
   Area +1.44 % (DMA 31.9k → 59.9k µm²), 110.9 mW vectorless. Details in the
   log entry "r11 synthesis (32-beat DMA burst)".
-- **Open decision (owner):** accept r11 (real 2.5 ns closes; margin probe
-  −75 ps) or recover margin: pipeline dispatcher `descriptor_invalid` and the
-  SFU x-cache → `sa_qest_r` path, or DC at 2.1 ns. Low-power work (SAIF
-  baseline, clock gating) proposed next; library checklist sent to owner.
+- **r11 accepted** (owner, 2026-12-08). The two worst ×1.1-derate paths
+  (dispatcher validator, SFU x-cache → `sa_qest_r`) are fixed in RTL and
+  regression-clean, not yet synthesized (log entry "r11 accepted; RTL fixes").
+  Next synthesis (r12) should include them; low-power clock gating is
+  proposed for the same run.
+- **Open:** `cluster_regress` compile error (`dut.local_busy` in the CNM
+  random TB); SpyGlass lint of the validator `PIPE` ports.
 
 Branch state: commits after e73bbc24 are local only; push needs owner approval.
 

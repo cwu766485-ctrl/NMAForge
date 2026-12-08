@@ -1,4 +1,12 @@
-module ai_descriptor_validator (
+// PIPE=0: purely combinational (command processor).
+// PIPE=1: the divide, multiply and span-end arithmetic is registered once, so
+// the outputs are valid one clock after the inputs settle. The caller must
+// hold the inputs stable for that extra clock (dispatcher DECODE settle).
+module ai_descriptor_validator #(
+    parameter integer PIPE = 0
+) (
+    input  wire        clk,
+    input  wire        resetn,
     input  wire [7:0]  op,
     input  wire [7:0]  version,
     input  wire [31:0] src0,
@@ -51,7 +59,12 @@ module ai_descriptor_validator (
     wire is_fp16_dot = (op == 8'h51);
     wire is_fp_dot = is_bf16_dot || is_fp16_dot;
     wire is_queued_dma = (op == 8'h60);
-    wire [31:0] pack_tile_a_elements = {16'd0,m_size} * {16'd0,n_size};
+    // Registered (PIPE=1) or direct (PIPE=0) arithmetic results.
+    wire [31:0] pack_tile_a_elements, kv_flag02_capacity;
+    wire        kv_stride_mod_zero, repack_n48;
+    wire [32:0] repack_src_end, repack_dst_end;
+    wire [32:0] gemv_a_end, gemv_b_end, gemv_dst_end, gemv_bias_end, qdma_spad_last;
+    wire [31:0] pack_tile_a_elements_c = {16'd0,m_size} * {16'd0,n_size};
     // Round 35: GELU flag[7] selects the LUT activation, which may pack like
     // REQUANT; packing on plain GELU is rejected.
     wire pack_tile_a_fields_valid =
@@ -159,13 +172,14 @@ module ai_descriptor_validator (
                       !flags[1] && (batch_count <= 16'd1) &&
                       (src0_stride == 0))));
 
-    wire [31:0] kv_flag02_capacity =
+    wire [31:0] kv_flag02_capacity_c =
         (length != 0) ? (src1_stride / length) : 32'd0;
+    wire kv_stride_mod_zero_c = (src1_stride % length) == 0;
     wire kv_flag02_fields_valid =
         (op == 8'h43) && (version == 8'd6) &&
         (length >= 16'd4) && (length <= 16'd16) &&
         (length[1:0] == 2'b00) && (src0_stride == 32'd16) &&
-        (src1_stride != 0) && ((src1_stride % length) == 0) &&
+        (src1_stride != 0) && kv_stride_mod_zero &&
         (kv_flag02_capacity >= 4) && (kv_flag02_capacity <= 16) &&
         ((kv_flag02_capacity & 32'd3) == 0) &&
         ({16'd0,aux0[15:0]} < kv_flag02_capacity) &&
@@ -178,7 +192,8 @@ module ai_descriptor_validator (
           ((flags == 8'h02) && kv_flag02_fields_valid)) :
          (flags == 8'd0));
 
-    wire [15:0] repack_head_dim = n_size / 16'd3;
+    wire [15:0] repack_head_dim_c = n_size / 16'd3;
+    wire repack_n48_c = (n_size % 16'd48) == 0;
     // Legacy 0x3b sources use the sparse INT32 Matrix-A word footprint
     // (1 KiB per 16x16 tile). 0x53 packed INT8 writeback instead stores each
     // Matrix-A tile compactly (256 bytes per 16x16 tile); aux0[4] selects
@@ -190,11 +205,11 @@ module ai_descriptor_validator (
         (repack_src_elements << 2);
     wire [31:0] repack_dst_bytes =
         (aux0[1:0] == 2'd2) ?
-        (({16'd0,repack_head_dim} / 16) *
+        (({16'd0,repack_head_dim_c} / 16) *
          ((({16'd0,m_size} * 16) + 4095) & 32'hffff_f000)) :
-        ({16'd0,m_size} * {16'd0,repack_head_dim});
-    wire [32:0] repack_src_end = {1'b0,src0} + {1'b0,repack_src_bytes};
-    wire [32:0] repack_dst_end = {1'b0,dst} + {1'b0,repack_dst_bytes};
+        ({16'd0,m_size} * {16'd0,repack_head_dim_c});
+    wire [32:0] repack_src_end_c = {1'b0,src0} + {1'b0,repack_src_bytes};
+    wire [32:0] repack_dst_end_c = {1'b0,dst} + {1'b0,repack_dst_bytes};
     wire repack_range_error =
         repack_src_end[32] || repack_dst_end[32];
     wire repack_alias_error =
@@ -206,7 +221,7 @@ module ai_descriptor_validator (
          (aux0[31:5] == 0) && (aux0[1:0] <= 2) && (aux0[3:2] <= 2) &&
          (length != 0) && (length <= m_size) &&
          (m_size >= 16) && (m_size <= 256) && (m_size[3:0] == 0) &&
-         (n_size >= 48) && (n_size <= 384) && (n_size % 16'd48 == 0) &&
+         (n_size >= 48) && (n_size <= 384) && repack_n48 &&
          (k_words == 0) && (src1 == 0) && (src0_stride == 0) &&
          (src1_stride == 0) && (dst_stride == {16'd0,m_size}) &&
          (batch_count == 0) && (head_count == 0) &&
@@ -227,10 +242,10 @@ module ai_descriptor_validator (
     wire [31:0] gemv_dst_bytes =
         {16'd0,m_size} * {16'd0,n_size} * 32'd4;
     wire [31:0] gemv_bias_bytes = {16'd0,n_size} << 2;
-    wire [32:0] gemv_a_end = {1'b0,src0} + {1'b0,gemv_a_bytes};
-    wire [32:0] gemv_b_end = {1'b0,src1} + {1'b0,gemv_b_bytes};
-    wire [32:0] gemv_dst_end = {1'b0,dst} + {1'b0,gemv_dst_bytes};
-    wire [32:0] gemv_bias_end = {1'b0,bias_base} + {1'b0,gemv_bias_bytes};
+    wire [32:0] gemv_a_end_c = {1'b0,src0} + {1'b0,gemv_a_bytes};
+    wire [32:0] gemv_b_end_c = {1'b0,src1} + {1'b0,gemv_b_bytes};
+    wire [32:0] gemv_dst_end_c = {1'b0,dst} + {1'b0,gemv_dst_bytes};
+    wire [32:0] gemv_bias_end_c = {1'b0,bias_base} + {1'b0,gemv_bias_bytes};
     wire gemv_range_error =
         (gemv_a_end[32] && (|gemv_a_end[31:0])) ||
         (gemv_b_end[32] && (|gemv_b_end[31:0])) ||
@@ -264,7 +279,7 @@ module ai_descriptor_validator (
     wire qdma_expand_ok = !qdma_expand ||
         (!flags[0] && (m_size == 16'd0) && (src0[7:0] == 8'd0) &&
          (length[5:0] == 6'd0) && (dst[3:0] == 4'd0));
-    wire [32:0] qdma_spad_last =
+    wire [32:0] qdma_spad_last_c =
         {1'b0,dst} +
         (qdma_expand ? ({23'd0,length[15:6]} * 33'd480) :
          (m_size == 16'd0) ? ({1'b0,qdma_words} << 2) :
@@ -289,6 +304,60 @@ module ai_descriptor_validator (
         !(flags[7] && ((op == 8'h52) || (op == 8'h53))) &&
         !(flags[7] && ((op == 8'h30) || (op == 8'h31)) &&
           ((|dst[3:0]) || ((batch_count > 16'd1) && (|dst_stride[3:0]))));
+
+    // Registered (PIPE=1) or direct (PIPE=0) arithmetic results (declared above).
+    generate
+        if (PIPE != 0) begin : g_pipe
+            reg [31:0] pack_tile_a_elements_r, kv_flag02_capacity_r;
+            reg        kv_stride_mod_zero_r, repack_n48_r;
+            reg [32:0] repack_src_end_r, repack_dst_end_r;
+            reg [32:0] gemv_a_end_r, gemv_b_end_r, gemv_dst_end_r, gemv_bias_end_r;
+            reg [32:0] qdma_spad_last_r;
+            always @(posedge clk or negedge resetn) begin
+                if (!resetn) begin
+                    pack_tile_a_elements_r <= 32'd0; kv_flag02_capacity_r <= 32'd0;
+                    kv_stride_mod_zero_r <= 1'b0; repack_n48_r <= 1'b0;
+                    repack_src_end_r <= 33'd0; repack_dst_end_r <= 33'd0;
+                    gemv_a_end_r <= 33'd0; gemv_b_end_r <= 33'd0;
+                    gemv_dst_end_r <= 33'd0; gemv_bias_end_r <= 33'd0;
+                    qdma_spad_last_r <= 33'd0;
+                end else begin
+                    pack_tile_a_elements_r <= pack_tile_a_elements_c;
+                    kv_flag02_capacity_r <= kv_flag02_capacity_c;
+                    kv_stride_mod_zero_r <= kv_stride_mod_zero_c;
+                    repack_n48_r <= repack_n48_c;
+                    repack_src_end_r <= repack_src_end_c;
+                    repack_dst_end_r <= repack_dst_end_c;
+                    gemv_a_end_r <= gemv_a_end_c; gemv_b_end_r <= gemv_b_end_c;
+                    gemv_dst_end_r <= gemv_dst_end_c; gemv_bias_end_r <= gemv_bias_end_c;
+                    qdma_spad_last_r <= qdma_spad_last_c;
+                end
+            end
+            assign pack_tile_a_elements = pack_tile_a_elements_r;
+            assign kv_flag02_capacity = kv_flag02_capacity_r;
+            assign kv_stride_mod_zero = kv_stride_mod_zero_r;
+            assign repack_n48 = repack_n48_r;
+            assign repack_src_end = repack_src_end_r;
+            assign repack_dst_end = repack_dst_end_r;
+            assign gemv_a_end = gemv_a_end_r;
+            assign gemv_b_end = gemv_b_end_r;
+            assign gemv_dst_end = gemv_dst_end_r;
+            assign gemv_bias_end = gemv_bias_end_r;
+            assign qdma_spad_last = qdma_spad_last_r;
+        end else begin : g_comb
+            assign pack_tile_a_elements = pack_tile_a_elements_c;
+            assign kv_flag02_capacity = kv_flag02_capacity_c;
+            assign kv_stride_mod_zero = kv_stride_mod_zero_c;
+            assign repack_n48 = repack_n48_c;
+            assign repack_src_end = repack_src_end_c;
+            assign repack_dst_end = repack_dst_end_c;
+            assign gemv_a_end = gemv_a_end_c;
+            assign gemv_b_end = gemv_b_end_c;
+            assign gemv_dst_end = gemv_dst_end_c;
+            assign gemv_bias_end = gemv_bias_end_c;
+            assign qdma_spad_last = qdma_spad_last_c;
+        end
+    endgenerate
 
     assign descriptor_invalid = !op_valid || !dimensions_valid ||
                                 !version_valid ||

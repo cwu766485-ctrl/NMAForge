@@ -1,5 +1,53 @@
 # Project update log
 
+## r11 accepted; RTL fixes for the two worst ×1.1-derate paths — 2026-12-08
+
+Owner decision: r11 is the accepted 400 MHz netlist (real 2.5 ns setup closes
+in all corners; the ×1.1 margin probe misses by 75 ps at ssg −40C). The two
+worst paths of that probe are fixed in RTL now; no new synthesis was run, so
+their timing effect is not yet measured (next run: r12).
+
+1. **Dispatcher `v_length` → `descriptor_invalid`** (−0.075 ns). The path runs
+   through the descriptor validator's divide (`src1_stride / length`,
+   `% length`, `n_size / 3`, `% 48`), multiplies and span-end adds.
+   `ai_descriptor_validator` gains `PIPE` (default 0) and `clk`/`resetn`; with
+   `PIPE=1` those results are registered once. The dispatcher uses `PIPE=1`
+   and DECODE waits three settle cycles instead of two (one more cycle per
+   compute descriptor). The command processor keeps `PIPE=0` (unchanged,
+   combinational; its `clk`/`resetn` connections are unused — a lint
+   disposition item).
+2. **SFU x-cache SRAM → `sa_qest_r`** (−0.071 ns): SRAM read, exp and the 64×64
+   reciprocal multiply were one path. `ai_tensor_sfu_stream` adds output
+   stage 0 (operands and exp term); the quotient estimate is formed from
+   stage 0 into stage A. One more cycle of output latency per row, same
+   throughput.
+
+Testbench changes (no check removed or relaxed):
+- `tb_ai_descriptor_validator.sv`: ties the new `clk`/`resetn` ports.
+- `ai_parallel_compute_if.sv`: the parallel UVM was already failing on the
+  research branch before this change (clean 02caade1, seed 20261024: "did not
+  observe cross-engine overlap"), because its overlap checks assumed a
+  one-cycle decode. The first overlap check now takes the maximum busy count
+  over the launch window instead of the busy count in one cycle; the
+  seven-engine scenario uses 80-cycle service latency (was 30) so that all
+  engines stay busy across seven fetch+decode intervals, as its comment
+  intends.
+
+Verification (VCS V-2023.12-SP1):
+- `dv/block/compute/sfu/sim`: `make random-latency-regress`,
+  `make stream-equiv-regress` (3 seeds, 491 cases each),
+  `make act-modes-regress`: PASS.
+- `dv/block/control/sim`: `make descriptor-validator-regress`
+  (`DESCRIPTOR_VALIDATOR_PASS`, 60 invalid rules), `make uvm_regress`: PASS.
+- `dv/subsystem/tensor_datapath/sim`: `make parallel-uvm-regress` (3 seeds,
+  21/21 engine pairs, coverage 100 %, 0 UVM warning/error/fatal): PASS.
+- `dv/subsystem/top_smoke/sim`: `make ai_smoke SEED=20261208` and
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 SEED=20261208`: TEST PASS.
+- `make cluster_regress` (tensor_datapath) fails to compile on this branch
+  independent of this change: `tb_ai_banked_cnm_random.sv` references
+  `dut.local_busy`, which no CNM RTL defines. Open item.
+- Not run: SpyGlass lint, formal (`run_parallel_dispatcher.tcl`), synthesis.
+
 ## r11 synthesis (32-beat DMA burst) — 2026-12-08
 
 `bash asic/out/start_r11.sh` on 8d315f3c: DC V-2023.12-SP1 at 2.2 ns

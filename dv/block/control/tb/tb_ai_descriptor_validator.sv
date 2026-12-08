@@ -29,6 +29,7 @@ module tb_ai_descriptor_validator;
     reg [7:0] supported_ops [0:28];
 
     ai_descriptor_validator validator (
+        .clk(1'b0), .resetn(1'b1),
         .op(op), .version(version), .src0(src0), .src1(src1), .dst(dst),
         .bias_base(bias_base), .length(length), .m_size(m_size),
         .n_size(n_size), .k_words(k_words), .bias_enable(bias_enable),

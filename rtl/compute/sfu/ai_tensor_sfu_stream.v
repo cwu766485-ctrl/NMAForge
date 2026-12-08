@@ -211,8 +211,17 @@ module ai_tensor_sfu_stream #(
     reg [63:0] vp_val_r;
     reg signed [31:0] mean_r, max_r;
     reg [31:0] inv_r;
-    // Output pipeline (stage A -> staged write).
+    // Output pipeline (stage 0 -> stage A -> staged write). Stage 0 holds the
+    // cached-row operands and the softmax exp term; the softmax quotient
+    // estimate (64x64 multiply by the reciprocal) is formed from stage 0 into
+    // stage A, so the SRAM read, exp and multiply are not one path (400 MHz).
     reg [17:0] out_idx_r;
+    reg        s0_valid_r;
+    reg [17:0] s0_idx_r;
+    reg signed [31:0] s0_p1_r;
+    reg signed [31:0] s0_beta_r;
+    reg        s0_masked_r;
+    reg [63:0] s0_a_r;
     reg        sa_valid_r;
     reg [17:0] sa_idx_r;
     reg signed [31:0] sa_p1_r;          // LN post-gamma value
@@ -254,7 +263,8 @@ module ai_tensor_sfu_stream #(
     wire g_fill = row_fill && (rsp_seg == 2'd1);
     wire b_fill = row_fill && (rsp_seg == 2'd2);
     wire wr_free;   // staged write slot is empty or retires this cycle
-    wire out_advance = (phase_r == P_OUT) && (!sa_valid_r || wr_free) &&
+    wire s0_take = s0_valid_r && (!sa_valid_r || wr_free);   // stage 0 -> stage A
+    wire out_advance = (phase_r == P_OUT) && (!s0_valid_r || s0_take) &&
                        (out_idx_r < len18) && (!is_ln || rsp_count_r >= rd_total_r);
     wire row_advance = (phase_r == P_LN_VAR) || (phase_r == P_SM_SUM);
     wire [CACHE_AW-1:0] fill_ci = rsp_row_elem[CACHE_AW-1:0];
@@ -293,7 +303,7 @@ module ai_tensor_sfu_stream #(
     wire rsp_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
                       (rsp_row_elem[15:0] > epsilon_r[15:0]);
     wire [63:0] sm_a = {m_exp_q15, 15'd0} & 64'h0000_7fff_ffff_ffff;
-    wire [127:0] sm_prod = sm_a * recip_r;
+    wire [127:0] sm_prod = s0_a_r * recip_r;
     wire [63:0] sm_qest = sm_prod[SM_SHIFT +: 64];
     wire [127:0] sm_check = (sa_qest_r + 64'd1) * sum_exp_r;
     wire [63:0] sm_q = (sm_check[63:0] <= sa_a_r && sm_check[127:64] == 0) ?
@@ -394,8 +404,10 @@ module ai_tensor_sfu_stream #(
             sx_pend_r <= 1'b0; sx_val_r <= 32'sd0; vc_pend_r <= 1'b0; vc_val_r <= 32'sd0;
             vp_pend_r <= 1'b0; vp_val_r <= 64'd0;
             mean_r <= 32'sd0; max_r <= 32'sh8000_0000; inv_r <= 32'd0;
-            out_idx_r <= 18'd0; sa_valid_r <= 1'b0; sa_idx_r <= 18'd0; sa_p1_r <= 32'sd0;
+            out_idx_r <= 18'd0; sa_valid_r <= 1'b0; s0_valid_r <= 1'b0; sa_idx_r <= 18'd0; sa_p1_r <= 32'sd0;
             sa_beta_r <= 32'sd0; sa_masked_r <= 1'b0; sa_qest_r <= 64'd0; sa_a_r <= 64'd0;
+            s0_idx_r <= 18'd0; s0_p1_r <= 32'sd0; s0_beta_r <= 32'sd0;
+            s0_masked_r <= 1'b0; s0_a_r <= 64'd0;
             div_start <= 1'b0; div_accelerate <= 1'b0; div_dividend <= 64'd0;
             div_divisor <= 64'd0; sqrt_start <= 1'b0; sqrt_radicand <= 64'd0;
             div_wait_r <= 1'b0; sqrt_wait_r <= 1'b0;
@@ -431,7 +443,7 @@ module ai_tensor_sfu_stream #(
                     pack_row_r <= 16'd0; pack_k_group_r <= 16'd0; pack_group_base_r <= 32'd0;
                     row_idx_r <= 18'd0; sum_x_r <= 64'sd0; sum_sq_r <= 64'd0;
                     sum_exp_r <= 64'd0; max_r <= 32'sh8000_0000; mean_r <= 32'sd0;
-                    out_idx_r <= 18'd0; sa_valid_r <= 1'b0; div_wait_r <= 1'b0;
+                    out_idx_r <= 18'd0; sa_valid_r <= 1'b0; s0_valid_r <= 1'b0; div_wait_r <= 1'b0;
                     sqrt_wait_r <= 1'b0;
                     if (op_mode == OP_RESIDUAL_I32)
                         rd_total_r <= {1'b0, length, 1'b0};
@@ -627,7 +639,7 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b0;
                             if (!div_error) begin
                                 inv_r <= div_quotient[31:0];
-                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
+                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0; s0_valid_r <= 1'b0;
                                 phase_r <= P_OUT;
                             end
                         end
@@ -651,7 +663,7 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b0;
                             if (!div_error) begin
                                 recip_r <= div_quotient;
-                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
+                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0; s0_valid_r <= 1'b0;
                                 phase_r <= P_OUT;
                             end
                         end
@@ -674,17 +686,27 @@ module ai_tensor_sfu_stream #(
                                     wr_last_r <= (sa_idx_r == len18 - 18'd1);
                                 end else if (wr_fire) wr_valid_r <= 1'b0;
                             end
-                            if (out_advance) begin
+                            if (s0_take) begin
                                 sa_valid_r <= 1'b1;
-                                sa_idx_r <= out_idx_r;
-                                sa_p1_r <= m_gamma_scaled;
-                                sa_beta_r <= beta_en_r ? out_b : 32'sd0;
-                                sa_masked_r <= out_masked;
-                                sa_a_r <= sm_a;
+                                sa_idx_r <= s0_idx_r;
+                                sa_p1_r <= s0_p1_r;
+                                sa_beta_r <= s0_beta_r;
+                                sa_masked_r <= s0_masked_r;
+                                sa_a_r <= s0_a_r;
                                 sa_qest_r <= sm_qest;
-                                out_idx_r <= out_idx_r + 18'd1;
                             end else if (wr_free) begin
                                 sa_valid_r <= 1'b0;
+                            end
+                            if (out_advance) begin
+                                s0_valid_r <= 1'b1;
+                                s0_idx_r <= out_idx_r;
+                                s0_p1_r <= m_gamma_scaled;
+                                s0_beta_r <= beta_en_r ? out_b : 32'sd0;
+                                s0_masked_r <= out_masked;
+                                s0_a_r <= sm_a;
+                                out_idx_r <= out_idx_r + 18'd1;
+                            end else if (s0_take) begin
+                                s0_valid_r <= 1'b0;
                             end
                         end
                     end
