@@ -1,5 +1,73 @@
 # Project update log
 
+## 400 MHz batch 2: synthesis (r9), probes and 250/400 MHz performance — 2026-12-07
+
+Pre-layout, ideal clock, TSMC 28nm HPC+ (7-track SVT+LVT), DC V-2023.12-SP1,
+PT V-2023.12-SP2. Netlist from 0fbfc425 (`rtl_dirty=0`).
+
+- **r9 (`r9_top_2p5ns_margin`).** DC at 2.3 ns (SSM40, `-no_autoungroup`),
+  18:39–21:35 (2.92 h, unmapped=0); five-corner PT at 2.5 ns.
+
+  | Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+  |---|---:|---:|---:|---:|---:|
+  | r8 setup WNS (ns) | +0.045 | +0.173 | +0.505 | +0.585 | +0.558 |
+  | r9 setup WNS (ns) | +0.163 | +0.234 | +0.506 | +0.586 | +0.559 |
+  | r9 reg2reg WNS (ns) | +0.200 | +0.302 | +0.836 | +1.205 | +1.100 |
+
+  Area 1,732,935 µm² (r8 1,724,157, +0.5 %). max_transition 0, max_capacitance
+  0, max_fanout 4 (`command_processor_u/n3916` 46/32; three nets at 33/32).
+  Hold negative at all corners (ideal clock, no hold fixing).
+- **2.3 ns probe (`r9_probe_2p3`, PT SSM40 only).** Setup WNS +0.000001 ns, 0
+  violating endpoints (r8 probe: 12,502 endpoints, WNS −0.155 ns per
+  `r8_probe_2p3.log`).
+- **Derate probe (`r9_derate110_2p5`, PT 2.5 ns, `NMA_PT_DERATE=1.1`).** ssg
+  −40C −0.016 ns (TNS −21.8 ns, 2,945 endpoints: DMA 877, Matrix 867, SFU 501,
+  KV 265, command processor 197, scratchpad 112); ssg 125C +0.096, tt +0.471,
+  ffg −40C +0.559, ffg 125C +0.529 ns. Next: DC at 2.2 ns (r10), then the same
+  derate probe.
+- **Performance, 250 MHz base (main 9c9c322d) against this branch (0fbfc425).**
+  VCS V-2023.12-SP1, RTL. Times are cycles × 4.0 ns or × 2.5 ns, with the DDR
+  model in cycles (memory-bound work gains less than 1.6× with real DDR).
+  [`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv)
+  is regenerated from this run.
+
+  | Workload | 250 MHz cycles | 400 MHz cycles | Δ | 250 MHz | 400 MHz |
+  |---|---:|---:|---:|---:|---:|
+  | A2 GEMV L=256 | 2,073 | 2,073 | +0 | 8.29 µs | 5.18 µs |
+  | A3 GEMM L=256 | 1,035 | 1,036 | +1 | 4.14 µs | 2.59 µs |
+  | BF16 dot, 1 tile × 1024 | 2,100 | 2,101 | +1 | 8.40 µs | 5.25 µs |
+  | H16 Transformer block, end to end | 50,329 | 50,428 | +99 | 201.3 µs | 126.1 µs |
+  | H64 decoder block, end to end | 235,887 | 236,044 | +157 | 943.6 µs | 590.1 µs |
+  | H64 four layers, end to end | 202,670 | 202,839 | +169 | 810.7 µs | 507.1 µs |
+  | Representative CNN, end to end | 163,280 | 163,283 | +3 | 653.1 µs | 408.2 µs |
+  | Digits, 360 samples | 21,898 | 22,014 | +116 | 87.6 µs | 55.0 µs |
+  | Compute cluster, 4 tasks in parallel | 767 | 768 | +1 | 3.07 µs | 1.92 µs |
+
+  - End-to-end cycle cost of batches 1+2 is at most +0.53 % (digits); H16
+    command cycles +0.81 %. Short kernels pay a fixed 1–5 cycles (BF16 dot
+    n=1: 38 → 39, +2.6 %). Wall-clock speedup is 1.56–1.60× over all rows of
+    the CSV.
+  - Matrix size/config sweep (seeds 20261025–27, 165 rows, golden 165/165
+    PASS on both):
+    [`benchmark/v171_400mhz_matrix_sweep_comparison.csv`](../benchmark/v171_400mhz_matrix_sweep_comparison.csv).
+    Cycle delta median +0.52 %, range −1.43 % to +5.56 %; the largest costs
+    are on 4×4 and 8×8 arrays with many output tiles (one `ST_MAC` drain
+    cycle per tile). The 16×16 array runs 32×32×64 in 577 cycles (base 565):
+    113.6 MAC/cycle, 90.9 GOPS at 400 MHz against 58.0 GOPS at 250 MHz.
+  - Commands: `syn/out/perf/bench2.sh <tag> <tree>` (top-smoke targets
+    `ai_comp`, `ai_cnm_compare`, `ai_fp_dot_dma_benchmark`, `ai_transformer`,
+    `ai_h16_transformer_top`, `ai_representative_cnn`, `ai_digits_inference`;
+    `uvm_compute_cluster_regress` seed 20261025; H64 targets with
+    `AI_H64_*_PYTHON=python3.12`; `benchmark/run_compute_performance.sh`),
+    then `compare.py base250 r400c`. The H16, CNN and digits targets were
+    rerun with `RUN_STAMP=r400c2_*` because stale `/tmp` run directories
+    from an earlier session blocked the first attempt.
+  - Existing gate failures, the same on both trees and unrelated to the
+    clock work: `ai_sfu_residual_requant_ab` (expects an `R9_SFU_COMMAND`
+    line the bench no longer prints; the cycle data is produced) and
+    `uvm_compute_cluster_regress` (80 % coverage gate; the bench results
+    pass).
+
 ## 400 MHz margin work, batch 2: MAC product register, registered tile geometry, protection compare — 2026-12-07
 
 Targets the paths left after batch 1 in the 2.3 ns PrimeTime probe of the
