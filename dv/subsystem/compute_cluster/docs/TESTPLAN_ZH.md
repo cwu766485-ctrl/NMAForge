@@ -126,22 +126,23 @@ selfcheck，以及 random、stress、prot、parity、abort、watchdog、reset、
 ### 2026-12-08 覆盖率推进
 
 VCS V-2023.12-SP1，`tmp/verify-cluster-fix` 工作树（本分支 + `fix/cluster-fault-drain-gemv-wide`
-的 F1/F2 修复，再加下面的 F3/F4 修复），`make regress RUN_STAMP=cov3`：
+的 F1/F2 修复，再加下面的 F3/F4/F5 修复），`make regress RUN_STAMP=cov4`：
 
-- `CCL_REGRESS_PASS runs=84 default_build=74 option_builds=10`。
-- 新增测试各 5 个种子：`ccl_sfu_legacy_test`、`ccl_kv_append_test`、`ccl_fp_special_test`。
-- 合并后的覆盖率（默认构建 74 次运行，`tb_ccl_top.dut`）：
+- `CCL_REGRESS_PASS runs=85 default_build=75 option_builds=10`。
+- 新增测试：`ccl_sfu_legacy_test`、`ccl_kv_append_test`、`ccl_fp_special_test` 各 5 个种子，
+  `ccl_sfu_wd_sweep_test` 1 次（每次约 1,100 个检查）。
+- 合并后的覆盖率（默认构建 75 次运行，`tb_ccl_top.dut`）：
 
-| 指标 | 之前（59 次运行） | 现在（74 次运行） |
+| 指标 | 之前（59 次运行） | 现在（75 次运行） |
 |---|---:|---:|
-| line | 83.55 | 89.37 |
-| cond | 81.15 | 84.83 |
-| toggle | 83.78 | 84.72 |
-| FSM | 58.75 | 78.54（含复位弧过滤，见第 5 节） |
-| branch | 83.07 | 88.75 |
+| line | 83.55 | 89.66 |
+| cond | 81.15 | 84.97 |
+| toggle | 83.78 | 84.73 |
+| FSM | 58.75 | 84.88（含复位弧过滤，见第 5 节） |
+| branch | 83.07 | 89.05 |
 | 功能覆盖（group） | 94.46 | 94.54 |
 
-- 变化最大的模块：KV FSM 36.8 → 93.1；SFU core FSM 33.8 → 64.0（legacy 状态
+- 变化最大的模块：KV FSM 36.8 → 93.1；SFU core FSM 33.8 → 81.6（legacy 状态
   21/44 → 41/44）；FP16 乘法器 line 70.8 → 98.6（u_mul）；Matrix FSM 70.7 → 79.7。
 - 尚未覆盖、写明原因的项：
   - SFU `ST_RP_*`（0x3b TENSOR_REPACK）和 0x3a RESIDUAL_REQUANT：research opcode，
