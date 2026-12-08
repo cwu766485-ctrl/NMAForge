@@ -5,9 +5,9 @@ Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
 worktree `NMAForge` · Configuration and results:
 [product baseline](../../PRODUCT_BASELINE.md)
 
-## Latest state (resume here) — 2026-12-08 14:30
+## Latest state (resume here) — 2026-12-08 16:30
 
-No background jobs. r10 and the DMA/latency sweep are both done and recorded
+Background: r11 synthesis (below). r10 and the DMA/latency sweep are both done and recorded
 in `docs/project_update_log.md` (entry "400 MHz r10 synthesis and
 DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
 
@@ -19,10 +19,18 @@ DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
   1.56–1.58× wall-clock speedup; INT8 with the RTL default burst 16 drops to
   **1.26×**, burst 32 restores 1.57×. Table in the log entry and in
   `asic/out/perf/dma_sweep/summary.md`.
-- **Proposed next step (waiting for owner):** set the ASIC burst to 32 beats
-  (`DMA_MAX_BURST_BEATS`), rerun the smoke/seeded regression and DMA UVM,
-  then re-synthesize (r11). Alternative: 8 outstanding reads (RTL change in
-  `ai_axi128_dma` and the AXI memory model).
+- **Burst 32 adopted for ASIC** (owner approved 2026-12-08): `asic/run.sh`
+  default params now include `DMA_MAX_BURST_BEATS=32`; smoke and seeded
+  regression pass at 16 and 32 (log entry "ASIC configuration: 32-beat DMA
+  burst").
+- **r11 running** (started about 16:30, `bash asic/out/start_r11.sh`, run
+  `r11_top_2p5ns_dc2p2_b32`, about 3.5 h). Progress: `tail asic/out/queue.log`
+  until `DONE margin r11_top_2p5ns_dc2p2_b32`. Results:
+  `grep -h ^NMA_STA asic/out/r11_top_2p5ns_dc2p2_b32/pt_*.log asic/out/r11_top_2p5ns_dc2p2_b32_derate11/pt_*.log | sort -u`.
+  Compare with r10 above; pass = ssg −40C ≥ 0 under ×1.1. Also compare DMA
+  area (`reports/area_hier.rpt`, `dma_u`, r10 31,865 µm²). Do not change
+  `rtl/` or `asic/` in this worktree until it finishes. When done, send the
+  owner the r11 table and record it in the log.
 
 Branch state: commits after e73bbc24 are local only; push needs owner approval.
 

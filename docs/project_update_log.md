@@ -1,5 +1,35 @@
 # Project update log
 
+## ASIC configuration: 32-beat DMA burst; r11 started — 2026-12-08
+
+Following the 2026-12-08 sweep (INT8 weight streaming at 400 MHz with 400 ns
+DDR latency: 1.26× at 16 beats, 1.57× at 32), `asic/run.sh` now defaults to
+`NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32` for
+`ai_accel_top`. The RTL default stays 16 (FPGA and simulation unchanged).
+ARCHITECTURE already lists 32-beat burst as a legal parameter; SPEC_ZH §DMA
+and `asic/README.md` now name the ASIC value. Cost: the DMA read buffer
+(`4 × MAX_BURST_BEATS` × 128 bit) doubles; DMA was 31,865 µm² in r10.
+
+Three directed smoke checks assumed 16 beats (first ARLEN = 15, two ARs for an
+80-word load, four ARs for a 256-word load). They now derive the expected ARLEN
+and the transfer lengths from `dut.DMA_MAX_BURST_BEATS` (5 and 16 bursts'
+worth of words); at 16 beats the stimulus and checks are unchanged.
+
+Verification (VCS V-2023.12-SP1, `dv/subsystem/top_smoke/sim`):
+- RTL default 16: `make ai_smoke SEED=20261208` and
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 SEED=20261208`: TEST PASS.
+- Burst 32 (scratch worktree with the top default set to 32): same two
+  commands TEST PASS (`DMA issued 32-beat burst`, outstanding 2, A4 saturated
+  at 4); `make ai_no_cnm_check`: `AI_NO_CNM_PASS`.
+- ASIC configuration at burst 32 through `ai_compiled_program`: the six
+  burst-32 points of the sweep above, bit-exact.
+- DMA block UVM not rerun: no DMA RTL changed, and its bench fixes
+  `MAX_BURST_BEATS=2`.
+
+r11 = r10 settings with the new default (DC 2.2 ns SSM40 MVT, PT 2.5 ns five
+corners, ×1.1 derate): `bash asic/out/start_r11.sh`, run
+`r11_top_2p5ns_dc2p2_b32`.
+
 ## 400 MHz r10 synthesis and DDR-latency/DMA-burst re-simulation — 2026-12-08
 
 **r10** (research branch e73bbc24, RTL hash equal to r9; ASIC configuration

@@ -166,7 +166,7 @@ epsilon 输入）解释为从 0 开始的 query token 下标，且该下标包�
 
 `0x50` 与 `0x51` 均使用 ABI v7 descriptor 和现有 32-bit core-SPAD 口；分别解释输入为 BF16 与 IEEE binary16，乘积以 FP32 精度参与按元素顺序的非融合 FP32 累加，最终输出一个 FP32 word。SPAD 端口每周期至多发出一个新请求；两个 operand-pair buffer 允许最多两笔已接受但尚未返回的读请求，SPAD 响应必须按请求顺序返回（该端口不携带独立 read ID）。专用 descriptor 字段约束仍由 RTL validator 执行。`CAP2[6]`（掩码 `0x40`）表示 BF16 dot，`CAP2[7]`（掩码 `0x80`）表示 FP16 dot。A8 (`VERSION=0x1000_0008`) 保持 ABI v7.2 与 `CAP2=0x3f`；A9 为 ABI v7.3、`CAP2=0x7f`；A10 为 ABI v7.4、`CAP2=0xff`。三者 descriptor/completion 大小均为 64/16 字节，软件可据版本与 capability 位区分新增能力。
 
-统一 DMA 支持 DDR↔SPAD 1D、二维 row/stride、indexed gather、tile load/compute/store。burst 最多 16 beats，且在每个 4 KiB AXI 边界拆分；最多四个 tagged read outstanding，RID 选槽位并由匹配 RLAST 释放，BID 归因写响应。传输层允许读响应乱序，但命令派发和完成发布仍按序。`DMA_CFG[0]` 为 gather，`[1]` 是只读 128-bit 能力，`[10:8]` 请求读并发且不得大于 4。
+统一 DMA 支持 DDR↔SPAD 1D、二维 row/stride、indexed gather、tile load/compute/store。burst 最多 `DMA_MAX_BURST_BEATS` beats（默认 16；ASIC 综合配置为 32，须为 16 的倍数才能使用 INT4 展开），且在每个 4 KiB AXI 边界拆分；最多四个 tagged read outstanding，RID 选槽位并由匹配 RLAST 释放，BID 归因写响应。传输层允许读响应乱序，但命令派发和完成发布仍按序。`DMA_CFG[0]` 为 gather，`[1]` 是只读 128-bit 能力，`[10:8]` 请求读并发且不得大于 4。
 
 计数器提供 total/DMA/compute/overlap/stall 周期、completed tiles、matrix/MAC/banked-stall、DMA 字节、AR/AW、R stall 和 outstanding 高水位。`有效MAC/s=完成MAC数/实际时间`，`有效GB/s=(DMA读+DMA写字节)/实际时间`，`重叠率=PERF_OVERLAP/PERF_TOTAL`，`停顿率=PERF_STALL/PERF_TOTAL`。
 

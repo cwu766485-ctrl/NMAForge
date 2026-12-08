@@ -61,6 +61,11 @@ NMA_TOP=ai_accel_compute_cluster NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0
   NMA_PERIOD_NS=5.0 asic/run.sh compile cluster_5ns
 ```
 
+For `ai_accel_top` the default `NMA_PARAMS` is
+`ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32`. The 32-beat DMA
+burst keeps INT8 weight streaming fed at 400 MHz with a 400 ns DDR latency
+(four outstanding reads × 512 B); see `docs/project_update_log.md`, 2026-12-08.
+
 Results go to `asic/out/<run>/` (ignored): `manifest.txt`, `reports/`, `netlist/`,
 `sta/<corner>/`. A full-top compile needs about 14 GB of memory, so run one at a
 time. Run `sta` with the same `NMA_PERIOD_NS` as `compile`.

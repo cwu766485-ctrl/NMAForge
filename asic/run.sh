@@ -17,7 +17,7 @@ export NMA_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "${NMA_PRIVATE_ENV:-$NMA_REPO/asic/private/env.sh}"
 export NMA_STAGE="${1:?stage: libs|elab|compile|sta}"
 export NMA_TOP="${NMA_TOP:-ai_accel_top}"
-[[ $NMA_TOP == ai_accel_top ]] && export NMA_PARAMS="${NMA_PARAMS-ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0}" || export NMA_PARAMS="${NMA_PARAMS-}"
+[[ $NMA_TOP == ai_accel_top ]] && export NMA_PARAMS="${NMA_PARAMS-ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32}" || export NMA_PARAMS="${NMA_PARAMS-}"
 if [[ $NMA_TOP == ai_accel_top || $NMA_TOP == ai_accel_compute_cluster ]]; then
     export NMA_CLK="${NMA_CLK:-aclk}" NMA_RST="${NMA_RST:-aresetn}"
 else

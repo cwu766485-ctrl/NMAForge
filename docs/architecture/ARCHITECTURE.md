@@ -24,7 +24,8 @@ bit-line 或 sense amplifier，不是模拟 CIM/PIM。
 | `rtl/research/` | 研究 RTL，不在产品 filelist 中。 |
 
 `ai_accel_top` 的 128/256 KiB SPAD、`ENABLE_CNM=0` 和 32/64-beat burst 是合法的参数化备选，
-不是默认产品配置；`ARRAY_SIZE=4/8` 只用于 block 级 Matrix 实验，产品层次未向上暴露该参数。
+不是默认产品配置；ASIC 综合配置（`asic/run.sh` 默认参数）使用 `ENABLE_CNM=0`、
+`ENABLE_MATRIX_B_CACHE=0` 和 32-beat burst；`ARRAY_SIZE=4/8` 只用于 block 级 Matrix 实验，产品层次未向上暴露该参数。
 
 ## 2. 模块所有权与命令流
 
