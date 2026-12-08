@@ -660,6 +660,92 @@ directory. Moves (history kept with `git mv`):
   `SPAD_ASIC_SHADOW_PASS` (0 mismatches) and `SPAD_ASIC_CHECKS_PASS`, including
   the real macro model.
 
+## Compute cluster UVM: TP09–TP15, two RTL findings — 2026-12-07
+
+`dv/subsystem/compute_cluster/` and SPEC. No RTL change. VCS V-2023.12-SP1,
+UVM 1.2, pre-layout RTL.
+
+- SPEC (owner decision): SPEC_ZH and SPEC.md now state that a compute engine
+  that detected a SPAD fault may drop a request not yet accepted, may not
+  change it, must drain accepted reads, and starts no new result writes. The
+  Matrix banked parity rule is a special case.
+- New tests: `ccl_watchdog_test` (TP09), `ccl_reset_test` (TP10),
+  `ccl_opcode_test` (TP11–TP13: 18 remaining opcodes, boundary values, launch
+  fields scrambled after launch), `ccl_directed_test`. The regression adds the
+  `ENABLE_CNM=0` and `ENABLE_MATRIX_B_CACHE=0` builds (TP14).
+- New checks in all tests: write ledger (TP15), no completion with accepted
+  reads in flight, reset SVA.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_FAIL failed=17 runs=48` (42 default-build runs + 6 option-build runs), all 17 from F1/F2 below |
+
+- Pass: smoke, selfcheck, random, stress, reset (5 seeds each), opcode 4/5
+  seeds, both option builds (3 runs each, rerun after the bench fix).
+- Write ledger: 420,396 written bytes checked, 0 unexpected writes.
+- F1 (RTL): on watchdog, protection, parity and some aborts, scalar, CNM,
+  Conv, KV and SFU report done while accepted reads are still in flight. CNM
+  keeps its lane controllers running after done, and the next CNM command
+  computes a wrong result without an error. Fails prot 5/5, parity 3/5, abort
+  3/5, watchdog 5/5 seeds.
+- F2 (RTL): `0x52` with M>4 and N>16 writes wrong values in every column tile
+  after the first. M<=4 or N<=16 is correct; the GEMM B cache is not involved.
+- Merged coverage (42 default-build runs, failing runs included): line 80.79%, cond 78.05%, toggle
+  82.18%, FSM 50.86%, branch 81.32%, assert 77.27%, functional groups 88.65%.
+
+## Compute cluster UVM: fault injection and abort (TP06–TP08) — 2026-12-07
+
+`dv/subsystem/compute_cluster/`. No RTL change. VCS V-2023.12-SP1, UVM 1.2,
+pre-layout RTL.
+
+- New tests `ccl_prot_test`, `ccl_parity_test`, `ccl_abort_test`, all under
+  random back-pressure and followed by a smoke pass.
+- The SPAD responder keeps a per-engine fault ledger. A write request first
+  presented more than 2 cycles after the engine could observe the fault is a
+  late write, and the scoreboard reports it. The scoreboard also fails a
+  launch if the injected fault never reached the engine.
+- SVA failures now fail the UVM test (before, they only printed `$error`).
+- Open SPEC item: after a fault, Matrix (banked prefetch after a line write
+  fault), SFU and FP drop a SPAD request that was not yet accepted. SPEC allows
+  this only for the Matrix banked parity case. The SVA accepts such a drop
+  only after a recorded fault, and covers count it. Details are in
+  `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=27` |
+
+- Protection: 29 injected faults per run; parity: 28 per run. All error codes
+  correct, 0 late writes.
+- Abort: 112 aborted launches over 5 seeds, all `ERR_ABORT`, 0 late writes.
+- Merged coverage (`tb_ccl_top`): line 66.93%, cond 56.97%, toggle 67.02%,
+  FSM 33.59%, branch 55.39%, functional groups 86.73% (were 63.26 / 52.49 /
+  66.74 / 20.15 / 52.33 / 58.26).
+
+## Stand-alone compute cluster UVM environment — 2026-12-07
+
+New block-level environment in `dv/subsystem/compute_cluster/` with
+`ai_accel_compute_cluster` as the only DUT. A reactive SPAD responder replaces
+the compute SPAD mux, arbiter and scratchpad, and controls ready, read latency,
+grant mode and error injection. The scoreboard reuses
+`ai_golden_model_registry::predict` on a SPAD snapshot taken at launch. No RTL
+change. Test plan: `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+VCS V-2023.12-SP1, UVM 1.2, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Smoke | `make -C dv/subsystem/compute_cluster/sim smoke` | `CCL_TEST_PASS`, 8 launches, 660 words, 0 mismatches |
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=12` (smoke, selfcheck, random and stress seeds 1–5) |
+
+- Random and stress runs: 40 launches each, 2,682–5,538 checked words per run,
+  0 mismatches. Stress seeds used ready 40–62%, latency 1–8, both grant modes.
+- `ccl_selfcheck_test` flips one bit of one result write; the scoreboard
+  reports exactly that mismatch.
+- Merged coverage (`tb_ccl_top.dut`): line 63.26%, cond 52.49%, toggle 66.74%,
+  FSM 20.15%, branch 52.33%, assert 75%, functional groups 58.26%. Error,
+  abort, reset and remaining-opcode testpoints (TP06–TP15) are still planned.
+
 ## V1.7.1 pre-merge gates — 2026-12-06
 
 Branch `integration/nmaforge-v1.7.1` (250 MHz ASIC configuration) before merging

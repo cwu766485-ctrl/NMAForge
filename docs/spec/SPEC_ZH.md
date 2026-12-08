@@ -155,6 +155,8 @@ Tensor GEMM descriptor ABI 与 4×4 tile-major SPAD operand 布局保持不变�
 
 Matrix banked-read 遵循 `valid/ready` 握手：普通背压期间，未接受请求的 `valid` 与地址保持稳定。若已接受的 Matrix 响应在本拍报告 parity error，Matrix 立即停止后续读请求并进入错误排空；此时可在同一拍撤销一笔仍未接受的 banked request，因为它不是已接受传输。此前所有已接受读取仍必须 drain，错误完成码为 `ERR_PARITY`，失败任务不得产生结果写回。该例外只适用于同拍 parity 响应导致的请求终止；普通 ready 背压仍必须保持请求稳定，Abort/Reset 依各自生命周期合同处理。
 
+**故障终止时撤销未接受的请求（2026-12-07 补充，所有计算引擎）。** 计算引擎一旦检测到本任务的 SPAD 故障（请求接受时的 protection error、读响应的 parity error 或 line 写错误），即进入错误终止，可以撤销任何尚未被接受的 SPAD 请求（word、banked、CNM 或 line 端口），即该拍或之后把 `valid` 拉低。撤销只能是放弃该请求，不能在未接受前改成另一个地址、数据或读写方向的请求。已接受的读取仍须 drain，错误完成码按引擎报告，失败任务在故障之后不得再发起新的结果写入。由于 `ai_spad_arbiter` 以组合方式接受请求，未接受的请求不留下任何状态，撤销不影响其他客户端。上述 Matrix parity 规则是本规则的特例。没有故障时，普通 ready 背压仍必须保持请求稳定。验证：独立 compute cluster UVM（`dv/subsystem/compute_cluster/`）的 SVA 只在响应模型记录到该引擎故障后才接受撤销，并用 cover 计数。
+
 SFU `GELU_Q8_8` (`0x35`) 与 `SILU_Q8_8` (`0x37`) 输入、输出均为 32-bit
 signed Q8.8 整数。GELU 分段定义为 `x<=-512: 0`、`x>=512: x`、其余为
 `(x*(x+512)) >>> 10`；SiLU 分段定义为 `x<=-768: 0`、`x>=768: x`、其余为
