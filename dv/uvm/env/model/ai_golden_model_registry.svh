@@ -179,6 +179,64 @@ class ai_golden_model_registry extends uvm_object;
         return exp;
     endfunction
 
+    // KV_WRITE (0x43) append modes, legal geometry only (the RTL rejects the
+    // rest with ERR_CONFIG before any write; sequences force that code).
+    //   flags=8'h01 (SPEC): Matrix-B token append. Feature i is byte i%4 of the
+    //     Matrix-A word src0 + (i/4)*16; it replaces byte lane token%4 of the
+    //     Matrix-B word dst + head*span + ((i/4)*(cap/4) + token/4)*16 + (i%4)*4.
+    //   flags=8'h02 (RTL contract, research): QK-compatible append. Word g of
+    //     the token row (src0 + g*16) goes whole to word index
+    //     ((token/4)*(len/4) + g)*4 + token%4 after dst + head*span.
+    // span = src1_stride, cap = span/length, aux0 = {head, token}.
+    protected function automatic ai_expected_result predict_kv_append(
+        ref bit [7:0] mem[longint unsigned],
+        input bit [15:0] task_id,
+        input bit [31:0] src0, dst,
+        input bit [15:0] length,
+        input bit [7:0]  flags,
+        input bit [31:0] aux0, src1_stride
+    );
+        ai_expected_result exp = ai_expected_result::type_id::create("exp_kv_append");
+        ai_expected_mem_write_t wr;
+        bit [31:0] sw, dw, base, addr;
+        int unsigned i, cap, tok;
+        exp.task_id = task_id;
+        exp.expected_status = 4'd1;
+        tok = aux0[15:0];
+        cap = (length != 0) ? src1_stride / length : 0;
+        base = dst + aux0[31:16] * src1_stride;
+        if (length < 4 || length > 16 || length[1:0] != 0 || cap < 4 || cap > 16 ||
+            cap[1:0] != 0 || cap * length != src1_stride || tok >= cap) begin
+            exp.skip_reason = "KV_APPEND_ILLEGAL_GEOMETRY"; return exp;
+        end
+        if (flags == 8'h01) begin
+            for (i = 0; i < length; i++) begin
+                addr = base + (((i / 4) * (cap / 4) + tok / 4) << 4) + (i % 4) * 4;
+                if (!read_mem_word(mem, src0 + (i / 4) * 16, sw) ||
+                    !read_mem_word(mem, addr, dw)) begin
+                    exp.skip_reason = "MISSING_KV_APPEND_INPUT"; return exp;
+                end
+                dw[(tok % 4) * 8 +: 8] = sw[(i % 4) * 8 +: 8];
+                wr = '{addr: addr, data: dw, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = dw;
+            end
+        end else begin
+            for (i = 0; i < length / 4; i++) begin
+                addr = base + ((((tok / 4) * (length / 4) + i) << 2) + tok % 4) * 4;
+                if (!read_mem_word(mem, src0 + i * 16, sw)) begin
+                    exp.skip_reason = "MISSING_KV_APPEND_INPUT"; return exp;
+                end
+                wr = '{addr: addr, data: sw, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = sw;
+            end
+        end
+        exp.element_count = {16'd0, length};
+        exp.supported     = 1'b1;
+        return exp;
+    endfunction
+
     // CNN 3x3 Linebuffer (0x16 Conv3x3, 0x17 DWConv3x3) full-tensor predictor:
     // Inputs: signed INT8 pixels in bits[7:0] of src0 + (r*width + c)*4,
     //         signed INT8 3x3 weights in bits[7:0] of src1 + idx*4 (idx=0..8).
@@ -393,8 +451,12 @@ class ai_golden_model_registry extends uvm_object;
         if (m_size == 0 || n_size == 0 || k_words == 0 || (m_size[1:0] != 0) || (n_size[1:0] != 0)) begin
             exp.skip_reason = "INVALID_MATRIX_DIMS"; return exp;
         end
-        if (flags[7]) begin
-            exp.skip_reason = "MATRIX_ACCUMULATE_MODE_DEFERRED"; return exp;
+        // SPEC GEMM accumulate epilogue: flags[7] on 0x30/0x31 stores
+        // C = sat32(C_old + R) with C_old read from the snapshot. It stays
+        // reserved on 0x52/0x53, and dst must be 16-byte aligned.
+        if (flags[7] && (fused_out || op == 8'h52 || dst[3:0] != 4'd0 ||
+                         (instances > 1 && d_bstride[3:0] != 4'd0))) begin
+            exp.skip_reason = "MATRIX_ACCUMULATE_INVALID"; return exp;
         end
         if (fused_out) q_bytes = new[m_size * n_size];
 
@@ -436,6 +498,16 @@ class ai_golden_model_registry extends uvm_object;
                     if (fused_out) begin
                         q_bytes[r * n_size + c] = matrix_requant_i8($signed(res_w), req_shift);
                     end else begin
+                        if (flags[7]) begin
+                            bit [31:0] old_w;
+                            longint signed sum;
+                            if (!read_mem_word(mem, d_base + (r * n_size + c) * 4, old_w)) begin
+                                exp.skip_reason = "MISSING_MATRIX_ACCUMULATE_INPUT"; return exp;
+                            end
+                            sum = longint'($signed(old_w)) + longint'($signed(res_w));
+                            res_w = (sum > 64'sd2147483647) ? 32'h7fff_ffff :
+                                    (sum < -64'sd2147483648) ? 32'h8000_0000 : sum[31:0];
+                        end
                         wr = '{addr: d_base + (r * n_size + c) * 4, data: res_w, strb: 4'hF};
                         exp.expected_writes.push_back(wr);
                         exp.completion_result = res_w;
@@ -758,6 +830,8 @@ class ai_golden_model_registry extends uvm_object;
         if (!dispatch_hits.exists(fam)) dispatch_hits[fam] = 0;
         dispatch_hits[fam]++;
 
+        if (op == 8'h43 && (flags == 8'h01 || flags == 8'h02))
+            return predict_kv_append(mem, task_id, src0, dst, length, flags, aux0, src1_stride);
         case (op)
             8'h10, 8'h11, 8'h20, 8'h43, 8'h44, 8'h50, 8'h51: begin
                 return base_model.predict_full_tensor(

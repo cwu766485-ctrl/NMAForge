@@ -39,9 +39,21 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 - **检查器自检：** `ccl_selfcheck_test` 在响应模型中翻转一次结果写入的 1 个 bit，
   scoreboard 必须恰好报告这一处不一致。
 
-## 3. 测试点
+## 3. 测试策略
 
-状态：**完成** 表示已有测试且回归通过；**发现问题** 表示测试已实现，失败原因是 RTL 问题（见第 6 节）；**计划** 表示尚未实现。
+以约束随机为主，定向测试为辅：
+
+- **主力：** `ccl_mixed_test`（TP17）。每次运行 150 个 launch，覆盖全部 26 个 opcode，
+  参数、地址偏移、并发度和故障类型都随机；同时有一个线程随机切换 SPAD 反压
+  档位（TP18）。回归中它跑的种子最多（默认 10 个）。
+- **辅助：** 定向测试只用于随机很难碰到的点：SPAD 地址上界（TP20）、每个引擎的
+  非法配置（TP21）、同一引擎背靠背启动（TP19），以及 abort/watchdog/reset 的
+  精确时刻（TP08–TP10）。
+- 所有测试共用同一套检查（第 2 节），所以随机和定向测试检查的标准一样。
+
+## 4. 测试点
+
+状态：**完成** 表示已有测试且回归通过；**发现问题** 表示测试已实现，失败原因是 RTL 问题（见第 7 节）；**计划** 表示尚未实现。
 
 | 编号 | 测试点 | 测试 | 状态 |
 |---|---|---|---|
@@ -61,6 +73,15 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP14 | `ENABLE_CNM=0`（ASIC 配置）：0x20/0x21 返回 `ERR_OP`，其余结果不变；`ENABLE_MATRIX_B_CACHE=0` 结果不变 | regress 中两个选项构建 | 完成 |
 | TP15 | 写入账本：每个写入的字节都必须是预期结果字节 | 所有测试 | 完成 |
 | TP16 | 引擎报 done 时，它已接收的读必须全部返回（SPEC：已接受的读取须 drain） | 所有测试 | 发现问题 F1 |
+| TP17 | 约束随机混合：26 个 opcode、随机参数（25% 用边界值）、随机地址偏移、每个 launch 随机注入一种故障（保护读/写、parity、watchdog，约 30%），另有随机 abort（4%）和复位（2%） | `ccl_mixed_test` | 见第 6 节 |
+| TP18 | 反压档位随机切换：normal（100%，延迟 2）、slow（ready 50–90%，延迟 1–8）、bursty（ready 20–90%）、starve（50–300 周期不接收） | `ccl_mixed_test` 的 phase 线程 | 见第 6 节 |
+| TP19 | 同一引擎背靠背启动：上一个 done 后立即启动下一个，不插空闲周期 | `ccl_b2b_test` | 完成 |
+| TP20 | SPAD 地址上界：0x10、0x35、0x43、0x20、0x30 的数据刚好到 SPAD 末尾（应成功）和越过末尾（应报保护错误） | `ccl_boundary_test` | 完成 |
+| TP21 | 非法配置：10 个 opcode × 4 种（尺寸为 0、src 未对齐、dst 未对齐、引擎特有的非法字段）。预期 `ERR_CONFIG` 且不写 SPAD；Conv 启动时不检查对齐，由 SPAD 对第一个未对齐访问报 `ERR_SPAD` | `ccl_config_test` | 完成 |
+| TP22 | SFU legacy 状态机：stream fast path 不接的形状（softmax/causal softmax 长度 257–320，LayerNorm/RMSNorm 长度 1025–1100，dst 与 src 部分重叠的 residual/GELU/SiLU/requant），叠加 TP17 的故障组合和随机 abort | `ccl_sfu_legacy_test` | 完成（修复 F3 后） |
+| TP23 | KV_WRITE append 模式：Matrix-B token append（`flags=8'h01`，SPEC）和 QK-compatible append（`flags=8'h02`，research RTL 合同），全部合法 length×capacity、随机 head/token，叠加故障组合；20% launch 用非法几何或 flag，预期 `ERR_CONFIG` 且不写 | `ccl_kv_append_test` | 完成（修复 F4 后） |
+| TP24 | FP16/BF16 dot 特殊值：NaN、±Inf、±0、subnormal、接近两端的指数（乘积上溢为 Inf、下溢为 FP32 subnormal 或 0） | `ccl_fp_special_test` | 完成（修正 golden model M1 后） |
+| TP25 | GEMM accumulate epilogue（0x30/0x31 `flags[7]`，SPEC CAP2[9]）：`C = sat32(C_old + R)`，旧值含接近 ±2^31 的饱和用例 | `ccl_opcode_test`、`ccl_mixed_test`（0x30/0x31 约 1/3 launch） | 完成（补 golden model M2 后） |
 
 ### 故障后撤销未接收的请求（已写入 SPEC）
 
@@ -71,14 +92,17 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 不能改成另一个请求；已接受的读取仍须 drain；故障后不得再发起新的结果写入。
 SVA 只在响应模型记录到该引擎故障后才接受撤销，`c_*_fault_drop` cover 计数。
 
-## 4. 覆盖率目标
+## 5. 覆盖率目标
 
 - 功能覆盖（`ccl_coverage`）：opcode、引擎、反压/延迟档位、并发度、错误码，以及
   它们的交叉。目标是适用 bin 100%，不适用的 bin 写明原因后排除。
 - 代码覆盖（`tb_ccl_top.dut`，line/cond/FSM/branch/toggle）：完成 TP06–TP15 后
   再逐项分析未覆盖项，排除项需写明原因。
+- FSM 覆盖从 2026-12-08 起用 `-cm_fsmresetfilter sim/ccl_fsm_reset.cfg` 过滤
+  `resetn`/`aresetn` 为 0 时的异步复位弧（每个状态 → IDLE）。abort 和 watchdog
+  弧（每个状态 → ERROR）仍计入。
 
-## 5. 当前结果
+## 6. 当前结果
 
 2026-12-07，VCS V-2023.12-SP1，`make regress`：默认构建 42 次运行（smoke、
 selfcheck，以及 random、stress、prot、parity、abort、watchdog、reset、opcode
@@ -86,7 +110,7 @@ selfcheck，以及 random、stress、prot、parity、abort、watchdog、reset、
 
 - 通过：smoke、selfcheck、random、stress、reset 全部种子；opcode 4/5 个种子；
   两个选项构建的 6 次运行（运行前已修正一个环境问题：`ERR_OP` 不要求注入故障）。
-- 失败，原因都是 RTL 问题（第 6 节）：
+- 失败，原因都是 RTL 问题（第 7 节）：
   - prot 5/5、parity 3/5、abort 3/5、watchdog 5/5：F1。
   - opcode 种子 4：F2。
 - 结果：`CCL_REGRESS_FAIL failed=17 runs=48`，17 个失败全部来自 F1/F2。
@@ -98,7 +122,34 @@ selfcheck，以及 random、stress、prot、parity、abort、watchdog、reset、
   - assert 77.3%，功能覆盖 88.7%。
   - 与 TP06–TP08 时相比：line 66.9% → 80.8%，FSM 33.6% → 50.9%，branch 55.4% → 81.3%。
 
-## 6. 发现的 RTL 问题（待 owner 决定是否修复）
+### 2026-12-08 覆盖率推进
+
+VCS V-2023.12-SP1，`tmp/verify-cluster-fix` 工作树（本分支 + `fix/cluster-fault-drain-gemv-wide`
+的 F1/F2 修复，再加下面的 F3/F4 修复），`make regress RUN_STAMP=cov3`：
+
+- `CCL_REGRESS_PASS runs=84 default_build=74 option_builds=10`。
+- 新增测试各 5 个种子：`ccl_sfu_legacy_test`、`ccl_kv_append_test`、`ccl_fp_special_test`。
+- 合并后的覆盖率（默认构建 74 次运行，`tb_ccl_top.dut`）：
+
+| 指标 | 之前（59 次运行） | 现在（74 次运行） |
+|---|---:|---:|
+| line | 83.55 | 89.37 |
+| cond | 81.15 | 84.83 |
+| toggle | 83.78 | 84.72 |
+| FSM | 58.75 | 78.54（含复位弧过滤，见第 5 节） |
+| branch | 83.07 | 88.75 |
+| 功能覆盖（group） | 94.46 | 94.54 |
+
+- 变化最大的模块：KV FSM 36.8 → 93.1；SFU core FSM 33.8 → 64.0（legacy 状态
+  21/44 → 41/44）；FP16 乘法器 line 70.8 → 98.6（u_mul）；Matrix FSM 70.7 → 79.7。
+- 尚未覆盖、写明原因的项：
+  - SFU `ST_RP_*`（0x3b TENSOR_REPACK）和 0x3a RESIDUAL_REQUANT：research opcode，
+    不在 SPEC ABI，没有 golden model；不加测试。
+  - `c_word_fault_drop` 口 0（scalar）和口 3：F1 修复后，这两个引擎故障后不再撤销
+    未接收的请求。SPEC 只允许撤销，不要求撤销，所以是合规行为。
+  - toggle：SPAD 地址高位（512 KiB 之上）不会翻转；按产品 SPAD 大小属实。
+
+## 7. 发现的 RTL 问题
 
 **F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
 读取必须 drain（abort 要求等待已接受的 SPAD 操作收尾；故障终止规则也要求 drain）。
@@ -130,3 +181,29 @@ SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些
 - 之前的测试只覆盖了宽 N 配 M=1（top smoke），以及 M≤16 配 N≤16（block 测试），
   这个组合从没测过。
 - 复现：`make run TEST=ccl_directed_test KNOBS="+CCL_OP=52 +CCL_M=5 +CCL_N=32 +CCL_K=16"`。
+
+**F3：SFU stream path 在最后一笔写被保护错误拒绝时报 done 且 error=0。**
+`ai_tensor_sfu_stream.v` 在 `wr_fire && wr_last_r` 的同一周期转入 `P_FINISH`，
+而同一周期的 `spad_protection_error` 只锁进 `error_pending_r`；`P_FINISH` 无条件报
+`error=0`。结果写没有落地，却报成功。len=1 时只有一笔写，最容易碰到。
+
+- 修复：`P_FINISH` 报 `error <= error_pending_r`，有错时 `error_code <= pending_error_r`。
+- 复现（修复前）：`make run TEST=ccl_mixed_test SEED=4`（0x35，len=1，dst 保护错误，
+  预期 code 6，实际 error=0）；种子 8、9 同类。
+
+**F4：KV QK-compatible append（`flags=8'h02`）执行中途读的是未锁存的 `flags`。**
+`ai_kv_cache_engine.v` 的 `ST_SCATTER_SRC_REQ` 地址选择和 `ST_SCATTER_SRC_WAIT`
+分支用的是组合信号 `qk_compat_append = (flags == 8'h02)`，而 `flags` 只在 start
+周期有效。别的引擎 launch 改了 `launch_flags` 后，命令从 QK 路径掉进 byte-scatter
+路径，写到错误地址，不报错。TP13 的字段打乱以前没有覆盖 append 模式。
+
+- 修复：start 时锁存 `qk_mode_r`，执行中只用它。
+- 复现（修复前）：`make run TEST=ccl_kv_append_test SEED=2`。
+
+**验证环境自身的问题（已修正）：**
+
+- M1：共享 golden model `fp16_to_fp32_exact` 的 subnormal 起始指数用了 127−14，
+  应为 127−15，subnormal 值被放大 2 倍。RTL 正确（`f × 2^-24`）。
+- M2：GEMM accumulate（0x30/0x31 `flags[7]`）以前在 golden model 里直接跳过
+  （`MATRIX_ACCUMULATE_MODE_DEFERRED`），现在按 SPEC 预测。
+- M3：KV append 两种模式以前按 legacy 拷贝预测（`flags` 被忽略），现在单独建模。

@@ -280,3 +280,40 @@ class ccl_config_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP22: SFU legacy-FSM shapes with faults, under random back-pressure,
+// followed by a smoke pass on every engine.
+class ccl_sfu_legacy_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_sfu_legacy_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_sfu_legacy_seq s = ccl_sfu_legacy_seq::type_id::create("sfu_legacy");
+        int unsigned n;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.legacy_launches = n;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP23: KV append modes with faults and illegal geometry, then smoke.
+class ccl_kv_append_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_kv_append_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_kv_append_seq s = ccl_kv_append_seq::type_id::create("kv_append");
+        int unsigned n;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.append_launches = n;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP24: FP16/BF16 special and range-edge operands, then smoke.
+class ccl_fp_special_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_fp_special_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_fp_special_seq s = ccl_fp_special_seq::type_id::create("fp_special");
+        int unsigned n;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.fp_launches = n;
+        s.start(env.agent.sqr);
+    endtask
+endclass

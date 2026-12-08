@@ -12,6 +12,8 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     bit          no_wait = 1'b0;        // prep_launch does not wait for the engine to go idle
     fault_e      fault_next = F_NONE;   // fault armed on the next prep_launch/finish_launch
     fault_e      launch_fault_pending = F_NONE;
+    int          parity_skip_max = -1;  // >=0: cap the reads skipped before a parity fault
+    int          acc_fill = 0;          // >0: prep_launch fills dst with old C values (GEMM accumulate); 2 = full range
     function new(string name = "ccl_base_seq"); super.new(name); endfunction
 
     task pre_body();
@@ -183,7 +185,10 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             if (b_bytes != 0) fill_int8(it.src1, b_bytes, lo, hi);
         end
         if (bias_words != 0) fill_word(it.bias_base, bias_words);
-        clear_dst(it.dst, dst_bytes);
+        if (acc_fill == 2) fill_word(it.dst, dst_bytes / 4, -2147483647, 2147483647);
+        else if (acc_fill == 1) fill_word(it.dst, dst_bytes / 4, -1000000, 1000000);
+        else clear_dst(it.dst, dst_bytes);
+        acc_fill = 0;
         finish_launch(it, e);
     endtask
 
@@ -206,7 +211,8 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             end
             F_PARITY: begin
                 // tiny commands issue only a couple of reads: fault the first
-                ccl_mem_pkg::eparity_skip[e] = (it.length >= 8) ? $urandom_range(2, 0) : 0;
+                ccl_mem_pkg::eparity_skip[e] = (parity_skip_max >= 0) ? $urandom_range(parity_skip_max, 0) :
+                                               (it.length >= 8) ? $urandom_range(2, 0) : 0;
                 ccl_mem_pkg::eparity_arm[e] = 1'b1;
                 expect_error[e] = fault_code(e, 1'b1);
             end
@@ -429,6 +435,9 @@ class ccl_opcode_seq extends ccl_base_seq;
                 it.flags = 8'(2 * $urandom_range(3, 0)); it.aux0 = 32'd1;
                 it.src0_stride = 32'd16; it.src1_stride = 32'd16; it.dst_stride = 32'd64;
                 it.instance_count = 2;
+                if ($urandom_range(2, 0) == 0) begin  // accumulate epilogue (SPEC CAP2[9])
+                    it.flags[7] = 1'b1; acc_fill = edge_v ? 2 : 1;
+                end
                 prep_launch(it, e, 'h400, 'h400, 0, 'h400, 0, lo, hi);
             end
             8'h52: begin  // GEMV K-fold
@@ -510,6 +519,9 @@ class ccl_opcode_seq extends ccl_base_seq;
                     default: begin it.m = 32; it.n = 32; it.k = 16; end
                 endcase
                 it.length = it.k; it.bias_enable = $urandom_range(1, 0);
+                if ($urandom_range(2, 0) == 0) begin  // accumulate epilogue (SPEC CAP2[9])
+                    it.flags[7] = 1'b1; acc_fill = edge_v ? 2 : 1;
+                end
                 prep_launch(it, e, 'h4000, 'h4000, it.bias_enable ? 256 : 0, 'h1000, 0, lo, hi);
             end
             8'h35, 8'h37: begin  // GELU / SiLU Q8.8
@@ -760,5 +772,209 @@ class ccl_config_seq extends ccl_base_seq;
             for (int j = 0; j < 7; j++) if (m[j]) e = j;
             for (int kind = 0; kind < 4; kind++) bad_launch(ops[i], e, kind);
         end
+    endtask
+endclass
+
+// TP22: the SFU legacy FSM. The stream fast path takes most SFU commands; it
+// rejects rows longer than its caches (softmax > 256, LayerNorm/RMSNorm >
+// 1024) and destinations that partly overlap a source. Those commands run on
+// the legacy state machine, with the same fault mix as TP17. Overlapping
+// destinations sit one word below the source, so each element is written
+// after it was read and the snapshot-based golden model still applies.
+class ccl_sfu_legacy_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_sfu_legacy_seq)
+    int unsigned legacy_launches = 80;
+    bit [7:0] legacy_ops[$] = '{8'h32, 8'h39, 8'h33, 8'h38, 8'h34, 8'h35, 8'h36, 8'h37};
+    function new(string name = "ccl_sfu_legacy_seq"); super.new(name); endfunction
+
+    // Overlapping destination below src0 (or src1 for residual).
+    task alias_launch(ccl_launch_item it, int unsigned len, bit two_src, bit dst_on_src1,
+                      int lo, int hi);
+        int e = 4;
+        wait_engine_idle(e);
+        it.src0 = it.src0 + 32'h100;
+        it.src1 = it.src1 + 32'h100;
+        it.dst = (two_src && dst_on_src1) ? it.src1 - 4 : it.src0 - 4;
+        fill_word(it.src0 - 4, len + 1, lo, hi);
+        if (two_src) fill_word(it.src1 - 4, len + 1, lo, hi);
+        // both operands live in the source windows, so a destination fault
+        // is a source-window fault for these shapes
+        if (fault_next == F_PROT_WR) fault_next = F_PROT_RD;
+        finish_launch(it, e);
+    endtask
+
+    task run_legacy(bit [7:0] op);
+        int e = 4;
+        ccl_launch_item it = new_item(op, e);
+        int unsigned len;
+        it.shift = 0; it.activation = 0; it.flags = 8'd0;
+        case (op)
+            8'h32, 8'h39: begin  // longer than the stream softmax row
+                len = $urandom_range(320, 257);
+                it.length = len; it.k = len;
+                if (op == 8'h39) it.aux0 = $urandom_range(len - 1, 0);
+                prep_launch(it, e, 4*len, 0, 0, 4*len, 1, -2048, 2047);
+            end
+            8'h33, 8'h38: begin  // longer than the stream row cache, or short RMSNorm
+                len = ($urandom_range(2, 0) == 0) ? $urandom_range(64, 1) : $urandom_range(1100, 1025);
+                it.length = len; it.k = len; it.aux0 = $urandom_range(16, 0);
+                it.bias_enable = (op == 8'h38) ? $urandom_range(1, 0) : 1'b0;
+                prep_launch(it, e, 4*len, 4*len, it.bias_enable ? len : 0, 4*len, 1,
+                            -1024, 1023, 0, 32767);
+            end
+            8'h34: begin  // residual add, destination overlapping one source
+                len = $urandom_range(64, 1);
+                it.length = len; it.k = len;
+                alias_launch(it, len, 1'b1, $urandom_range(1, 0), -100000, 100000);
+            end
+            8'h35, 8'h37: begin  // GELU / SiLU, overlapping destination
+                len = $urandom_range(64, 1);
+                it.length = len; it.k = len;
+                alias_launch(it, len, 1'b0, 1'b0, -512, 511);
+            end
+            default: begin  // 0x36 requant, overlapping destination
+                len = $urandom_range(64, 1);
+                it.length = len; it.k = len; it.shift = 5'($urandom_range(8, 0));
+                alias_launch(it, len, 1'b0, 1'b0, -40000, 40000);
+            end
+        endcase
+    endtask
+
+    task body();
+        concurrent = 1'b1;
+        repeat (legacy_launches) begin
+            int unsigned r = $urandom_range(99, 0);
+            fault_next = pick_fault();
+            if (r < abort_pct) abort_after_next = $urandom_range(600, 1);
+            run_legacy(legacy_ops[$urandom_range(legacy_ops.size() - 1, 0)]);
+            // keep other engines competing for the SPAD now and then
+            if ($urandom_range(3, 0) == 0) begin
+                fault_next = F_NONE;
+                begin
+                    int others[6] = '{0, 1, 2, 3, 5, 6};
+                    run_engine(others[$urandom_range(5, 0)]);
+                end
+            end
+        end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP23: KV_WRITE append modes on engine 6: Matrix-B token append
+// (flags=8'h01, SPEC) and QK-compatible append (flags=8'h02, research RTL
+// contract), over every legal length/capacity and random head/token, with
+// the TP17 fault mix; one launch in five carries an illegal geometry or flag
+// value and must fail with ERR_CONFIG before writing.
+class ccl_kv_append_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_kv_append_seq)
+    int unsigned append_launches = 80;
+    function new(string name = "ccl_kv_append_seq"); super.new(name); endfunction
+
+    task append_launch(bit bad);
+        int e = 6;
+        ccl_launch_item it = new_item(8'h43, e);
+        int unsigned len = 4 * $urandom_range(4, 1);
+        int unsigned cap = 4 * $urandom_range(4, 1);
+        int unsigned head = $urandom_range(3, 0);
+        int unsigned tok = $urandom_range(cap - 1, 0);
+        wait_engine_idle(e);
+        it.flags = $urandom_range(1, 0) ? 8'h01 : 8'h02;
+        it.length = len; it.k = len;
+        it.src0_stride = 32'd16;
+        it.src1_stride = cap * len;
+        it.aux0 = {16'(head), 16'(tok)};
+        if (bad) begin
+            case ($urandom_range(5, 0))
+                0: it.length = len + 2;                    // not a multiple of four
+                1: it.length = 20;                         // more than 16 features
+                2: it.aux0[15:0] = 16'(cap + $urandom_range(3, 0));  // token past capacity
+                3: it.src0_stride = 32'd32;                // Matrix-A K-group stride must be 16
+                4: it.src1_stride = cap * len + 4;         // span not capacity x length
+                default: it.flags = 8'h03;                 // undefined flag value
+            endcase
+        end
+        fill_word(it.src0, 4 * 4);
+        fill_word(it.dst, (4 * cap * 16) / 4 + 64, -2147483647, 2147483647);
+        if (bad) begin
+            expect_error[e] = ERR_CONFIG;
+            launch_fault_pending = F_CONFIG;
+            launch(it);
+        end else begin
+            // QK append reads only length/4 source words
+            parity_skip_max = (it.flags == 8'h02) ? (len / 4 - 1) : 2;
+            finish_launch(it, e);
+            parity_skip_max = -1;
+        end
+    endtask
+
+    task body();
+        concurrent = 1'b1;
+        repeat (append_launches) begin
+            int unsigned r = $urandom_range(99, 0);
+            fault_next = pick_fault();
+            if (r < abort_pct) abort_after_next = $urandom_range(60, 1);
+            append_launch($urandom_range(4, 0) == 0);
+            if ($urandom_range(3, 0) == 0) begin
+                int others[6] = '{0, 1, 2, 3, 4, 5};
+                fault_next = F_NONE;
+                run_engine(others[$urandom_range(5, 0)]);
+            end
+        end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP24: FP16/BF16 dot (engine 1) with IEEE special and range-edge operands:
+// NaN, +/-Inf, signed zero, subnormals, and exponents near both ends so that
+// products overflow to Inf or underflow into FP32 subnormals or zero.
+class ccl_fp_special_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_fp_special_seq)
+    int unsigned fp_launches = 120;
+    function new(string name = "ccl_fp_special_seq"); super.new(name); endfunction
+
+    function bit [15:0] special_half(bit fp16);
+        int unsigned r = $urandom_range(99, 0);
+        bit s = $urandom;
+        if (fp16) begin
+            if (r < 8)  return {s, 5'h1f, 10'($urandom_range(1023, 1))};      // NaN
+            if (r < 16) return {s, 5'h1f, 10'd0};                              // Inf
+            if (r < 24) return {s, 15'd0};                                     // zero
+            if (r < 40) return {s, 5'h00, 10'($urandom_range(1023, 1))};      // subnormal
+            if (r < 60) return {s, 5'($urandom_range(30, 27)), 10'($urandom)}; // large
+            if (r < 80) return {s, 5'($urandom_range(3, 1)), 10'($urandom)};   // tiny
+            return {s, 5'($urandom_range(16, 13)), 10'($urandom)};
+        end else begin
+            if (r < 8)  return {s, 8'hff, 7'($urandom_range(127, 1))};
+            if (r < 16) return {s, 8'hff, 7'd0};
+            if (r < 24) return {s, 15'd0};
+            if (r < 40) return {s, 8'h00, 7'($urandom_range(127, 1))};
+            if (r < 60) return {s, 8'($urandom_range(254, 190)), 7'($urandom)};
+            if (r < 80) return {s, 8'($urandom_range(66, 1)), 7'($urandom)};
+            return {s, 8'($urandom_range(130, 124)), 7'($urandom)};
+        end
+    endfunction
+
+    task fp_launch(bit fp16, bit specials_only);
+        int e = 1;
+        ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, e);
+        int unsigned len = ($urandom_range(3, 0) == 0) ? $urandom_range(4, 1) : $urandom_range(64, 1);
+        it.length = len; it.k = len; it.m = 1; it.n = 1;
+        wait_engine_idle(e);
+        for (int unsigned i = 0; i < (len + 1) / 2; i++) begin
+            ccl_mem_pkg::write_word(it.src0 + 4*i, {special_half(fp16), special_half(fp16)});
+            ccl_mem_pkg::write_word(it.src1 + 4*i, {special_half(fp16), special_half(fp16)});
+        end
+        clear_dst(it.dst, 64);
+        if (specials_only) fault_next = F_NONE;
+        finish_launch(it, e);
+    endtask
+
+    task body();
+        concurrent = 1'b1;
+        repeat (fp_launches) begin
+            fault_next = ($urandom_range(4, 0) == 0) ? pick_fault() : F_NONE;
+            fp_launch($urandom_range(1, 0), 1'b0);
+        end
+        wait_all_idle();
     endtask
 endclass

@@ -29,6 +29,7 @@ compile:
 		+define+VCS +define+CCL_ENABLE_CNM=$(ENABLE_CNM) \
 		+define+CCL_ENABLE_MATRIX_B_CACHE=$(ENABLE_MATRIX_B_CACHE) \
 		-assert svaext -cm $(COV_METRICS) -cm_hier dv/subsystem/compute_cluster/sim/ccl_cov.hier \
+		-cm_fsmresetfilter dv/subsystem/compute_cluster/sim/ccl_fsm_reset.cfg \
 		-Mdir=$(OUT)/csrc -f dv/subsystem/compute_cluster/sim/ccl.f -top tb_ccl_top \
 		-o $(OUT)/simv -l $(OUT)/compile.log
 
