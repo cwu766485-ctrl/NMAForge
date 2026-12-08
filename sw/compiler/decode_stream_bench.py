@@ -73,11 +73,13 @@ def main() -> None:
     ap.add_argument("--int8", action="store_true", help="stream INT8 weights (default INT4)")
     ap.add_argument("--slots", type=int, default=8, help="weight-slot pool size")
     ap.add_argument("--seed", type=int, default=20261208)
+    ap.add_argument("--reorder", type=int, default=0,
+                    help="static reorder window for the in-order dispatcher (0 = off; --overlap)")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     i4 = not a.int8
 
-    P = Program(overlap=True, hoist=32)
+    P = Program(overlap=True, hoist=32, reorder=a.reorder)
     XP = P.alloc("XP", T * D)
     H8 = P.alloc("H8", T * CH)
     PROJ = P.alloc("PROJ", T * CH * 4)
@@ -148,7 +150,7 @@ def main() -> None:
     man = P.write(a.out, meta)
     print("DECODE_STREAM_READY " + " ".join(f"{k}={v}" for k, v in meta.items()) + " " +
           " ".join(f"{k}={man.get(k)}" for k in ("descriptors", "segments", "queued_dma",
-                                                 "hoisted_dma", "ddr_words")))
+                                                 "hoisted_dma", "ddr_words", "reordered")))
 
 
 if __name__ == "__main__":

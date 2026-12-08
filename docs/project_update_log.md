@@ -1,5 +1,38 @@
 # Project update log
 
+## Compiler static reorder; 250 vs 400 MHz model performance — 2026-12-09
+
+`sw/compiler/nmaf/program.py`: `Program(reorder=W)` (format v3 only) adds a
+list scheduler after DMA hoisting. A descriptor may move ahead of up to W−1
+pending descriptors when it has no SPAD/DDR footprint conflict with any of
+them; checkpoint barriers never move. Candidates are ranked by an estimated
+in-order issue time (decode spacing, engine busy, conflicting recent
+descriptors) so that engines alternate in the in-order dispatcher. If the
+reordered program needs more live events than the hardware has, the window
+is halved. `--reorder W` is added to `gpt2_compile.py`, `gpt2_batch.py`,
+`deit_compile.py` and `decode_stream_bench.py` (default 0 = unchanged).
+
+Model runs: `asic/out/perf/model_sim.sh <name> <tree> <prog>` →
+`make ai_compiled_program` in the ASIC configuration (`AI_NO_CNM`,
+`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`, 32-beat DMA burst,
+`AI_COMPILED_AXI_WORDS=25165824`). base250 = main 9c9c322d with DDR read
+latency 100 cycles (400 ns at 250 MHz); r400 = this branch 377c3dc5 with
+latency 160 cycles (400 ns at 400 MHz). Every run ends in
+`COMPILED_PROGRAM_PASS` (all checkpoints match the integer golden).
+Time = end-to-end cycles / clock; RTL simulation, not silicon.
+
+| Program | base250 | r400 | r400 + reorder 16 | reorder gain (cycles) |
+|---|---:|---:|---:|---:|
+| DeiT-tiny, 1 image | 31,926,679 cyc, 127.7 ms | 32,512,837 cyc, 81.3 ms (1.57×) | 31,695,011 cyc, 79.2 ms (1.61×) | −2.5% |
+| GPT-2 batch 4 (16 decode tokens) | 73,217,349 cyc, 292.9 ms | 75,851,737 cyc, 189.6 ms (1.54×) | 70,553,566 cyc, 176.4 ms (1.66×) | −7.0% |
+| GPT-2 batch 1 (4 decode tokens) | 68,220,611 cyc, 272.9 ms | 69,933,529 cyc, 174.8 ms (1.56×) | 66,083,172 cyc, 165.2 ms (1.65×) | −5.5% |
+
+The 400 MHz cycle counts are 2–4% higher than at 250 MHz because the same
+400 ns DDR latency costs 160 instead of 100 cycles. Speed-ups are against
+base250 time. Programs are whole runs (prefill + decode for GPT-2), so
+tokens per second over the run (54.6 → 84.4 → 90.7 for batch 4) include the
+prefill.
+
 ## 400 MHz re-simulation item 3: external read bandwidth cap; doc audit — 2026-12-08
 
 `dv/block/dma/env/axi_memory_model.sv` gains
