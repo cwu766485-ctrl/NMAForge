@@ -68,16 +68,56 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         }
     endgroup
 
+    // REQ-PC-001: each of the 21 unordered engine pairs busy in the same
+    // cycle; REQ-PC-005: two or more engines done in the same cycle, per pair.
+    // Sampled every clock from the interface.
+    int cov_pair;           // pair index 0..20, -1 when not applicable
+    int unsigned cov_ndone;
+    covergroup cg_pair_busy with function sample(int pair);
+        option.per_instance = 1;
+        cp_pair: coverpoint pair { bins p[] = {[0:20]}; }
+    endgroup
+    covergroup cg_pair_done with function sample(int pair, int unsigned ndone);
+        option.per_instance = 1;
+        cp_pair: coverpoint pair { bins p[] = {[0:20]}; }
+        cp_ndone: coverpoint ndone { bins two = {2}; bins more = {[3:7]}; }
+    endgroup
+    int unsigned pair_busy_hits[21], pair_done_hits[21];
+    static function int pair_index(int a, int b);  // a < b
+        int idx = 0;
+        for (int i = 0; i < a; i++) idx += 6 - i;
+        return idx + (b - a - 1);
+    endfunction
+
     virtual ccl_launch_if vif;
     function new(string name, uvm_component parent);
         super.new(name, parent);
         cg_launch = new();
         cg_done = new();
+        cg_pair_busy = new();
+        cg_pair_done = new();
         done_imp = new("done_imp", this);
     endfunction
     function void build_phase(uvm_phase phase);
         void'(uvm_config_db#(virtual ccl_launch_if)::get(this, "", "lif", vif));
     endfunction
+    task run_phase(uvm_phase phase);
+        if (vif == null) return;
+        forever begin
+            @(posedge vif.aclk);
+            if (vif.aresetn !== 1'b1) continue;
+            for (int a = 0; a < 7; a++)
+                for (int b = a + 1; b < 7; b++) begin
+                    int p = pair_index(a, b);
+                    if (vif.engine_busy[a] === 1'b1 && vif.engine_busy[b] === 1'b1) begin
+                        cg_pair_busy.sample(p); pair_busy_hits[p]++;
+                    end
+                    if (vif.engine_done[a] === 1'b1 && vif.engine_done[b] === 1'b1) begin
+                        cg_pair_done.sample(p, $countones(vif.engine_done)); pair_done_hits[p]++;
+                    end
+                end
+        end
+    endtask
     function void write(ccl_launch_item t);
         cov_op = t.op; cov_engine = t.engine;
         cov_ready_pct = ccl_mem_pkg::ready_pct; cov_lat_max = ccl_mem_pkg::lat_max;
@@ -94,7 +134,9 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         cg_done.sample();
     endfunction
     function void report_phase(uvm_phase phase);
-        `uvm_info("CCL_COVERAGE", $sformatf("launch=%0.1f%% done=%0.1f%%",
-            cg_launch.get_inst_coverage(), cg_done.get_inst_coverage()), UVM_LOW)
+        int nb = 0, nd = 0;
+        foreach (pair_busy_hits[i]) begin nb += (pair_busy_hits[i] != 0); nd += (pair_done_hits[i] != 0); end
+        `uvm_info("CCL_COVERAGE", $sformatf("launch=%0.1f%% done=%0.1f%% pair_busy=%0d/21 pair_done=%0d/21",
+            cg_launch.get_inst_coverage(), cg_done.get_inst_coverage(), nb, nd), UVM_LOW)
     endfunction
 endclass

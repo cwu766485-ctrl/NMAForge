@@ -120,7 +120,10 @@ class ccl_fault_test_base extends ccl_stress_test;
     virtual task run_fault_seq(); endtask
     task run_seq();
         ccl_smoke_seq recover = ccl_smoke_seq::type_id::create("recover");
+        // REQ-CL-004/005: launch fields are scrambled right after every launch
+        scramble_fields = !$test$plusargs("CCL_NO_SCRAMBLE");
         run_fault_seq();
+        scramble_fields = 1'b0;
         `uvm_info("CCL_RECOVERY", "fault phase done; smoke pass on every engine", UVM_LOW)
         recover.start(env.agent.sqr);
     endtask
@@ -324,6 +327,66 @@ class ccl_sfu_wd_sweep_test extends ccl_fault_test_base;
     function new(string name, uvm_component parent); super.new(name, parent); endfunction
     task run_fault_seq();
         ccl_sfu_wd_sweep_seq s = ccl_sfu_wd_sweep_seq::type_id::create("sfu_wd_sweep");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP27: SFU INT8-output modes and their illegal combinations, then smoke.
+class ccl_sfu_mode_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_sfu_mode_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_sfu_mode_seq s = ccl_sfu_mode_seq::type_id::create("sfu_mode");
+        int unsigned n;
+        if ($value$plusargs("CCL_LAUNCHES=%d", n)) s.mode_launches = n;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP28: Abort x Watchdog same-cycle priority sweep, then smoke.
+class ccl_prio_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_prio_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_prio_sweep_seq s = ccl_prio_sweep_seq::type_id::create("prio");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP29: SPEC boundary cases (FP odd tail, KV address overflow, Conv width,
+// Matrix 4-byte dst), then smoke.
+class ccl_boundary2_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_boundary2_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_boundary2_seq s = ccl_boundary2_seq::type_id::create("boundary2");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP30: same-cycle done of every engine pair (REQ-PC-005), then smoke.
+class ccl_same_done_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_same_done_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_same_done_seq s = ccl_same_done_seq::type_id::create("same_done");
+        bit sg = ccl_mem_pkg::single_grant;
+        // independent SPAD ports: no arbitration coupling between the pair,
+        // so each command keeps its stand-alone duration
+        ccl_mem_pkg::single_grant = 1'b0;
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        s.start(env.agent.sqr);
+        ccl_mem_pkg::single_grant = sg;
+    endtask
+endclass
+
+// TP32: abort and watchdog in every cycle of a fixed command, every engine.
+class ccl_err_sweep_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_err_sweep_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_err_sweep_seq s = ccl_err_sweep_seq::type_id::create("err_sweep");
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
         s.start(env.agent.sqr);
     endtask
 endclass

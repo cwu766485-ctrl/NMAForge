@@ -152,6 +152,59 @@ module tb_ccl_top;
         .spad_line_raw_error(line_raw)
     );
 
+    // SPEC v1.4 4.2.2 same-cycle exception priority (white-box). For each
+    // engine, the first cycle of a task in which core_abort or the engine's
+    // own watchdog condition is true decides the outcome; when both are true
+    // in that cycle, the completion code must follow the frozen priority:
+    // Abort > Watchdog for Scalar, CNM, Matrix, SFU and Mixed FP (no pending
+    // SPAD error in these runs), Watchdog > Abort for Conv and KV.
+    logic [6:0] wd_now;
+    logic cnm_wd;
+    if (`CCL_ENABLE_CNM != 0) begin : g_cnm_wd
+        assign cnm_wd = dut.g_cnm.banked_core_u.busy && (dut.g_cnm.banked_core_u.watchdog_limit_r != 0) &&
+                        (dut.g_cnm.banked_core_u.cycle_count >= dut.g_cnm.banked_core_u.watchdog_limit_r);
+    end else begin : g_no_cnm_wd
+        assign cnm_wd = 1'b0;
+    end
+    always_comb begin
+        wd_now[0] = dut.core_u.watchdog_expired;
+        wd_now[1] = dut.mixed_precision_dot_core_u.watchdog_expired;
+        wd_now[2] = cnm_wd;
+        wd_now[3] = dut.tensor_matrix_u.watchdog_expired;
+        wd_now[4] = dut.tensor_sfu_u.watchdog_expired || dut.tensor_sfu_u.stream_u.watchdog_expired;
+        wd_now[5] = dut.conv_linebuffer_u.busy && (dut.conv_linebuffer_u.watchdog_r != 0) &&
+                    (dut.conv_linebuffer_u.cycle_count >= dut.conv_linebuffer_u.watchdog_r);
+        wd_now[6] = dut.kv_cache_u.watchdog_expired;
+    end
+    bit [6:0] ev_seen, coinc;
+    int unsigned prio_coincidences[7], prio_errors;
+    always @(posedge aclk) begin
+        for (int e = 0; e < 7; e++) begin
+            if (lif.engine_done[e] && coinc[e]) begin
+                automatic bit [3:0] got = lif.engine_error_code[e*4 +: 4];
+                automatic bit [3:0] want = (e == 5 || e == 6) ? 4'd4 : 4'd3;
+                prio_coincidences[e]++;
+                if (!lif.engine_error[e] || got != want) begin
+                    prio_errors++;
+                    uvm_pkg::uvm_report_error("CCL_PRIO", $sformatf(
+                        "engine %0d: abort and watchdog in the same first cycle, completed error=%0b code=%0d, SPEC priority wants %0d",
+                        e, lif.engine_error[e], got, want));
+                end
+            end
+            if (!lif.engine_busy[e] || lif.engine_done[e]) begin
+                ev_seen[e] <= 1'b0; coinc[e] <= lif.engine_done[e] ? 1'b0 : coinc[e];
+            end else if (!ev_seen[e] && (lif.core_abort || wd_now[e])) begin
+                ev_seen[e] <= 1'b1;
+                coinc[e] <= lif.core_abort && wd_now[e];
+            end
+        end
+    end
+    final begin
+        $display("CCL_PRIO_SUMMARY coincidences scalar=%0d fp=%0d cnm=%0d matrix=%0d sfu=%0d conv=%0d kv=%0d errors=%0d",
+                 prio_coincidences[0], prio_coincidences[1], prio_coincidences[2], prio_coincidences[3],
+                 prio_coincidences[4], prio_coincidences[5], prio_coincidences[6], prio_errors);
+    end
+
     initial begin
         uvm_config_db#(virtual ccl_launch_if)::set(null, "*", "lif", lif);
         run_test();

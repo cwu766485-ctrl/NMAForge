@@ -28,6 +28,11 @@ for s in $seeds; do run ccl_sfu_legacy_test "$s"; done
 for s in $seeds; do run ccl_kv_append_test "$s"; done
 for s in $seeds; do run ccl_fp_special_test "$s"; done
 run ccl_sfu_wd_sweep_test 1
+for s in $seeds; do run ccl_sfu_mode_test "$s"; done
+run ccl_prio_test 1
+for s in $seeds; do run ccl_boundary2_test "$s"; done
+for s in $seeds; do run ccl_same_done_test "$s"; done
+for s in 1 2; do run ccl_err_sweep_test "$s"; done
 run ccl_boundary_test 1
 run ccl_config_test 1
 urg -full64 -dir "$out/simv.vdb" "${dbs[@]}" -dbname "$out/merged.vdb" -report "$out/urg" -format text > "$out/urg.log" 2>&1 || echo "urg failed, see $out/urg.log"
@@ -36,7 +41,7 @@ extra=0
 for cfg in "0 1" "1 0"; do
     set -- $cfg
     make --no-print-directory compile ENABLE_CNM=$1 ENABLE_MATRIX_B_CACHE=$2 > "$top/compile_cnm$1_bc$2.log" 2>&1
-    for t in ccl_smoke_test ccl_random_test ccl_opcode_test ccl_mixed_test ccl_config_test; do
+    for t in ccl_smoke_test ccl_random_test ccl_opcode_test ccl_mixed_test ccl_config_test ccl_boundary2_test ccl_same_done_test; do
         if ! make --no-print-directory run TEST=$t SEED=1 ENABLE_CNM=$1 ENABLE_MATRIX_B_CACHE=$2 \
             RUN_DIR="$top/cnm$1_bc$2_$t"; then
             echo "CCL_RUN_FAIL $t cnm$1_bc$2"; fail=$((fail + 1))

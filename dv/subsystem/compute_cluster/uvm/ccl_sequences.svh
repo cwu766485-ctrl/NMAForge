@@ -13,6 +13,7 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     fault_e      fault_next = F_NONE;   // fault armed on the next prep_launch/finish_launch
     fault_e      launch_fault_pending = F_NONE;
     int          parity_skip_max = -1;  // >=0: cap the reads skipped before a parity fault
+    int unsigned out_bytes_hint = 0;    // >0: exact output size; F_PROT_WR may then fault mid-output
     int          acc_fill = 0;          // >0: prep_launch fills dst with old C values (GEMM accumulate); 2 = full range
     function new(string name = "ccl_base_seq"); super.new(name); endfunction
 
@@ -206,6 +207,11 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             F_PROT_RD, F_PROT_WR: begin
                 ccl_mem_pkg::eprot_lo[e] = win(e, (f == F_PROT_RD) ? 0 : 3);
                 ccl_mem_pkg::eprot_hi[e] = ccl_mem_pkg::eprot_lo[e] + 32'h4000;
+                // SPEC 4.2.3 prefix: fault a 16-byte block inside the output
+                if (f == F_PROT_WR && out_bytes_hint >= 32 && $urandom_range(1, 0)) begin
+                    ccl_mem_pkg::eprot_lo[e] = it.dst + 16 * $urandom_range(out_bytes_hint / 16 - 1, 1);
+                    ccl_mem_pkg::eprot_hi[e] = ccl_mem_pkg::eprot_lo[e] + 16;
+                end
                 ccl_mem_pkg::eprot_en[e] = 1'b1;
                 expect_error[e] = fault_code(e, 1'b0);
             end
@@ -223,6 +229,7 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             default: ;
         endcase
         launch_fault_pending = f;
+        out_bytes_hint = 0;
         launch(it);
         watchdog_next = saved_wd;
     endtask
@@ -467,6 +474,7 @@ class ccl_opcode_seq extends ccl_base_seq;
                 len = edge_v ? (($urandom_range(1, 0)) ? 1 : 256) : $urandom_range(64, 1);
                 it.length = len; it.k = len;
                 if (op == 8'h39) it.aux0 = $urandom_range(len - 1, 0);
+                out_bytes_hint = 4 * len;
                 prep_launch(it, e, 4*len, 0, 0, 4*len, 1, -2048, 2047);
             end
             8'h33, 8'h38: begin  // RMSNorm / LayerNorm, gamma at src1, beta at bias
@@ -478,7 +486,9 @@ class ccl_opcode_seq extends ccl_base_seq;
             end
             8'h34: begin  // residual add, saturating
                 len = $urandom_range(64, 1);
-                it.length = len; it.k = len; it.shift = 0;
+                // SFU contract: y = sat32((x + y) >>> shift)
+                it.length = len; it.k = len; it.shift = 5'($urandom_range(edge_v ? 31 : 4, 0));
+                out_bytes_hint = 4 * len;
                 if (edge_v) prep_launch(it, e, 4*len, 4*len, 0, 4*len, 1,
                                         32'h4000_0000, 32'h7fff_ffff, 32'h4000_0000, 32'h7fff_ffff);
                 else prep_launch(it, e, 4*len, 4*len, 0, 4*len, 1, -100000, 100000, -100000, 100000);
@@ -487,6 +497,7 @@ class ccl_opcode_seq extends ccl_base_seq;
                 len = $urandom_range(64, 1);
                 it.length = len; it.k = len; it.flags = 8'd0;
                 it.shift = 5'($urandom_range(edge_v ? 31 : 8, 0));
+                out_bytes_hint = 4 * len;
                 prep_launch(it, e, 4*len, 0, 0, 4*len, 1, edge_v ? -2147483647 : -40000,
                             edge_v ? 2147483647 : 40000);
             end
@@ -527,6 +538,7 @@ class ccl_opcode_seq extends ccl_base_seq;
             8'h35, 8'h37: begin  // GELU / SiLU Q8.8
                 len = edge_v ? (($urandom_range(1, 0)) ? 1 : 512) : 4 * $urandom_range(64, 1);
                 it.length = len; it.k = len; it.shift = 0;
+                out_bytes_hint = 4 * len;
                 prep_launch(it, e, 4*len, 0, 0, 4*len, 1, edge_v ? -32768 : -512, edge_v ? 32767 : 511);
             end
             8'h16: begin  // conv3x3 line buffer
@@ -1062,5 +1074,394 @@ class ccl_sfu_wd_sweep_seq extends ccl_base_seq;
         sweep(8'h39, 3, 1'b0, 32'd1);        // causal softmax, query index 1
         sweep(8'h34, 2, 1'b0, 32'd0);        // residual (two sources)
         ccl_mem_pkg::ready_pct = rp; ccl_mem_pkg::lat_min = lmin; ccl_mem_pkg::lat_max = lmax;
+    endtask
+endclass
+
+// TP27: SFU INT8-output modes (SPEC section 4, Round 35). REQUANT 0x36 with
+// linear packing (flags[4], including partial last words), Matrix-A tile
+// packing (flags[5]) and round-to-nearest (flags[7]); GELU 0x35 with the
+// programmable LUT (flags[7]) and the same packings; shifts 0..31. One launch
+// in four is an illegal combination the SPEC requires to fail with
+// ERR_CONFIG: tile without pack, tile shape/length mismatch, pack on 0x35
+// without the LUT bit, a misaligned or destination-overlapping LUT, and a
+// flags[7] destination that partly overlaps src0. The fault mix of TP17 is
+// applied to the legal launches.
+class ccl_sfu_mode_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_sfu_mode_seq)
+    int unsigned mode_launches = 120;
+    function new(string name = "ccl_sfu_mode_seq"); super.new(name); endfunction
+
+    task mode_launch();
+        int e = 4;
+        bit [7:0] op = $urandom_range(1, 0) ? 8'h36 : 8'h35;
+        ccl_launch_item it = new_item(op, e);
+        bit bad = ($urandom_range(3, 0) == 0);
+        bit lut = (op == 8'h35) || $urandom_range(1, 0);   // flags[7]
+        bit pack = $urandom_range(1, 0);
+        bit tile = pack && ($urandom_range(2, 0) == 0);
+        int unsigned m = 4 * $urandom_range(4, 1), n = 4 * $urandom_range(4, 1);
+        int unsigned len = tile ? m * n : (($urandom_range(3, 0) == 0) ? $urandom_range(4, 1) : $urandom_range(64, 1));
+        wait_engine_idle(e);
+        it.length = len; it.k = len; it.m = m; it.n = n;
+        it.shift = 5'(($urandom_range(3, 0) == 0) ? $urandom_range(31, 0) : $urandom_range(12, 0));
+        it.flags = {lut, 1'b0, tile, pack, 4'd0};
+        if (bad) begin
+            case ($urandom_range(5, 0))
+                0: begin it.flags[5] = 1'b1; it.flags[4] = 1'b0; end            // tile without pack
+                1: begin it.flags[5:4] = 2'b11; it.m = m; it.n = n;             // tile length mismatch
+                         it.length = m * n + 4; it.k = it.length; end
+                2: begin it.flags[5:4] = 2'b11; it.n = 6; it.length = it.m * 6; it.k = it.length; end
+                3: begin op = 8'h35; it.op = op; it.flags[7] = 1'b0; it.flags[4] = 1'b1; end  // pack without LUT
+                4: begin it.flags[7] = 1'b1;                                     // dst partly over src0
+                         it.dst = it.src0 + 4 * $urandom_range(it.length > 1 ? it.length - 1 : 1, 1); end
+                default: begin op = 8'h35; it.op = op; it.flags[7] = 1'b1;       // LUT over dst
+                         it.src1 = it.dst + 4 * $urandom_range(3, 0); end
+            endcase
+            len = it.length;
+        end
+        fill_word(it.src0, len, -40000, 40000);
+        if (it.op == 8'h35 && it.flags[7]) fill_int8(it.src1, 256, -128, 127);
+        if (!(bad && it.dst < it.src0 + 4 * len && it.dst >= it.src0)) clear_dst(it.dst, 4 * len);
+        if (bad) begin
+            launch_fault_pending = F_CONFIG;
+            launch(it);
+        end else
+            finish_launch(it, e);
+    endtask
+
+    task body();
+        concurrent = 1'b1;
+        repeat (mode_launches) begin
+            fault_next = ($urandom_range(4, 0) == 0) ? pick_fault() : F_NONE;
+            mode_launch();
+        end
+        wait_all_idle();
+    endtask
+endclass
+
+// TP28: same-cycle Abort x Watchdog priority (SPEC v1.4 4.2.2). Every engine
+// runs a fixed command with watchdog limits W in {6, 11, 20} and an abort
+// pulse swept over W-6..W+6 cycles after launch, so that for some launches
+// the abort lands in the cycle the watchdog expires. The scoreboard accepts
+// either code (aborted launch with a forced watchdog); the tb-level monitor
+// checks the coincident launches against the frozen priority.
+class ccl_prio_sweep_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_prio_sweep_seq)
+    function new(string name = "ccl_prio_sweep_seq"); super.new(name); endfunction
+    task body();
+        int ws[3] = '{6, 11, 20};
+        concurrent = 1'b0;
+        for (int e = 0; e < 7; e++) begin
+            if (e == 2 && !CNM_PRESENT) continue;
+            foreach (ws[i]) for (int a = ws[i] - 6; a <= ws[i] + 6; a++) begin
+                wait_engine_idle(e);
+                watchdog_next = ws[i];
+                abort_after_next = (a < 1) ? 1 : a;
+                expect_error[e] = ERR_WATCHDOG;
+                launch_fault_pending = F_WATCHDOG;
+                run_engine_fixed(e);
+                watchdog_next = 0;
+                wait_engine_idle(e);
+            end
+        end
+    endtask
+endclass
+
+// TP29: SPEC boundary cases not reached by random stimulus.
+//  - Mixed FP odd length (REQ-CL-026): the unused upper half of the last
+//    word holds NaN in both operands; it must not take part.
+//  - KV address arithmetic (REQ-CL-025, SPEC v1.7): token/head products,
+//    their sum, or the last word address past 2^32 must fail with ERR_CONFIG
+//    before any SPAD request; an address that does not overflow but lies past
+//    the SPAD must fail with ERR_SPAD.
+//  - Conv width (REQ-CL-024): 128 is legal, 129 is ERR_CONFIG.
+//  - Matrix output line contract (v1.5): a 4-byte but not 16-byte aligned
+//    dst uses the 32-bit write fallback; with the accumulate bit the same dst
+//    is ERR_CONFIG.
+class ccl_boundary2_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_boundary2_seq)
+    function new(string name = "ccl_boundary2_seq"); super.new(name); endfunction
+
+    task fp_odd(bit fp16);
+        ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, 1);
+        int unsigned len = 2 * $urandom_range(16, 0) + 1;
+        bit [15:0] nan = fp16 ? 16'h7e00 : 16'h7fc0;
+        wait_engine_idle(1);
+        fill_half(it.src0, (len + 1) / 2, fp16); fill_half(it.src1, (len + 1) / 2, fp16);
+        for (int s = 0; s < 2; s++) begin
+            bit [31:0] a = (s ? it.src1 : it.src0) + 4 * (len / 2);
+            ccl_mem_pkg::write_word(a, {nan, ccl_mem_pkg::read_word(a) & 32'h0000_ffff});
+        end
+        clear_dst(it.dst, 64);
+        it.length = len; it.k = len; it.m = 1; it.n = 1;
+        launch(it);
+        wait_engine_idle(1);
+    endtask
+
+    task kv_bad(bit [7:0] op, int kind);
+        ccl_launch_item it = new_item(op, 6);
+        wait_engine_idle(6);
+        it.length = 8; it.k = 8; it.src1 = 0;
+        it.src0_stride = 32'd16; it.src1_stride = 32'd64; it.aux0 = {16'd1, 16'd1};
+        fill_word(win(6, 0), 2048); clear_dst(win(6, 3), 64);
+        case (kind)
+            0: begin it.aux0 = {16'd0, 16'hffff}; it.src0_stride = 32'h0002_0000; end  // token product > 2^32
+            1: begin it.aux0 = {16'hffff, 16'd0}; it.src1_stride = 32'h0002_0000; end  // head product > 2^32
+            2: begin it.aux0 = {16'h8000, 16'h8000};                                  // sum > 2^32
+                     it.src0_stride = 32'h0001_0000; it.src1_stride = 32'h0001_0000; end
+            3: begin if (op == 8'h43) it.dst = 32'hffff_fff0; else it.src0 = 32'hffff_fff0; // last word past 2^32
+                     it.aux0 = 0; end
+            default: it.aux0 = {16'd0, 16'h4000};   // offset 1 MiB: no overflow, past the SPAD
+        endcase
+        if (kind < 4) begin
+            expect_error[6] = ERR_CONFIG; launch_fault_pending = F_CONFIG;
+        end else begin
+            expect_error[6] = ERR_SPAD; launch_fault_pending = (op == 8'h43) ? F_PROT_WR : F_PROT_RD;
+        end
+        launch(it);
+        wait_engine_idle(6);
+    endtask
+
+    task conv_width(int unsigned w);
+        ccl_launch_item it = new_item(8'h16, 5);
+        wait_engine_idle(5);
+        it.m = 3; it.n = w; it.length = 9; it.k = 9;
+        fill_int8(it.src0, 4 * 3 * w); fill_int8(it.src1, 64); clear_dst(it.dst, 4 * w);
+        if (w > 128) begin expect_error[5] = ERR_CONFIG; launch_fault_pending = F_CONFIG; end
+        launch(it);
+        wait_engine_idle(5);
+    endtask
+
+    task matrix_dst4(bit acc);
+        ccl_launch_item it = new_item(8'h30, 3);
+        wait_engine_idle(3);
+        it.m = 16; it.n = 16; it.k = 4; it.length = 4; it.bias_enable = $urandom_range(1, 0);
+        it.dst = it.dst + 4 * $urandom_range(3, 1);
+        it.flags[7] = acc;
+        fill_int8(it.src0, 'h400); fill_int8(it.src1, 'h400); fill_word(it.bias_base, 16);
+        fill_word(it.dst, 16 * 16, -1000, 1000);
+        launch(it);
+        wait_engine_idle(3);
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        repeat (6) begin fp_odd(1'b1); fp_odd(1'b0); end
+        for (int k = 0; k < 5; k++) begin kv_bad(8'h43, k); kv_bad(8'h44, k); end
+        conv_width(128); conv_width(129); conv_width(3);
+        repeat (3) begin matrix_dst4(1'b0); matrix_dst4(1'b1); end
+    endtask
+endclass
+
+// TP30 (REQ-PC-005): two engines done in the same cycle, for every engine
+// pair. Each engine's launch-to-done time is measured alone first; the longer
+// command of a pair is launched first and the second follows after the
+// difference, swept by -4..+4 cycles until both done pulses coincide. The
+// scoreboard checks both results against the golden model as usual.
+class ccl_same_done_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_same_done_seq)
+    function new(string name = "ccl_same_done_seq"); super.new(name); endfunction
+    int L[7];
+    int unsigned base_seed;
+    // the same operands every time, so each command takes the same cycles
+    task run_same(int e);
+        process::self().srandom(base_seed + e);
+        run_engine_fixed(e);
+    endtask
+    int unsigned coincident = 0, pairs = 0;
+
+    task measure(int e);
+        int n = 0;
+        wait_engine_idle(e);
+        run_same(e);
+        while (vif.engine_done[e] !== 1'b1) begin @(posedge vif.aclk); n++; end
+        L[e] = n;
+    endtask
+
+    // N engines: the longest starts first, every other engine i starts d[i]
+    // cycles later; each try moves d[i] by its done time minus the first's.
+    // The launches go through the sequencer one by one.
+    task automatic align(int q[$], output bit hit);
+        int f = q[0], d[7], o[$];
+        hit = 0;
+        foreach (q[i]) if (L[q[i]] > L[f]) f = q[i];
+        foreach (q[i]) if (q[i] != f) begin o.push_back(q[i]); d[q[i]] = L[f] - L[q[i]]; end
+        for (int tr = 0; tr < 16 && !hit; tr++) begin
+            int td[7];
+            foreach (q[i]) begin wait_engine_idle(q[i]); td[q[i]] = -1; end
+            fork
+                begin
+                    run_same(f);
+                    foreach (o[i]) begin
+                        automatic int e = o[i];
+                        fork begin repeat ((d[e] > 0) ? d[e] : 0) @(posedge vif.aclk); run_same(e); end join_none
+                    end
+                    wait fork;
+                end
+                begin
+                    int tc = 0, left = q.size();
+                    while (left != 0) begin
+                        @(posedge vif.aclk); tc++;
+                        foreach (q[i]) if (td[q[i]] < 0 && vif.engine_done[q[i]] === 1'b1) begin
+                            td[q[i]] = tc; left--;
+                        end
+                    end
+                end
+            join
+            hit = 1;
+            foreach (o[i]) begin
+                if (td[o[i]] != td[f]) hit = 0;
+                d[o[i]] += td[f] - td[o[i]];
+            end
+            foreach (q[i]) wait_engine_idle(q[i]);
+        end
+    endtask
+
+    task body();
+        concurrent = 1'b1;
+        base_seed = $urandom;
+        for (int e = 0; e < 7; e++) if (e != 2 || CNM_PRESENT) begin
+            measure(e); measure(e);   // second run: same operand sizes, steady state
+        end
+        for (int a = 0; a < 7; a++) for (int b = a + 1; b < 7; b++) begin
+            int f, s; bit hit = 0;
+            if ((a == 2 || b == 2) && !CNM_PRESENT) continue;
+            if (L[a] >= L[b]) begin f = a; s = b; end else begin f = b; s = a; end
+            pairs++;
+            // adaptive offset: d is the start of s relative to f (negative:
+            // s first); each try moves d by the observed done difference
+            begin
+                int d = L[f] - L[s];
+                for (int tr = 0; tr < 12 && !hit; tr++) begin
+                    int diff = 0;
+                    int x = (tr >= 6) ? (tr % 2 ? 1 : -1) : 0;  // late tries: nudge by one
+                    wait_engine_idle(f); wait_engine_idle(s);
+                    fork
+                        begin
+                            if (d + x >= 0) begin
+                                run_same(f); repeat (d + x) @(posedge vif.aclk); run_same(s);
+                            end else begin
+                                run_same(s); repeat (-(d + x)) @(posedge vif.aclk); run_same(f);
+                            end
+                        end
+                        begin
+                            int tf = -1, ts = -1, tc = 0;
+                            while (tf < 0 || ts < 0) begin
+                                @(posedge vif.aclk); tc++;
+                                if (tf < 0 && vif.engine_done[f] === 1'b1) tf = tc;
+                                if (ts < 0 && vif.engine_done[s] === 1'b1) ts = tc;
+                            end
+                            diff = tf - ts;
+                        end
+                    join
+                    hit = (diff == 0);
+                    `uvm_info("CCL_SAME_DONE", $sformatf("pair %0d/%0d d=%0d done_f-done_s=%0d",
+                              f, s, d + x, diff), UVM_HIGH)
+                    d = d + x + diff;
+                    wait_engine_idle(f); wait_engine_idle(s);
+                end
+            end
+            coincident += hit;
+            `uvm_info("CCL_SAME_DONE", $sformatf("pair %0d/%0d L=%0d/%0d same_cycle=%0b",
+                      f, s, L[f], L[s], hit), UVM_LOW)
+        end
+        `uvm_info("CCL_SAME_DONE", $sformatf("coincident=%0d/%0d", coincident, pairs), UVM_LOW)
+        // three engines done in the same cycle
+        begin
+            int trip[5][3] = '{'{0, 1, 3}, '{3, 4, 6}, '{1, 5, 6}, '{0, 4, 5}, '{2, 3, 6}};
+            int unsigned th = 0, tn = 0;
+            foreach (trip[k]) begin
+                int q[$] = {trip[k][0], trip[k][1], trip[k][2]};
+                if (!CNM_PRESENT && (q[0] == 2 || q[1] == 2 || q[2] == 2)) continue;
+                tn++;
+                begin bit h; align(q, h); th += h; end
+            end
+            `uvm_info("CCL_SAME_DONE", $sformatf("triple coincident=%0d/%0d", th, tn), UVM_LOW)
+        end
+        concurrent = 1'b0;
+    endtask
+endclass
+
+// TP32: abort and watchdog in every cycle of a command, for every engine.
+// Each engine runs one fixed command with the same operands every time
+// (ccl_same_done_seq::run_same); after measuring its length L, the abort is
+// placed at 1..L-1 cycles after launch and, in a second pass, the watchdog
+// limit is set to 1..L-1. Every state the command passes through thus sees
+// both terminations, which makes the state -> ERROR arcs deterministic
+// instead of depending on random timing.
+class ccl_err_sweep_seq extends ccl_same_done_seq;
+    `uvm_object_utils(ccl_err_sweep_seq)
+    int unsigned step = 1;
+    function new(string name = "ccl_err_sweep_seq"); super.new(name); endfunction
+    int variant = 0;
+    // variant 1 reaches states the default commands skip: the scalar bias
+    // read, Matrix A prefetch over several K groups, the SFU stream LayerNorm
+    // square root
+    task run_v(int e);
+        process::self().srandom(base_seed + 16 * variant + e);
+        if (variant == 0) run_engine_fixed(e);
+        else case (e)
+            0: begin
+                ccl_launch_item it = new_item(8'h11, 0);
+                it.m = 4; it.k = 4; it.length = 4; it.bias_enable = 1'b1;
+                prep_launch(it, 0, 16, 64, 4, 16, 0, -8, 7);
+            end
+            3: matrix_gemm(16, 32, 8, 1, 2, 0);
+            default: begin
+                ccl_launch_item it = new_item(8'h38, 4);
+                it.length = 32; it.k = 32; it.aux0 = 4; it.bias_enable = 1'b1;
+                prep_launch(it, 4, 128, 128, 32, 128, 1, -1024, 1023, 0, 32767);
+            end
+        endcase
+    endtask
+    task measure_v(int e);
+        int n = 0;
+        concurrent = 1'b1;
+        wait_engine_idle(e);
+        run_v(e);
+        while (vif.engine_done[e] !== 1'b1) begin @(posedge vif.aclk); n++; end
+        L[e] = n;
+        concurrent = 1'b0;
+        wait_engine_idle(e);
+    endtask
+    task sweep(int e);
+        measure_v(e);
+        `uvm_info("CCL_ERR_SWEEP", $sformatf("engine %0d variant %0d: %0d cycles", e, variant, L[e]), UVM_LOW)
+        for (int a = 1; a < L[e]; a += step) begin
+            wait_engine_idle(e);
+            abort_after_next = a;
+            run_v(e);
+            wait_engine_idle(e);
+        end
+        for (int w = 1; w < L[e]; w += step) begin
+            wait_engine_idle(e);
+            watchdog_next = w;
+            expect_error[e] = ERR_WATCHDOG;
+            launch_fault_pending = F_WATCHDOG;
+            run_v(e);
+            watchdog_next = 0;
+            wait_engine_idle(e);
+        end
+    endtask
+    task body();
+        concurrent = 1'b0;
+        base_seed = $urandom;
+        void'($value$plusargs("CCL_SWEEP_STEP=%d", step));
+        // reproduce one launch: +CCL_SWEEP_REPRO=<engine>,<variant>,<abort cycle or 0>,<watchdog or 0>
+        begin
+            string r; int re, rv, ra, rw;
+            if ($value$plusargs("CCL_SWEEP_REPRO=%s", r) && $sscanf(r, "%d,%d,%d,%d", re, rv, ra, rw) == 4) begin
+                variant = rv; measure_v(re);
+                abort_after_next = ra;
+                if (rw != 0) begin watchdog_next = rw; expect_error[re] = ERR_WATCHDOG; launch_fault_pending = F_WATCHDOG; end
+                run_v(re); watchdog_next = 0;
+                wait_engine_idle(re);
+                return;
+            end
+        end
+        variant = 0;
+        for (int e = 0; e < 7; e++) if (e != 2 || CNM_PRESENT) sweep(e);
+        variant = 1;
+        sweep(0); sweep(3); sweep(4);
     endtask
 endclass
