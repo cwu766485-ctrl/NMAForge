@@ -1,5 +1,25 @@
 # Project update log
 
+## 400 MHz work unified on the research branch; r10 precheck — 2026-12-08
+
+- `chore/asic-layout` is merged into `research/nmaforge-v1.7.1-400mhz`
+  (5744ca98). The main worktree `NMAForge` now has this branch checked out;
+  run results and private bindings moved from `syn/out/`, `syn/private/` to
+  `asic/out/`, `asic/private/` (ignored). `NMAForge-400m` is left detached at
+  0fbfc425.
+- r10 precheck (DC not compiled): `NMA_OUT_ROOT=asic/out NMA_VT=MVT
+  NMA_DC_CORNER=SSM40 NMA_PERIOD_NS=2.2 asic/run.sh elab r10_precheck_elab`
+  on 5744ca98, DC V-2023.12-SP1: elaboration PASS, 0 errors, audit identical
+  to r9 (38 SRAM macros, 0 latches, 112,600 flops, 27,374 unresolved/empty).
+  `rtl_sha256` differs from r9 only because of one comment line in
+  `rtl/memory/ai_sram_1rw.v` (the path of the ASIC wrapper); with that line
+  restored the hash equals r9's 90edb5dd…, and the three `asic/syn/rtl/`
+  wrappers are byte-identical to the r9 versions.
+- Environment: license server UP (DC-Ultra, PrimeTime available, none in
+  use); 572 GB disk free; 14 GB memory available (DC used about 10 GB with
+  children in r9); 18 cores; no other DC/PT/VCS job running. PT derate
+  support is in `asic/sta/pt.tcl` (`NMA_PT_DERATE`).
+
 ## 400 MHz batch 2: synthesis (r9), probes and 250/400 MHz performance — 2026-12-07
 
 Pre-layout, ideal clock, TSMC 28nm HPC+ (7-track SVT+LVT), DC V-2023.12-SP1,
@@ -54,7 +74,7 @@ PT V-2023.12-SP2. Netlist from 0fbfc425 (`rtl_dirty=0`).
     are on 4×4 and 8×8 arrays with many output tiles (one `ST_MAC` drain
     cycle per tile). The 16×16 array runs 32×32×64 in 577 cycles (base 565):
     113.6 MAC/cycle, 90.9 GOPS at 400 MHz against 58.0 GOPS at 250 MHz.
-  - Commands: `syn/out/perf/bench2.sh <tag> <tree>` (top-smoke targets
+  - Commands: `asic/out/perf/bench2.sh <tag> <tree>` (was `syn/out/perf/` when run) (top-smoke targets
     `ai_comp`, `ai_cnm_compare`, `ai_fp_dot_dma_benchmark`, `ai_transformer`,
     `ai_h16_transformer_top`, `ai_representative_cnn`, `ai_digits_inference`;
     `uvm_compute_cluster_regress` seed 20261025; H64 targets with

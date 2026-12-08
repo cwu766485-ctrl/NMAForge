@@ -1,7 +1,8 @@
 # NMAForge execution frontier
 
-Status: 2026-12-07 night · `main` at 9c9c322d (V1.7.1, PR #15) · research branch
-`research/nmaforge-v1.7.1-400mhz` at 0fbfc425 · Configuration and results:
+Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
+`research/nmaforge-v1.7.1-400mhz` (RTL 0fbfc425), checked out in the main
+worktree `NMAForge` · Configuration and results:
 [product baseline](../../PRODUCT_BASELINE.md)
 
 ## Current baseline
@@ -35,7 +36,6 @@ Status: 2026-12-07 night · `main` at 9c9c322d (V1.7.1, PR #15) · research bran
 |---|---|---|---|
 | `feature/compute-cluster-uvm` | `NMAForge-ccuvm` | b8a8606e | Stand-alone UVM for `ai_accel_compute_cluster`, TP01–TP21 |
 | `fix/cluster-fault-drain-gemv-wide` | `NMAForge-fix` | 1a9c7e37 (WIP) | RTL fixes for F1 and F2 |
-| `chore/asic-layout` | `NMAForge-asic` | 7eefb93a | Moves the ASIC flow under `asic/` |
 
 ### Compute cluster UVM (`dv/subsystem/compute_cluster/`)
 
@@ -95,7 +95,11 @@ Status: 2026-12-07 night · `main` at 9c9c322d (V1.7.1, PR #15) · research bran
 ## 400 MHz research line (not for merge)
 
 `research/nmaforge-v1.7.1-400mhz` explores 2.5 ns. It is pushed for record
-only and is not merged into `main`.
+only and is not merged into `main`. It is the single branch for the 400 MHz
+work and is checked out in the main worktree (`NMAForge`). Since 2026-12-08
+it also carries the `asic/` layout (merge of `chore/asic-layout`, 5744ca98):
+the DC/PT flow is `asic/run.sh`, `asic/syn/`, `asic/sta/`; run results and
+private library bindings are in `asic/out/` and `asic/private/` (ignored).
 
 - **Before the RTL changes.** The netlist passed PT at 2.5 ns (SVT+LVT;
   DC at 2.3 ns) with little margin: ssg −40C WNS +0.045 ns. A PT probe at
@@ -117,7 +121,7 @@ only and is not merged into `main`.
   worst on 4×4/8×8 arrays); 16×16 runs 32×32×64 at 90.9 GOPS (400 MHz)
   against 58.0 GOPS (250 MHz). Data: `benchmark/v171_400mhz_perf_comparison.csv`
   and `benchmark/v171_400mhz_matrix_sweep_comparison.csv` on the research
-  branch (uncommitted); run logs in `syn/out/perf/{base250,base250_matrix,r400c}`.
+  branch (8358edd1); run logs in `asic/out/perf/{base250,base250_matrix,r400c}`.
 - **r9 result (`r9_top_2p5ns_margin`, 0fbfc425).** DC at 2.3 ns (SSM40,
   MVT, `-no_autoungroup`, DC V-2023.12-SP1) ran 18:39–21:35 (2.92 h,
   unmapped=0). Five-corner PT at 2.5 ns (PT V-2023.12-SP2, derate 1.0) ran
@@ -171,21 +175,15 @@ only and is not merged into `main`.
    - Fill in the TESTPLAN results and coverage.
    - Ask the owner before pushing.
 4. 400 MHz r10: DC at 2.2 ns, five-corner PT at 2.5 ns, then the ×1.1 derate
-   probe, all queued by `bash syn/out/start_r10.sh` (uses
-   `syn/out/queue_margin.sh`, which now runs the derate probe in
-   `<run>_derate11`; checked with a one-corner run on r9). About 3.5 h.
-   If ssg −40C still fails under derate, do an RTL batch only for the
+   probe, all queued by `bash asic/out/start_r10.sh` (private helper; uses
+   `asic/out/queue_margin.sh`, which runs the derate probe in
+   `<run>_derate11`). About 3.5 h. Precheck on 2026-12-08: see the update
+   log. If ssg −40C still fails under derate, do an RTL batch only for the
    remaining paths, starting with the command processor (max_fanout 46/32).
-   Commit the r9/performance update-log entry and the two CSVs on the
-   research branch (owner approval before pushing).
-5. `chore/asic-layout` (bcde3865): DC elaboration from the new paths passes
-   (`asic/out/layout_elab_check`, 0 errors) with the same audit as
-   `r8_top_4ns_margin` (38 macros, 0 latches, 107,689 flops). Remaining:
-   - Push and open a PR, after asking the owner.
-   - After the merge, move `syn/out` (3.9 GB) and `syn/private` in this
-     worktree under `asic/`, then point `NMA_OUT_ROOT` in the queue scripts
-     there.
-   - Then revert the uncommitted frontier edits in the main worktree.
+5. `asic/` layout is on the research branch. To bring it to `main`, open a PR
+   from `chore/asic-layout` (bcde3865) when the owner wants it; its elaboration
+   check (`asic/out/layout_elab_check` in `NMAForge-asic`) matches
+   `r8_top_4ns_margin` (38 macros, 0 latches, 107,689 flops).
 6. Bring the FP16 subnormal fix in `ai_accel_reference_model.svh` to `main` as
    a separate small PR. `main` has the same model bug; the RTL is correct.
    This needs owner approval.
