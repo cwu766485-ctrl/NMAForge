@@ -49,6 +49,9 @@ module ai_kv_cache_engine(
   reg [15:0] length_r, index_r;
   reg [31:0] data_r, source_word_r;
   reg [15:0] token_index_r, scatter_capacity_r;
+  // Append mode latched at start: the launch fields are only valid in the
+  // start cycle, and another engine's launch may change them mid-command.
+  reg qk_mode_r;
   reg [4:0] scatter_byte_shift_r;
   wire valid_operation = (op_mode == OP_KV_WRITE) || (op_mode == OP_KV_READ);
   wire starts_kv_write = (op_mode == OP_KV_WRITE);
@@ -167,7 +170,7 @@ module ai_kv_cache_engine(
     else if(state_r==ST_WRITE) begin spad_valid=1; spad_write=1; spad_addr=write_addr; end
     else if(state_r==ST_SCATTER_SRC_REQ) begin
       spad_valid=1;
-      spad_addr=qk_compat_append ? qk_source_addr : scatter_source_addr;
+      spad_addr=qk_mode_r ? qk_source_addr : scatter_source_addr;
     end else if(state_r==ST_SCATTER_DST_REQ) begin
       spad_valid=1; spad_addr=scatter_cache_word_addr;
     end else if(state_r==ST_SCATTER_WRITE) begin
@@ -185,6 +188,7 @@ module ai_kv_cache_engine(
       write_r<=1'b0; src_r<=32'd0; dst_r<=32'd0; cache_offset_r<=32'd0;
       watchdog_r<=32'd0; length_r<=16'd0; data_r<=32'd0; source_word_r<=32'd0;
       token_index_r<=16'd0; scatter_capacity_r<=16'd0; scatter_byte_shift_r<=5'd0;
+      qk_mode_r<=1'b0;
     end
     else begin
       done<=0;
@@ -202,6 +206,7 @@ module ai_kv_cache_engine(
             cache_offset_r <= (matrix_b_append || qk_compat_append) ?
                               scatter_head_offset[31:0] : cache_offset_wide[31:0];
             token_index_r <= aux0[15:0];
+            qk_mode_r <= qk_compat_append;
             scatter_capacity_r <= matrix_b_append ? scatter_capacity_wide[15:0] :
                                   qk_compat_append ? qk_capacity_wide[15:0] : 16'd0;
             scatter_byte_shift_r <= {aux0[1:0],3'b000};
@@ -220,7 +225,7 @@ module ai_kv_cache_engine(
         ST_SCATTER_SRC_REQ: if(spad_ready) state_r<=ST_SCATTER_SRC_WAIT;
         ST_SCATTER_SRC_WAIT: if(spad_rsp_valid) begin
           source_word_r<=spad_rdata;
-          if(qk_compat_append) begin
+          if(qk_mode_r) begin
             data_r<=spad_rdata;
             state_r<=ST_QK_WRITE;
           end else state_r<=ST_SCATTER_DST_REQ;
