@@ -322,15 +322,19 @@ module ai_tensor_sfu_stream #(
     // read cannot overflow the response FIFO because outstanding+buffered
     // words never grow without a new read being accepted.
     reg req_hold_r, req_hold_write_r;
+    wire draining = (phase_r == P_DRAIN) || (phase_r == P_FINISH);
     wire want_read = busy && !error_pending_r && reads_remaining && read_credit &&
                      (phase_r != P_DRAIN) && (phase_r != P_FINISH);
     always @(*) begin
         spad_valid = 1'b0; spad_write = 1'b0; spad_addr = 32'd0; spad_wdata = 32'd0;
-        if (busy && !error_pending_r && req_hold_r) begin
+        // P_DRAIN/P_FINISH present no request: a held request is dropped
+        // after a fault or abort (SPEC fault-drop rule), so no read can be
+        // accepted while the drain counts the outstanding ones.
+        if (busy && !error_pending_r && req_hold_r && !draining) begin
             spad_valid = 1'b1; spad_write = req_hold_write_r;
             spad_addr = req_hold_write_r ? wr_addr_r : rd_addr;
             spad_wdata = req_hold_write_r ? wr_data_r : 32'd0;
-        end else if (busy && !error_pending_r && wr_valid_r) begin
+        end else if (busy && !error_pending_r && wr_valid_r && !draining) begin
             spad_valid = 1'b1; spad_write = 1'b1;
             spad_addr = wr_addr_r; spad_wdata = wr_data_r;
         end else if (want_read) begin

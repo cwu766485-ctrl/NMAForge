@@ -514,6 +514,13 @@ module ai_tensor_sfu_core #(
         end
     end
 
+    // Legacy FSM: one read can be in flight. A failed command retires only
+    // after it returned (SPEC: accepted reads drain before a failed task
+    // completes). Only reads the legacy FSM issued are counted.
+    reg  l_rd_pending_r;
+    wire l_rd_accept  = !s_busy && spad_valid && !spad_write && spad_ready;
+    wire l_rd_drained = !l_rd_accept && (!l_rd_pending_r || spad_rsp_valid);
+
     always @(*) begin
         spad_valid=1'b0; spad_write=1'b0; spad_addr=0; spad_wdata=output_word_r;
         if (s_busy) begin
@@ -566,9 +573,12 @@ module ai_tensor_sfu_core #(
             rp_words[0]<=0; rp_words[1]<=0; rp_words[2]<=0; rp_words[3]<=0;
             div_start_r<=0; sqrt_start_r<=0; div_dividend_r<=0; div_divisor_r<=0;
             l_busy<=0; l_done<=0; l_error<=0; l_error_code<=0; l_result<=0;
+            l_rd_pending_r<=1'b0;
             l_cycle_count<=0; l_element_count<=0;
         end else begin
             l_done<=0; div_start_r<=0; sqrt_start_r<=0;
+            if (l_rd_accept) l_rd_pending_r<=1'b1;
+            else if (spad_rsp_valid) l_rd_pending_r<=1'b0;
             if (state_r==ST_IDLE && start) l_cycle_count<=0;
             else if (l_busy) l_cycle_count<=l_cycle_count+1'b1;
 
@@ -1097,7 +1107,7 @@ module ai_tensor_sfu_core #(
                 end
 
                 ST_DONE: begin l_busy<=0; l_done<=1; l_error<=0; state_r<=ST_IDLE; end
-                ST_ERROR: begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
+                ST_ERROR: if (l_rd_drained) begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
                 default: state_r<=ST_IDLE;
             endcase
         end
