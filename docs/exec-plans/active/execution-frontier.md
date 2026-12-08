@@ -33,6 +33,12 @@ Do not touch `rtl/` or `asic/` in this worktree until r12 finishes.
   8d315f3c); parallel-UVM SPAD stall stimulus made deterministic; regressions
   PASS (`docs/project_update_log.md`). r11 is the final 400 MHz netlist.
 
+**Update 2026-12-09 05:05** — fixes F1–F5/F7 ported to this branch
+(db46a43f..ab25e730), F6/O1 in the SPEC (590967bd). r13 running
+(`asic/out/start_r13.sh`, DC about 3 h): do not touch `rtl/` or `asic/` here
+until it ends. Merge candidate for main: `integration/merge-20261209`
+(worktree `NMAForge-int`) = this branch + `feature/compute-cluster-uvm`.
+
 **Running jobs**
 
 - **r12** (final synthesis, commit 377c3dc5 = r11 + validator/SFU timing fixes,
