@@ -5,43 +5,26 @@ Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
 worktree `NMAForge` · Configuration and results:
 [product baseline](../../PRODUCT_BASELINE.md)
 
-## In flight now (resume here) — 2026-12-08 14:10
+## Latest state (resume here) — 2026-12-08 14:30
 
-**r10 is done** (13:52, `DONE margin r10_top_2p5ns_dc2p2`, e73bbc24, RTL
-hash equal to r9). PT at 2.5 ns, setup WNS (ns):
+No background jobs. r10 and the DMA/latency sweep are both done and recorded
+in `docs/project_update_log.md` (entry "400 MHz r10 synthesis and
+DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
 
-| Corner | ×1.0 | ×1.1 derate | r9 ×1.0 |
-|---|---:|---:|---:|
-| ssg −40C | +0.211 | **+0.030** | +0.163 |
-| ssg 125C | +0.278 | +0.148 | +0.234 |
-| tt 25C | +0.575 | +0.532 | +0.506 |
-| ffg −40C | +0.638 | +0.617 | +0.586 |
-| ffg 125C | +0.621 | +0.598 | +0.559 |
+- **r10** (e73bbc24, DC 2.2 ns / PT 2.5 ns): setup WNS ssg −40C +0.211 ns,
+  **+0.030 ns under the ×1.1 derate** (r9 failed it at −0.016). Area
+  1,739,387 µm², 98.8 mW vectorless, 13 small max_fanout violations in SFU.
+  Pre-layout, ideal clock.
+- **Sweep** (12/12 bit-exact): at a fixed 400 ns DDR latency, INT4 keeps
+  1.56–1.58× wall-clock speedup; INT8 with the RTL default burst 16 drops to
+  **1.26×**, burst 32 restores 1.57×. Table in the log entry and in
+  `asic/out/perf/dma_sweep/summary.md`.
+- **Proposed next step (waiting for owner):** set the ASIC burst to 32 beats
+  (`DMA_MAX_BURST_BEATS`), rerun the smoke/seeded regression and DMA UVM,
+  then re-synthesize (r11). Alternative: 8 outstanding reads (RTL change in
+  `ai_axi128_dma` and the AXI memory model).
 
-r10 passes the margin criterion (r9 under ×1.1: ssg −40C −0.016 ns on 2,945
-endpoints). Area 1,739,387 µm² (+0.37 %), 612,646 leaf cells, vectorless
-power 98.8 mW (r9 94.4), 13 max_fanout (worst −4, all `tensor_sfu_u`; r9 had 4,
-worst −14). DC at its own 2.2 ns target misses by −0.061 ns on 1,902 reg2reg
-endpoints (SFU 521, KV 239, Matrix 223): expected over-constraint, not a
-2.5 ns problem. Hold is negative at every corner (ideal clock, pre-layout).
-
-**DMA sweep, second attempt, running** (started about 14:05 as
-`bash asic/out/perf/dma_sweep.sh`, no wait). The first attempt failed at
-compile on all 12 points: the testbench references `g_cnm` unless
-`+define+AI_NO_CNM` is given with `ENABLE_CNM=0`. The script now passes it.
-A probe point (r400, burst 16, latency 160, INT4) passed bit-exact:
-1,178,721 cycles, matrix_busy 1,090,980, dma_only 87,068.
-   - Progress: `asic/out/perf/dma_sweep/sweep.log` (ends with `SWEEP_DONE`);
-     table: `asic/out/perf/dma_sweep/summary.md`. If lost, rerun the script.
-   - Details of the workload, trees and parameters: see commit 425144ee's
-     version of this section and the script header.
-
-**When the sweep finishes (owner request):** send the owner the r10 results
-and the sweep table together, record both in `docs/project_update_log.md`,
-update the 400 MHz section below, commit, and push only with owner approval.
-
-Branch state: fafc3dd3, a5c43e5e, 425144ee and later are local; `origin` is at
-e73bbc24.
+Branch state: commits after e73bbc24 are local only; push needs owner approval.
 
 ## Current baseline
 
