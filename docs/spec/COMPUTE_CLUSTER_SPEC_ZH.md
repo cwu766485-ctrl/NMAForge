@@ -111,10 +111,11 @@ Scalar   = core_start && 上述五个 Engine Select 都为 0
 | launch_aux0 | 32 | SFU epsilon/causal token、KV token/head 等 |
 | launch_src0_stride / launch_src1_stride / launch_dst_stride | 32 各 | Batch、KV 等地址步长，单位 byte |
 | launch_instance_count | 32 | Matrix Batch 实例数；集成顶层从 Batch × Head 产生 |
-| watchdog_limit | 32 | 超时阈值，按 Engine 实际逻辑解释 |
+| watchdog_limit | 32 | 超时阈值，0 表示关闭；含义见 REQ-CL-029 |
 
 **[REQ-CL-004]** 各 Engine 只使用其 Opcode 定义的有效字段；无关字段变化不能改变正在执行的任务。\
 **[REQ-CL-005]** 任务接受后，必需的地址/尺寸/格式等参数在该 Engine 内部正确锁存；运行中上游参数变化不得污染在途任务。\
+**[REQ-CL-029]** `watchdog_limit=W`（W≠0）时，Engine 在 busy 且 `cycle_count >= W` 的周期判 watchdog：任务最多有 W 个 busy 周期，在 `cycle_count == W` 那个周期完成的任务仍正常完成。最后写回阶段不检查 watchdog，已进入该阶段的任务正常完成：FP（`0x50/0x51`）的 `ST_WRITE` 为 3 个周期（等最后一个寄存后的乘积进入累加器，再写回），SFU stream 路径的 `P_FINISH` 为 1 个周期，所以这两类任务的正常完成最多可到 W+3、W+1 个 busy 周期；其他 Engine 没有这段尾部。\
 **[OPEN-CL-002]** 每个 Opcode 的合法 dimension/stride/对齐/零长度、输入输出地址别名和地址溢出须分别对照 Descriptor Validator 与引擎实现建立完整参数表，不能预设所有 Engine 使用同一限制。
 
 ### 2.3 普通 Compute → SPAD 接口

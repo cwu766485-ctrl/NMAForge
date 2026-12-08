@@ -47,6 +47,9 @@ without the bit. The sum matches `RESIDUAL_I32` (shift 0), so "GEMM to PART +
 RESIDUAL" becomes one descriptor with bit-identical results. `dst` (and the
 `0x31` batch `dst_stride`) must be 16-byte aligned; `flags[7]` stays reserved
 on `0x52`/`0x53`. Software keeps `dst` disjoint from A, B and bias.
+The completion `result` word is `R` of the last output word written (the
+value before accumulation), not the stored `C`; software that needs the sum
+reads it from `dst`.
 
 Opcode `0x50` (`BF16_DOT_ACC_FP32`) remains unchanged. A10 adds opcode `0x51`
 (`FP16_DOT_ACC_FP32`); both use the existing command lifecycle, scratchpad
