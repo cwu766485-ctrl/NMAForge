@@ -179,7 +179,8 @@ class ccl_scoreboard extends uvm_component;
             if (d.error && d.error_code == ERR_ABORT) abort_checked++;
             // the injected fault may have been detected before the abort
             else if (p.forced >= 0 && d.error && d.error_code == p.forced) inject_checked++;
-            else if (!d.error && d.edge_n <= p.abort_edge + 2) abort_raced++;
+            // an abort that lands in the final write-back is not seen (REQ-CL-029)
+            else if (!d.error && d.edge_n <= p.abort_edge + ((wd_tail(d.engine) > 2) ? wd_tail(d.engine) : 2)) abort_raced++;
             else if (p.abort_busy || d.error)
                 `uvm_error("CCL_ABORT", $sformatf("%s: after abort error=%0d code=%0d, expected ERR_ABORT",
                     p.it.convert2string(), d.error, d.error_code))
@@ -193,8 +194,8 @@ class ccl_scoreboard extends uvm_component;
             wd_beat_limit++;
             p.forced = -1;
         end
-        // O1: watchdog_limit is engine-defined (cluster SPEC). A limit W
-        // allows W busy cycles; the FP core's ST_WRITE (2 cycles) and the SFU
+        // O1 / REQ-CL-029: a limit W allows W busy cycles; the FP core's
+        // ST_WRITE (3 cycles with the 400 MHz registered product) and the SFU
         // stream's P_FINISH (1 cycle) do not check the watchdog at all. A
         // clean completion within that bound is checked against the golden
         // model; cycle_count itself is bounded by the bench clock (TP31).
@@ -279,9 +280,9 @@ class ccl_scoreboard extends uvm_component;
     // distance on the bench clock.
     int unsigned wd_engine_tail = 0;
     static function int wd_tail(int e);
-        return (e == 1) ? 2 : (e == 4) ? 1 : 0;
+        return (e == 1) ? 3 : (e == 4) ? 1 : 0;
     endfunction
-    int unsigned counter_checked = 0, counter_errors = 0, f6_result = 0;
+    int unsigned counter_checked = 0, counter_errors = 0;
     int unsigned rescnt[string];
     function void check_counters(pending_t p, ccl_done_item d);
         string what = "";
@@ -292,19 +293,8 @@ class ccl_scoreboard extends uvm_component;
             what = {what, $sformatf(" elements=%0d expected %0d", d.elements, p.exp.element_count)};
         if (d.cycles == 0 || longint'(d.cycles) > longint'(d.edge_n - p.launch_edge))
             what = {what, $sformatf(" cycles=%0d launch-to-done=%0d", d.cycles, d.edge_n - p.launch_edge)};
-        // F6 (open, owner decision): with the accumulate epilogue the Matrix
-        // core reports R (the pre-accumulate value) as the result word while
-        // it writes C_old + R; every other command reports the last word it
-        // wrote. SPEC does not define the accumulate result word. Counted and
-        // reported, not failed, until the SPEC is settled.
-        if (what != "" && (p.it.op == 8'h30 || p.it.op == 8'h31) && p.it.flags[7] &&
-            d.elements == p.exp.element_count && d.cycles != 0 &&
-            longint'(d.cycles) <= longint'(d.edge_n - p.launch_edge)) begin
-            f6_result++;
-            if (f6_result <= 3)
-                `uvm_warning("CCL_F6", $sformatf("%s:%s (accumulate result word, see F6)", p.it.convert2string(), what))
-            return;
-        end
+        // F6 is settled in the SPEC (accumulate result word = R before the
+        // epilogue); the golden model predicts it, so it is checked strictly.
         if (what != "") begin
             string k = $sformatf("0x%02h%s%s%s", p.it.op,
                 (d.result != p.exp.completion_result) ? " result" : "",
@@ -327,7 +317,7 @@ class ccl_scoreboard extends uvm_component;
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
         foreach (rescnt[k]) `uvm_info("CCL_COUNTER_SUMMARY", $sformatf("%s x%0d", k, rescnt[k]), UVM_LOW)
         `uvm_info("CCL_WD_SUMMARY", $sformatf("watchdog limit beaten: bench-clock=%0d engine-cycles=%0d", wd_beat_limit, wd_engine_tail), UVM_LOW)
-        `uvm_info("CCL_COUNTER_SUMMARY", $sformatf("checked=%0d errors=%0d f6_accumulate_result=%0d", counter_checked, counter_errors, f6_result), UVM_LOW)
+        `uvm_info("CCL_COUNTER_SUMMARY", $sformatf("checked=%0d errors=%0d", counter_checked, counter_errors), UVM_LOW)
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(
             "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d config=%0d wd_beat_limit=%0d prefix=%0d/%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",

@@ -591,6 +591,9 @@ class ai_golden_model_registry extends uvm_object;
                     if (fused_out) begin
                         q_bytes[r * n_size + c] = matrix_requant_i8($signed(res_w), req_shift);
                     end else begin
+                        // SPEC: the completion result word is R of the last
+                        // word, before the accumulate epilogue (F6).
+                        bit [31:0] r_w = res_w;
                         if (flags[7]) begin
                             bit [31:0] old_w;
                             longint signed sum;
@@ -603,7 +606,7 @@ class ai_golden_model_registry extends uvm_object;
                         end
                         wr = '{addr: d_base + (r * n_size + c) * 4, data: res_w, strb: 4'hF};
                         exp.expected_writes.push_back(wr);
-                        exp.completion_result = res_w;
+                        exp.completion_result = r_w;
                     end
                 end
             end

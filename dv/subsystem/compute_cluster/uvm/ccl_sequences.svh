@@ -1465,3 +1465,47 @@ class ccl_err_sweep_seq extends ccl_same_done_seq;
         sweep(0); sweep(3); sweep(4);
     endtask
 endclass
+
+// TP33: functional coverage closure, from the cov7 holes.
+// - Macro opcodes 0x40..0x42 reaching the cluster: ai_accel_opcode_decode
+//   marks them valid but selects no engine, so they start the scalar engine
+//   (cluster SPEC start conditions), which must reject them with ERR_OP
+//   before any SPAD access.
+// - Every opcode once with an abort shortly after launch (op x abort).
+// - SPAD read latency 1 (faster than the product's 2) on every engine.
+class ccl_cov_close_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_cov_close_seq)
+    function new(string name = "ccl_cov_close_seq"); super.new(name); endfunction
+
+    task macro_launch(bit [7:0] op);
+        ccl_launch_item it = new_item(op, 0);
+        wait_engine_idle(0);
+        it.length = 16; it.k = 16; it.m = 4; it.n = 4;
+        fill_int8(it.src0, 'h100); fill_int8(it.src1, 'h100); clear_dst(it.dst, 'h100);
+        expect_error[0] = ERR_OP;
+        launch_fault_pending = F_CONFIG;
+        launch(it);
+        wait_engine_idle(0);
+    endtask
+
+    task body();
+        int unsigned lmin = ccl_mem_pkg::lat_min, lmax = ccl_mem_pkg::lat_max;
+        concurrent = 1'b0;
+        for (bit [7:0] op = 8'h40; op <= 8'h42; op++) begin macro_launch(op); macro_launch(op); end
+        foreach (ccl_all_ops::ops[i]) begin
+            abort_after_next = $urandom_range(24, 1);
+            run_op(ccl_all_ops::ops[i], 1'b0);
+            wait_all_idle();
+        end
+        ccl_mem_pkg::lat_min = 1; ccl_mem_pkg::lat_max = 1;
+        foreach (ccl_all_ops::ops[i]) begin
+            run_op(ccl_all_ops::ops[i], 1'b0);
+            run_op(ccl_all_ops::ops[i], 1'b1);
+        end
+        wait_all_idle();
+        concurrent = 1'b1;
+        mixed_launches = 60;
+        super.body();   // mixed faults and concurrency at latency 1
+        ccl_mem_pkg::lat_min = lmin; ccl_mem_pkg::lat_max = lmax;
+    endtask
+endclass

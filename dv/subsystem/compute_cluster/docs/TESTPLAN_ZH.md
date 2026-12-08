@@ -44,7 +44,7 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
   先到的 pending 优先，同周期 abort 优先）。结束时打印 `CCL_PRIO_SUMMARY`。
 - **完成字段（REQ-CL-012/028）：** 成功完成时，`result` 和 `element_count` 必须等于
   golden 值；`cycle_count` 非 0，且不大于 bench 时钟上 launch 到 done 的距离。
-  已知不一致 F6 单独计数（`f6_accumulate_result`），不计入错误，见第 7 节。
+  GEMM accumulate 的 `result` 按 SPEC 预期累加前的值 `R`（F6，见第 7 节）。
 - **检查器自检：** `ccl_selfcheck_test` 在响应模型中翻转一次结果写入的 1 个 bit，
   scoreboard 必须恰好报告这一处不一致。
 
@@ -99,7 +99,8 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP28 | 同周期 abort × watchdog 优先级：7 个引擎各跑一条固定命令，watchdog limit W∈{6,11,20}，abort 在 launch 后 W−6..W+6 周期扫描，使部分 launch 的 abort 与 watchdog 同周期 | `ccl_prio_test` + tb 优先级监视器 | 完成 |
 | TP29 | SPEC 边界：FP 奇数长度，最后一个字的高半字两个操作数都填 NaN，不得参与计算（REQ-CL-026）；KV 地址运算：token/head 乘积、两者之和、最后一个字地址越过 2^32 时报 `ERR_CONFIG` 且不发请求，不溢出但越过 SPAD 时报 `ERR_SPAD`（REQ-CL-025）；Conv 宽度 128 合法、129 报 `ERR_CONFIG`（REQ-CL-024）；Matrix dst 4 字节对齐但非 16 字节对齐：走 32 bit 写回退路径，带 accumulate 时报 `ERR_CONFIG`（Line 合同 v1.5） | `ccl_boundary2_test` | 完成 |
 | TP30 | 每一对引擎（21 对）同周期 done（REQ-PC-005）：先单独测出每个引擎命令的时长，较长的先启动，较短的按时长差延迟启动，按实测 done 差值自适应调整，直到两个 done 落在同一周期；另有 5 组三个引擎同周期 done。各条命令的结果照常与 golden 比对。SPAD 口设为独立（`single_grant=0`），避免仲裁改变命令时长 | `ccl_same_done_test` | 完成（每个种子两两 21/21、三个 5/5） |
-| TP32 | 每个周期的 abort 和 watchdog：7 个引擎各跑一条固定命令（每次操作数相同），先测时长 L，abort 依次放在 launch 后第 1..L−1 个周期，再把 watchdog limit 依次设为 1..L−1。另有 3 条变体命令经过默认命令不走的状态：scalar 0x11 带 bias、Matrix GEMM 带 bias 且 K=8、SFU stream LayerNorm（除法和开方阶段）。命令经过的每个状态都会遇到这两种终止，“状态 → ERROR” 弧不再依赖随机时机 | `ccl_err_sweep_test` | 完成（修复 F7 后；每个种子约 3,400 个 launch）；观察项 O1 |
+| TP32 | 每个周期的 abort 和 watchdog：7 个引擎各跑一条固定命令（每次操作数相同），先测时长 L，abort 依次放在 launch 后第 1..L−1 个周期，再把 watchdog limit 依次设为 1..L−1。另有 3 条变体命令经过默认命令不走的状态：scalar 0x11 带 bias、Matrix GEMM 带 bias 且 K=8、SFU stream LayerNorm（除法和开方阶段）。命令经过的每个状态都会遇到这两种终止，“状态 → ERROR” 弧不再依赖随机时机 | `ccl_err_sweep_test` | 完成（修复 F7 后；每个种子约 3,400 个 launch）；O1 已写入 SPEC（REQ-CL-029） |
+| TP33 | 功能覆盖收敛（按 cov7 的缺口）：宏 opcode 0x40–0x42 到达 cluster 时落到 scalar，必须报 `ERR_OP` 且不访问 SPAD；26 个 opcode 各在 launch 后 1–24 周期 abort 一次；SPAD 读延迟 1（比产品的 2 快）下 26 个 opcode 各跑普通与边界参数，再跑 60 个并发带故障的 launch | `ccl_cov_close_test` | 完成 |
 | TP31 | 完成字段：所有成功完成比对 `result`、`element_count`，检查 `cycle_count` 上界 | 所有测试 | 发现问题 F6（仅 accumulate 的 result 字） |
 
 ### Feature → 验证点矩阵
@@ -111,16 +112,16 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 
 | Feature | 正常 / 边界验证点 | 异常验证点 | REQ | TP | 状态 |
 |---|---|---|---|---|---|
-| Launch 与 opcode 译码 | 26 个 opcode 逐一启动；同一引擎背靠背 | 不存在的 CNM 引擎报 `ERR_OP` | CL-001/002 | TP01、TP11、TP14、TP19 | 覆盖 |
+| Launch 与 opcode 译码 | 26 个 opcode 逐一启动；同一引擎背靠背 | 不存在的 CNM 引擎报 `ERR_OP`；宏 opcode 落到 scalar 报 `ERR_OP` | CL-001/002 | TP01、TP11、TP14、TP19、TP33 | 覆盖 |
 | 字段锁存 | launch 后立即打乱全部字段（opcode、mixed、fault、SFU 模式、边界测试） | 打乱字段触发过 F4 | CL-003/004/005 | TP13、TP23 | 覆盖 |
-| SPAD 握手 | ready 20–100%、读延迟 1–8、starve 50–300 周期、单/多 grant | 故障时只能撤销未接收的请求 | CL-006/007/014 | TP03、TP04、TP18 | 覆盖 |
+| SPAD 握手 | ready 20–100%、读延迟 1（TP33 固定 1）–8、starve 50–300 周期、单/多 grant | 故障时只能撤销未接收的请求 | CL-006/007/014 | TP03、TP04、TP18 | 覆盖 |
 | 写回与写入账本 | 每个写入字节都在预期之内 | 选择性翻转 1 bit 必须被发现 | CL-008/015 | TP05、TP15 | 覆盖 |
-| 完成归属与完成字段 | 唯一 done、`result`/`element_count`/`cycle_count` | — | CL-011/012/013/028 | TP31 | 部分：F6 待定 |
+| 完成归属与完成字段 | 唯一 done、`result`/`element_count`/`cycle_count` | — | CL-011/012/013/028 | TP31 | 覆盖：F6 已写入 SPEC，严格检查 |
 | 并发 | 21 对引擎同时 busy（随机测试 21/21）；21 对、5 组三个引擎同周期 done | — | PC-001/005 | TP02、TP30 | 覆盖 |
 | 保护错误 | 读/写、整个窗口或命令中途 16 字节、Matrix line 写 | 故障后不再写；错误前缀连续 | CL-017/027 | TP06 | 覆盖 |
 | 奇偶错误 | 第一笔或第 N 笔读、word/banked/CNM 口 | 同上 | CL-017/027 | TP07 | 覆盖 |
 | Abort | 1–4 个引擎并发时随机时刻 | 已接收的读 drain 后才 done | CL-017/019 | TP08、TP16 | 覆盖（F1 修复后） |
-| Abort / watchdog 时机 | 每个引擎的命令每个周期各 abort 一次、watchdog 一次；limit 边界（W 允许 W 个 busy 周期） | 终止时等共享除法器空闲；终止与除法/开方完成同周期 | CL-019/027 | TP09、TP26、TP32 | 覆盖（F1、F5、F7 修复后）；边界见 O1 |
+| Abort / watchdog 时机 | 每个引擎的命令每个周期各 abort 一次、watchdog 一次；limit 边界（W 允许 W 个 busy 周期） | 终止时等共享除法器空闲；终止与除法/开方完成同周期 | CL-019/027/029 | TP09、TP26、TP32、TP33 | 覆盖（F1、F5、F7 修复后）；边界按 REQ-CL-029 |
 | 同周期故障优先级 | abort 与 watchdog 同周期 | 7 个引擎按 SPEC §4.2.2 | CL-019 | TP28 | 覆盖；protection/parity 与 watchdog 同周期未定向构造 |
 | 复位 | 1–4 个引擎并发时复位，之后恢复 | 复位期间无 busy/done/请求 | CL-018 | TP10 | 覆盖 |
 | 非法配置 | 10 个 opcode × 4 类（尺寸 0、未对齐、引擎特有字段） | 报 `ERR_CONFIG` 且不写 | CL-027 | TP21 | 覆盖 |
@@ -300,14 +301,15 @@ SFU 命令的 `div_start` 被忽略，拿到上一条命令的商：要么误报
 - 复现（修复前）：`make run TEST=ccl_sfu_wd_sweep_test SEED=1`（LayerNorm limit=57：
   合法数据报 code 8；另有 27 次命令因拿到旧商而比 limit 更早完成）。
 
-**F6（SPEC 未定义，待 owner 决定）：GEMM accumulate 的完成 `result` 字是累加前的值。**
+**F6（2026-12-09 已定：写入 SPEC，RTL 不改）：GEMM accumulate 的完成 `result` 字是累加前的值。**
 `ai_tensor_matrix_core.v` 的 `st_write_std_commit` 在 accumulate 模式下写入
 `acc_sum3`（`C_old + R`），但 `result` 取 `write_result3`（`R`）。其他所有命令的
 `result` 都是最后写出的那个字，SPEC 也说 accumulate GEMM 与 “GEMM + RESIDUAL”
 逐位等价（RESIDUAL 的 `result` 是和）。SPEC 对 accumulate 的 `result` 字没有规定。
 
 - 影响：只影响完成项 word2，写入 SPAD 的数据正确。
-- 现在的处理：TP31 单独计数（`f6_accumulate_result`），报 warning，不算失败。
+- 原处理：TP31 单独计数（`f6_accumulate_result`），报 warning，不算失败。2026-12-09 起
+  golden model 按 SPEC 预期 `R`，scoreboard 严格检查，计数器已删除。
   owner 决定后：要么 RTL 改为报 `acc_sum3`，要么 SPEC 写明报 `R`，同时更新 golden。
 - 复现：`make run TEST=ccl_opcode_test SEED=1`（3 次，均为 0x31 `flags[7]`）。
 
@@ -322,6 +324,10 @@ scalar、CNM、Matrix、Conv、KV 允许 W 个 busy 周期（`cycle_count == W` 
   改按 golden 检查（`CCL_WD_SUMMARY engine-cycles`，每个种子 10 次）；`cycle_count`
   本身由 TP31 用 bench 时钟限定上界。
 - 建议：SPEC 写明 “limit=W 允许 W 个 busy 周期；最后写回阶段不检查 watchdog”。
+- 2026-12-09 已写入 `COMPUTE_CLUSTER_SPEC_ZH.md` REQ-CL-029。400 MHz RTL（11c80ece）在 FP 乘法后
+  加了一级寄存器，`ST_WRITE` 先等最后一个乘积进入累加器，所以 FP 尾段是 3 个周期（main 上是 2）。
+  集成分支第一次回归（int1）的 `ccl_err_sweep_test` 两个种子因此失败（wd=26，cycles=29）。scoreboard
+  的 FP 尾段改为 3；abort 落在尾段内同样不生效，abort 后干净完成的窗口取 max(2, 尾段)。
 
 **F7：SFU stream path 终止时如果同周期除法/开方完成，引擎永久 busy。**
 `ai_tensor_sfu_stream.v` 在 abort、watchdog 或 pending SPAD 错误时，在 phase
