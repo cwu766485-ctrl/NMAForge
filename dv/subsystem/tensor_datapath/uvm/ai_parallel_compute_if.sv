@@ -111,6 +111,10 @@ interface ai_parallel_compute_if(input logic clk);
     logic accepted_read_error_d, accepted_read_d;
     logic [31:0] accepted_read_data_q;
     logic spad_ready_rand;
+    // The first SPAD request after each reset is always held for one cycle,
+    // so every campaign phase sees at least one grant stall whatever the
+    // LFSR alignment (about half the seeds otherwise saw none).
+    logic spad_first_stall_done;
     logic [31:0] spad_lfsr;
     logic [31:0] fetch_lfsr;
     integer fetch_pending, fetch_index, fetch_delay;
@@ -185,7 +189,7 @@ interface ai_parallel_compute_if(input logic clk);
                 req_wdata[e*32 +: 32]=model_write_data[e];
             end
         end
-        spad_ready=spad_ready_rand &&
+        spad_ready=spad_ready_rand && spad_first_stall_done &&
                    !(spad_write_stall_enable && spad_valid && spad_write);
     end
 
@@ -196,6 +200,7 @@ interface ai_parallel_compute_if(input logic clk);
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             spad_ready_rand<=1'b0;
+            spad_first_stall_done<=1'b0;
             rsp_valid<=1'b0;
             rsp_error<=1'b0;
             rsp_parity_error<=1'b0;
@@ -216,6 +221,8 @@ interface ai_parallel_compute_if(input logic clk);
             accepted_read_d<=spad_valid && spad_ready && !spad_write;
             accepted_read_data_d<=spad_addr ^ 32'h5a5a_0000;
             accepted_read_error_d<=1'b0;
+            if (spad_valid)
+                spad_first_stall_done<=1'b1;
             if (spad_valid && !spad_ready)
                 request_stall_count<=request_stall_count+1;
             if (spad_valid && spad_ready && !spad_write) begin

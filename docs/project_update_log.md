@@ -1,5 +1,35 @@
 # Project update log
 
+## Revert a9bd9c8b RTL; r11 is the final 400 MHz netlist — 2026-12-09
+
+Owner decision after r12: revert the RTL of a9bd9c8b (validator `PIPE`,
+dispatcher DECODE settle, SFU softmax output stage 0) and its validator
+testbench port tie-off. `git diff 8d315f3c -- rtl/` is now empty, so the RTL
+is exactly the r11 netlist source. Docs of a9bd9c8b and r12 are kept.
+
+Kept from a9bd9c8b: the parallel-UVM overlap check over the launch window
+(it already failed on r11 RTL with a one-cycle check, see the a9bd9c8b
+entry). New: the parallel UVM's SPAD model holds the first request after
+each reset for one cycle. On r11 RTL seeds 20261024, 5, 13 and 17 failed
+"SPAD owner/stall traffic too small ... stalls=0": the check needs at least
+one grant stall but the 7/8-ready LFSR produced none for about half the
+seeds. The check is unchanged; the stimulus now guarantees the scenario.
+
+Verification (VCS V-2023.12-SP1), all PASS:
+- `dv/subsystem/tensor_datapath/sim`: `make parallel-uvm-regress` (seeds
+  20261024–26, 21/21 pairs, coverage 100 %, 0 UVM error/fatal), plus seeds
+  1 2 3 5 7 9 11 13 17 23 20261208 on the same simv.
+- `dv/block/control/sim`: `make descriptor-validator-regress`,
+  `make uvm_regress`.
+- `dv/block/compute/sfu/sim`: `make random-latency-regress`,
+  `make stream-equiv-regress`, `make act-modes-regress`.
+- `dv/subsystem/top_smoke/sim`: `make ai_smoke`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: TEST PASS.
+
+The 2026-12-09 model performance table was measured on 377c3dc5 RTL (three
+extra DECODE settle cycles per descriptor), so it is slightly conservative
+for r11 RTL.
+
 ## r12 synthesis (validator/SFU pipelining): rejected — 2026-12-09
 
 `NMA_PERIOD_NS=2.2 asic/run.sh compile r12_top_2p5ns_dc2p2_final`, then
@@ -19,8 +49,7 @@ vectorless 111.4 mW. Worst paths: `parallel_compute_dispatcher_u/v_length`
 full 32-bit results; validator area 6,464 → 13,267 µm²), then SFU stream
 `inv_r` → `wr_data_r` (−0.530 ns). DC's own REG2REG TNS goes from −220 to
 −4,552 at 2.2 ns. The DECODE settle cycles have no multicycle constraint.
-Decision: r11 remains accepted; a9bd9c8b to be reworked or reverted
-(owner).
+Decision: r11 remains accepted; a9bd9c8b RTL reverted (entry above).
 
 ## Compiler static reorder; 250 vs 400 MHz model performance — 2026-12-09
 

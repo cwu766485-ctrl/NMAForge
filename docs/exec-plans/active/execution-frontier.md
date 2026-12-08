@@ -29,8 +29,9 @@ Do not touch `rtl/` or `asic/` in this worktree until r12 finishes.
 - r12 done 02:40: **rejected** (ssg −40C −0.558 ns, 8,675 endpoints; r11
   +0.146). Cause: a9bd9c8b validator PIPE=1 (worst path into the new
   registers) and a worse SFU LayerNorm output path. r11 stays accepted.
-  Owner: revert a9bd9c8b, or rework it with a multicycle constraint for the
-  three DECODE settle cycles.
+  Owner chose revert: a9bd9c8b RTL reverted 04:10 (RTL == r11 source
+  8d315f3c); parallel-UVM SPAD stall stimulus made deterministic; regressions
+  PASS (`docs/project_update_log.md`). r11 is the final 400 MHz netlist.
 
 **Running jobs**
 

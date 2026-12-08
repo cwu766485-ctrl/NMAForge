@@ -148,11 +148,9 @@ module ai_command_processor(
         (|cfg_src0[1:0]) || (|cfg_src1[1:0]) || (|cfg_dst[1:0]) ||
         (cfg_bias_base != 32'd0) || cfg_bias_enable ||
         (cfg_shift != 5'd0) || (cfg_activation != 2'd0);
-    // Descriptor ABI validation is deliberately stateless (PIPE=0; clk and
-    // resetn are unused).  Launch, queue advancement and error-completion
-    // ownership remain in this FSM.
-    ai_descriptor_validator #(.PIPE(0)) descriptor_validator_u(
-        .clk(clk), .resetn(resetn),
+    // Descriptor ABI validation is deliberately stateless.  Launch, queue
+    // advancement and error-completion ownership remain in this FSM.
+    ai_descriptor_validator descriptor_validator_u(
         .op(desc_op), .version(desc_version),
         .src0(desc_src0), .src1(desc_src1), .dst(desc_dst),
         .bias_base(desc_bias_base), .length(desc_length),

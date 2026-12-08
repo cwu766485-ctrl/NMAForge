@@ -58,7 +58,8 @@ PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
   LayerNorm output `inv_r` → `wr_data_r` (−0.530 ns), which met in r11. The
   three DECODE settle cycles are not described to the tools (no multicycle
   constraint), so the registered divide is still timed in one cycle. r11
-  stays the accepted netlist; a9bd9c8b needs rework or revert (owner).
+  stays the accepted netlist; the a9bd9c8b RTL was reverted on 2026-12-09, so
+  the branch RTL equals the r11 source (8d315f3c).
 - Vectorless power is a default-activity estimate, not workload power.
 
 ## Not done
