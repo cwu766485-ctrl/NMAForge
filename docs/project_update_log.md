@@ -1,5 +1,33 @@
 # Project update log
 
+## r11 synthesis (32-beat DMA burst) — 2026-12-08
+
+`bash asic/out/start_r11.sh` on 8d315f3c: DC V-2023.12-SP1 at 2.2 ns
+(SSM40, MVT) with `NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32`
+(manifest confirms), then PT V-2023.12-SP2 at 2.5 ns in five corners and
+with `NMA_PT_DERATE=1.1`. DC took 4 h 08 min (r10 3 h 57 min). Pre-layout,
+ideal clock; not signoff.
+
+| Corner | r11 ×1.0 (ns) | r11 ×1.1 (ns) | r10 ×1.0 (ns) | r10 ×1.1 (ns) |
+|---|---:|---:|---:|---:|
+| ssg −40C | +0.146 | **−0.075** | +0.211 | +0.030 |
+| ssg 125C | +0.264 | +0.057 | +0.278 | +0.148 |
+| tt 25C | +0.567 | +0.527 | +0.575 | +0.532 |
+| ffg −40C | +0.632 | +0.611 | +0.638 | +0.617 |
+| ffg 125C | +0.614 | +0.590 | +0.621 | +0.598 |
+
+The real 2.5 ns setup closes in all corners (TNS 0). The ×1.1 margin probe
+fails at ssg −40C: −0.075 ns, TNS −32.2 ns, 1,180 endpoints (SFU 473, KV 201,
+command processor 133, Matrix 132, SPAD 128, dispatcher 44; DMA only 6).
+Worst path: dispatcher `v_length` → `descriptor_invalid` (−0.075), then SFU
+x-cache SRAM → `sa_qest_r` (−0.071). These paths have the same RTL as r10, so
+the loss comes from DC run-to-run QoR on a larger netlist, not from the DMA
+buffer itself.
+
+Area 1,764,466 µm² (+25,079, +1.44 % against r10); `dma_u` 59,888 µm²
+(r10 31,865: +88 %, read buffer doubled). 638,035 leaf cells. Vectorless power
+110.9 mW (r10 98.8). 8 max_fanout violations (total −59).
+
 ## ASIC configuration: 32-beat DMA burst; r11 started — 2026-12-08
 
 Following the 2026-12-08 sweep (INT8 weight streaming at 400 MHz with 400 ns

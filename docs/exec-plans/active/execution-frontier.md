@@ -7,7 +7,7 @@ worktree `NMAForge` · Configuration and results:
 
 ## Latest state (resume here) — 2026-12-08 16:30
 
-Background: r11 synthesis (below). r10 and the DMA/latency sweep are both done and recorded
+No background jobs. r10, r11 and the DMA/latency sweep are both done and recorded
 in `docs/project_update_log.md` (entry "400 MHz r10 synthesis and
 DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
 
@@ -23,14 +23,15 @@ DDR-latency/DMA-burst re-simulation"), commit 2f67ca86.
   default params now include `DMA_MAX_BURST_BEATS=32`; smoke and seeded
   regression pass at 16 and 32 (log entry "ASIC configuration: 32-beat DMA
   burst").
-- **r11 running** (started about 16:30, `bash asic/out/start_r11.sh`, run
-  `r11_top_2p5ns_dc2p2_b32`, about 3.5 h). Progress: `tail asic/out/queue.log`
-  until `DONE margin r11_top_2p5ns_dc2p2_b32`. Results:
-  `grep -h ^NMA_STA asic/out/r11_top_2p5ns_dc2p2_b32/pt_*.log asic/out/r11_top_2p5ns_dc2p2_b32_derate11/pt_*.log | sort -u`.
-  Compare with r10 above; pass = ssg −40C ≥ 0 under ×1.1. Also compare DMA
-  area (`reports/area_hier.rpt`, `dma_u`, r10 31,865 µm²). Do not change
-  `rtl/` or `asic/` in this worktree until it finishes. When done, send the
-  owner the r11 table and record it in the log.
+- **r11 done** (8d315f3c, burst 32): 2.5 ns setup closes in all corners
+  (ssg −40C +0.146 ns), but the ×1.1 margin probe fails at ssg −40C
+  (−0.075 ns, 1,180 endpoints, mostly SFU/KV/command processor; DMA only 6).
+  Area +1.44 % (DMA 31.9k → 59.9k µm²), 110.9 mW vectorless. Details in the
+  log entry "r11 synthesis (32-beat DMA burst)".
+- **Open decision (owner):** accept r11 (real 2.5 ns closes; margin probe
+  −75 ps) or recover margin: pipeline dispatcher `descriptor_invalid` and the
+  SFU x-cache → `sa_qest_r` path, or DC at 2.1 ns. Low-power work (SAIF
+  baseline, clock gating) proposed next; library checklist sent to owner.
 
 Branch state: commits after e73bbc24 are local only; push needs owner approval.
 
