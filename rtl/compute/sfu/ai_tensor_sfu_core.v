@@ -181,6 +181,10 @@ module ai_tensor_sfu_core #(
     reg [31:0] rp_words [0:3];
 
     reg div_start_r, sqrt_start_r;
+    // Legacy divide/sqrt in flight. The shared units ignore start while busy
+    // and have no abort, so a terminated command must wait for them before it
+    // completes; otherwise the next command consumes the stale result.
+    reg l_div_busy_r, l_sqrt_busy_r;
     reg l_busy, l_done, l_error;
     reg [3:0] l_error_code;
     reg [31:0] l_result, l_cycle_count, l_element_count;
@@ -574,9 +578,12 @@ module ai_tensor_sfu_core #(
             div_start_r<=0; sqrt_start_r<=0; div_dividend_r<=0; div_divisor_r<=0;
             l_busy<=0; l_done<=0; l_error<=0; l_error_code<=0; l_result<=0;
             l_rd_pending_r<=1'b0;
+            l_div_busy_r<=1'b0; l_sqrt_busy_r<=1'b0;
             l_cycle_count<=0; l_element_count<=0;
         end else begin
             l_done<=0; div_start_r<=0; sqrt_start_r<=0;
+            if (div_start_r) l_div_busy_r<=1'b1; else if (div_done) l_div_busy_r<=1'b0;
+            if (sqrt_start_r) l_sqrt_busy_r<=1'b1; else if (sqrt_done) l_sqrt_busy_r<=1'b0;
             if (l_rd_accept) l_rd_pending_r<=1'b1;
             else if (spad_rsp_valid) l_rd_pending_r<=1'b0;
             if (state_r==ST_IDLE && start) l_cycle_count<=0;
@@ -1107,7 +1114,7 @@ module ai_tensor_sfu_core #(
                 end
 
                 ST_DONE: begin l_busy<=0; l_done<=1; l_error<=0; state_r<=ST_IDLE; end
-                ST_ERROR: if (l_rd_drained) begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
+                ST_ERROR: if (l_rd_drained && !l_div_busy_r && !l_sqrt_busy_r) begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
                 default: state_r<=ST_IDLE;
             endcase
         end
