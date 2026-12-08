@@ -1,5 +1,37 @@
 # Project update log
 
+## Compute cluster fixes F1–F5, F7 ported; F6/O1 in the SPEC; r13 started — 2026-12-09
+
+Owner decision: port the compute cluster RTL fixes from
+`fix/cluster-fault-drain-gemv-wide` (cherry-picked as db46a43f, c8338ac4,
+d6ac2125, ab25e730; the first was the "wip" commit, reworded). One conflict
+in `ai_tensor_sfu_core.v`: the 400 MHz post-processing registers and the F1
+legacy read-drain tracker are independent additions; both kept.
+
+- F1: accepted SPAD reads drain before a faulted command completes (scalar,
+  CNM, Conv, KV, SFU legacy). F2: Matrix GEMV M>4 B-panel cache only for
+  N<=16 (wide N read a stale panel). F3/F4: SFU stream fault on the final
+  write; KV latches the QK append mode. F5: SFU legacy waits for the shared
+  divider/sqrt before an error completes. F7: SFU stream consumes a div/sqrt
+  done on the cycle it enters drain (hang).
+- SPEC (590967bd): F6 accumulate result word = R before the epilogue (RTL
+  unchanged); REQ-CL-029 watchdog boundary. On this RTL the FP final write-back
+  is 3 cycles (registered product, 11c80ece), 2 on main.
+
+Verification (VCS V-2023.12-SP1), all PASS on research ab25e730:
+`make ai_smoke`, `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`,
+`make ai_cnm_signoff` (top_smoke); SFU `random-latency-regress`,
+`stream-equiv-regress`, `act-modes-regress`; CNN/KV `random-latency-regress`;
+Matrix `datapath-random-regress`, `core-random-regress`.
+Compute cluster UVM on `integration/merge-20261209` (this branch + the
+cluster DV): first pass 105/107, the two failures were the FP 3-cycle tail
+against the bench's main-RTL rule (fixed in the DV); results of the rerun in
+the cluster test plan.
+
+r13 (`bash asic/out/start_r13.sh`, started 05:05): r11 settings on 590967bd
+(RTL = r11 + the fixes). Expected DC about 3 h, PT and ×1.1 probe about
+25 min. Results: `grep -h ^NMA_STA asic/out/r13_top_2p5ns_dc2p2_final/pt_*.log`.
+
 ## Revert a9bd9c8b RTL; r11 is the final 400 MHz netlist — 2026-12-09
 
 Owner decision after r12: revert the RTL of a9bd9c8b (validator `PIPE`,
