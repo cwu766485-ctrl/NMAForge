@@ -978,3 +978,89 @@ class ccl_fp_special_seq extends ccl_mixed_seq;
         wait_all_idle();
     endtask
 endclass
+
+// TP26: watchdog sweep over the SFU legacy state machine. Short row
+// operations with a destination one word below a source take the legacy
+// path (writes happen only in the last pass, after every read of that word).
+// With fixed SPAD timing the command length is measured once, then the same
+// command is relaunched with every watchdog limit below that length, so the
+// watchdog expires once in every state the command passes through.
+class ccl_sfu_wd_sweep_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_sfu_wd_sweep_seq)
+    function new(string name = "ccl_sfu_wd_sweep_seq"); super.new(name); endfunction
+
+    function ccl_launch_item build(bit [7:0] op, int unsigned len, bit beta, int unsigned aux);
+        ccl_launch_item it = new_item(op, 4);
+        it.length = len; it.k = len; it.aux0 = aux;
+        it.src0 = it.src0 + 32'h100; it.src1 = it.src1 + 32'h100;
+        it.bias_base = it.bias_base + 32'h100;
+        it.bias_enable = beta;
+        it.dst = (op == 8'h33 || op == 8'h38) && aux[0] ? it.src1 - 4 : it.src0 - 4;
+        return it;
+    endfunction
+
+    task fill(ccl_launch_item it, bit [7:0] op);
+        int unsigned len = it.length;
+        case (op)
+            8'h32, 8'h39: fill_word(it.src0 - 4, len + 1, -2048, 2047);
+            8'h33, 8'h38: begin
+                fill_word(it.src0 - 4, len + 1, -1024, 1023);
+                fill_word(it.src1 - 4, len + 1, 0, 32767);
+                if (it.bias_enable) fill_word(it.bias_base, len);
+            end
+            default: begin
+                fill_word(it.src0 - 4, len + 1, -100000, 100000);
+                fill_word(it.src1 - 4, len + 1, -100000, 100000);
+            end
+        endcase
+    endtask
+
+    // the operands are saved once and restored before every relaunch, so
+    // every run sees the same data and takes the same number of cycles
+    bit [7:0] saved[longint unsigned];
+    task save_window();
+        saved.delete();
+        for (longint unsigned a = 32'h40000; a < 32'h4c000; a++)
+            if (ccl_mem_pkg::mem.exists(a)) saved[a] = ccl_mem_pkg::mem[a];
+    endtask
+    task restore_window();
+        foreach (saved[a]) ccl_mem_pkg::mem[a] = saved[a];
+    endtask
+
+    task sweep(bit [7:0] op, int unsigned len, bit beta, int unsigned aux);
+        ccl_launch_item it;
+        longint unsigned t0;
+        int unsigned dur;
+        wait_engine_idle(4);
+        it = build(op, len, beta, aux); fill(it, op);
+        save_window();
+        t0 = ccl_mem_pkg::edge_count;
+        launch(it);
+        wait_engine_idle(4);
+        dur = int'(ccl_mem_pkg::edge_count - t0);
+        `uvm_info("CCL_WD_SWEEP", $sformatf("op=0x%02h len=%0d beta=%0d: %0d cycles", op, len, beta, dur), UVM_LOW)
+        for (int unsigned w = 1; w + 8 < dur; w++) begin
+            it = build(op, len, beta, aux); restore_window();
+            watchdog_next = w;
+            expect_error[4] = ERR_WATCHDOG;
+            launch_fault_pending = F_WATCHDOG;
+            launch(it);
+            watchdog_next = 0;
+            wait_engine_idle(4);
+        end
+    endtask
+
+    task body();
+        int unsigned rp = ccl_mem_pkg::ready_pct, lmin = ccl_mem_pkg::lat_min, lmax = ccl_mem_pkg::lat_max;
+        concurrent = 1'b0;
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        sweep(8'h33, 3, 1'b0, 32'd4);        // RMSNorm, dst over x
+        sweep(8'h33, 2, 1'b0, 32'd5);        // RMSNorm, dst over gamma
+        sweep(8'h38, 3, 1'b1, 32'd4);        // LayerNorm with beta, dst over x
+        sweep(8'h38, 2, 1'b0, 32'd5);        // LayerNorm, dst over gamma
+        sweep(8'h32, 3, 1'b0, 32'd0);        // softmax
+        sweep(8'h39, 3, 1'b0, 32'd1);        // causal softmax, query index 1
+        sweep(8'h34, 2, 1'b0, 32'd0);        // residual (two sources)
+        ccl_mem_pkg::ready_pct = rp; ccl_mem_pkg::lat_min = lmin; ccl_mem_pkg::lat_max = lmax;
+    endtask
+endclass

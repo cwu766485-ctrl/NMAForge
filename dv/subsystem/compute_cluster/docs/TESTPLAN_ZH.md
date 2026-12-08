@@ -82,6 +82,7 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP23 | KV_WRITE append 模式：Matrix-B token append（`flags=8'h01`，SPEC）和 QK-compatible append（`flags=8'h02`，research RTL 合同），全部合法 length×capacity、随机 head/token，叠加故障组合；20% launch 用非法几何或 flag，预期 `ERR_CONFIG` 且不写 | `ccl_kv_append_test` | 完成（修复 F4 后） |
 | TP24 | FP16/BF16 dot 特殊值：NaN、±Inf、±0、subnormal、接近两端的指数（乘积上溢为 Inf、下溢为 FP32 subnormal 或 0） | `ccl_fp_special_test` | 完成（修正 golden model M1 后） |
 | TP25 | GEMM accumulate epilogue（0x30/0x31 `flags[7]`，SPEC CAP2[9]）：`C = sat32(C_old + R)`，旧值含接近 ±2^31 的饱和用例 | `ccl_opcode_test`、`ccl_mixed_test`（0x30/0x31 约 1/3 launch） | 完成（补 golden model M2 后） |
+| TP26 | SFU legacy 状态机 watchdog 扫描：固定 SPAD 时序，7 种短 rowop/residual 形状（dst 与源重叠，走 legacy），先测命令时长，再用每个小于时长的 watchdog limit 重发同一命令（数据每次恢复），watchdog 在命令经过的每个状态各触发一次。scoreboard：limit>3 且命令按 bench 时钟在 limit 内正常完成时，改按 golden 检查结果 | `ccl_sfu_wd_sweep_test` | 完成（修复 F5 后；修复后 0 次“比 limit 短”） |
 
 ### 故障后撤销未接收的请求（已写入 SPEC）
 
@@ -207,3 +208,15 @@ SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些
 - M2：GEMM accumulate（0x30/0x31 `flags[7]`）以前在 golden model 里直接跳过
   （`MATRIX_ACCUMULATE_MODE_DEFERRED`），现在按 SPEC 预测。
 - M3：KV append 两种模式以前按 legacy 拷贝预测（`flags` 被忽略），现在单独建模。
+
+**F5：SFU legacy 状态机被终止时不等共享除法器/开方单元空闲。**
+`ai_tensor_sfu_core.v` 的 `ST_ERROR`（watchdog、abort、SPAD 故障）只等读 drain
+（main/research 上连读都不等，见 F1），而 `ai_unsigned_divider`/`ai_integer_sqrt`
+在忙时忽略 `start`，也没有 abort。被终止的命令留下一个仍在运行的除法；下一条
+SFU 命令的 `div_start` 被忽略，拿到上一条命令的商：要么误报 `ERR_NUMERIC`，
+要么结果悄悄算错。stream path 的 `P_DRAIN` 已经等 div/sqrt，legacy 漏了。
+
+- 修复：`l_div_busy_r`/`l_sqrt_busy_r` 跟踪 legacy 发起的除法/开方，`ST_ERROR`
+  在两者空闲后才完成。
+- 复现（修复前）：`make run TEST=ccl_sfu_wd_sweep_test SEED=1`（LayerNorm limit=57：
+  合法数据报 code 8；另有 27 次命令因拿到旧商而比 limit 更早完成）。

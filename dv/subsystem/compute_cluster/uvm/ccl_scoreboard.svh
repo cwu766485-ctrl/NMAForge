@@ -15,13 +15,15 @@ class ccl_scoreboard extends uvm_component;
 
     ai_golden_model_registry registry;
     typedef struct { ccl_launch_item it; ai_expected_result exp; bit aborted;
-                     int forced; bit abort_busy; longint unsigned abort_edge; } pending_t;
+                     int forced; bit abort_busy; longint unsigned abort_edge;
+                     longint unsigned launch_edge; } pending_t;
     pending_t pending[7][$];
 
     int unsigned launches, completions, checked, words_checked, skipped, mismatches;
     int unsigned aborted, errors_expected, errors_seen;
     int unsigned inject_checked, abort_checked, abort_raced, late_write_errors;
     int unsigned resets, reset_dropped, ledger_bytes, ledger_errors, early_done, config_checked;
+    int unsigned wd_beat_limit;
     int unsigned op_checked[bit [7:0]];
     int unsigned skip_reasons[string];
 
@@ -46,6 +48,7 @@ class ccl_scoreboard extends uvm_component;
         end
         snapshot = ccl_mem_pkg::mem;
         p.it = it; p.aborted = 1'b0; p.abort_busy = 1'b0; p.abort_edge = 0;
+        p.launch_edge = ccl_mem_pkg::edge_count;
         p.forced = expect_error[it.engine];
         expect_error[it.engine] = -1;
         ccl_mem_pkg::clear_fault(it.engine);
@@ -144,6 +147,14 @@ class ccl_scoreboard extends uvm_component;
                     p.it.convert2string(), d.error, d.error_code))
             return;
         end
+        // Watchdog sweeps (limit > 3) may set a limit the command beats: a
+        // command that completed cleanly within the limit, by the bench's own
+        // clock, is checked against the golden model instead.
+        if (p.forced == ERR_WATCHDOG && p.it.watchdog > 3 && !d.error &&
+            d.edge_n - p.launch_edge <= p.it.watchdog) begin
+            wd_beat_limit++;
+            p.forced = -1;
+        end
         if (p.forced >= 0) begin
             inject_checked++;
             checked++;
@@ -221,9 +232,9 @@ class ccl_scoreboard extends uvm_component;
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(
-            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d config=%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",
+            "launches=%0d completions=%0d checked=%0d words=%0d skipped=%0d injected=%0d aborted=%0d (abort_code=%0d raced=%0d) late_writes=%0d early_done=%0d config=%0d wd_beat_limit=%0d resets=%0d dropped=%0d ledger_bytes=%0d ledger_errors=%0d errors_expected=%0d mismatches=%0d ops={%s }",
             launches, completions, checked, words_checked, skipped, inject_checked, aborted, abort_checked,
-            abort_raced, late_write_errors, early_done, config_checked, resets, reset_dropped, ledger_bytes, ledger_errors,
+            abort_raced, late_write_errors, early_done, config_checked, wd_beat_limit, resets, reset_dropped, ledger_bytes, ledger_errors,
             errors_expected, mismatches, ops), UVM_LOW)
     endfunction
 endclass

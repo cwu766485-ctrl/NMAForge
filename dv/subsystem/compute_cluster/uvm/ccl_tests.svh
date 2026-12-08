@@ -317,3 +317,13 @@ class ccl_fp_special_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP26: watchdog expiry in every SFU legacy state, then smoke.
+class ccl_sfu_wd_sweep_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_sfu_wd_sweep_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_sfu_wd_sweep_seq s = ccl_sfu_wd_sweep_seq::type_id::create("sfu_wd_sweep");
+        s.start(env.agent.sqr);
+    endtask
+endclass
