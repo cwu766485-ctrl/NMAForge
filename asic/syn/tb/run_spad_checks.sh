@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Checks syn/asic/rtl/ai_scratchpad_asic.v against rtl/memory/ai_scratchpad.v.
+# Checks asic/syn/rtl/ai_scratchpad_asic.v against rtl/memory/ai_scratchpad.v.
 #   unit    random traffic, reference and ASIC side by side, parity injection
 #   shadow  real-top smoke (CNM on) with the ASIC memory compared on every read
 #   real    ENABLE_CNM=0 top with the ASIC memory as its only storage, running the
 #           compiled Matrix/SFU/queued-DMA self-test against its golden data
-# With NMA_PRIVATE_ENV set (or syn/private/env.sh present) `real` also runs on
-# the foundry Verilog macro model. Output goes to syn/out/spad_checks.
+# With NMA_PRIVATE_ENV set (or asic/private/env.sh present) `real` also runs on
+# the foundry Verilog macro model. Output goes to asic/out/spad_checks.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
-out="${NMA_OUT_ROOT:-$repo/syn/out}/spad_checks"; rm -rf "$out"; mkdir -p "$out"; cd "$out"
+out="${NMA_OUT_ROOT:-$repo/asic/out}/spad_checks"; rm -rf "$out"; mkdir -p "$out"; cd "$out"
 sim="$repo/dv/subsystem/top_smoke/sim"
 vcs_base=(vcs -full64 -sverilog -timescale=1ns/1ps -debug_access+all +define+VCS)
-asic="$repo/syn/asic/rtl/ai_scratchpad_asic.v"
-model="$repo/syn/asic/rtl/ai_spad_sram_4096x32_model.v"
-shadow="$repo/syn/asic/tb/ai_spad_asic_shadow.sv"
+asic="$repo/asic/syn/rtl/ai_scratchpad_asic.v"
+model="$repo/asic/syn/rtl/ai_spad_sram_4096x32_model.v"
+shadow="$repo/asic/syn/tb/ai_spad_asic_shadow.sv"
 
 "${vcs_base[@]}" +define+AI_SPAD_ASIC_MODULE=ai_scratchpad_asic "$repo/rtl/memory/ai_scratchpad.v" \
-    "$asic" "$model" "$shadow" "$repo/syn/asic/tb/tb_spad_asic.sv" -top tb_spad_asic \
+    "$asic" "$model" "$shadow" "$repo/asic/syn/tb/tb_spad_asic.sv" -top tb_spad_asic \
     -Mdir=csrc_unit -o simv_unit > unit_comp.log 2>&1
 for seed in 1 2 3; do
     ./simv_unit +ntb_random_seed=$seed > unit_$seed.log 2>&1
@@ -61,11 +61,11 @@ real() {  # name, SRAM sources and defines
     echo -n "$n: "; grep -h "^COMPILED_PROGRAM_PASS" $n.log
 }
 real real_model "$model"
-env_file="${NMA_PRIVATE_ENV:-$repo/syn/private/env.sh}"
+env_file="${NMA_PRIVATE_ENV:-$repo/asic/private/env.sh}"
 if [[ -f $env_file ]]; then
     source "$env_file"
     sed -i '/rtl\/memory\/ai_sram_1rw.v/d' real.f
-    real real_macro "$NMA_SRAM_WRAPPER" $NMA_SRAM_VLG "$repo/syn/asic/rtl/ai_sram_1rw_asic.v" +define+UNIT_DELAY +define+no_warning +define+NO_INPUT_FLOATING_CHECK
+    real real_macro "$NMA_SRAM_WRAPPER" $NMA_SRAM_VLG "$repo/asic/syn/rtl/ai_sram_1rw_asic.v" +define+UNIT_DELAY +define+no_warning +define+NO_INPUT_FLOATING_CHECK
 else
     echo "real_macro: SKIPPED (no private library environment)"
 fi

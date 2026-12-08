@@ -1,5 +1,5 @@
 # Design Compiler flow for the product top or any block of it.
-# Started by syn/asic/run.sh, which sets every NMA_* variable.
+# Started by asic/run.sh, which sets every NMA_* variable.
 #   NMA_STAGE=elab     analyze, elaborate, link, check_design, memory/register audit
 #   NMA_STAGE=compile  the same, then constrain, map and write the netlist
 set repo   $::env(NMA_REPO)
@@ -29,8 +29,8 @@ while {[gets $fh line] >= 0} {
     set line [string trim $line]
     if {$line eq "" || [string match "#*" $line]} continue
     set f [string map {../../ ""} $line]
-    if {$f eq "rtl/memory/ai_scratchpad.v"} { set f syn/asic/rtl/ai_scratchpad_asic.v }
-    if {$f eq "rtl/memory/ai_sram_1rw.v"}   { set f syn/asic/rtl/ai_sram_1rw_asic.v }
+    if {$f eq "rtl/memory/ai_scratchpad.v"} { set f asic/syn/rtl/ai_scratchpad_asic.v }
+    if {$f eq "rtl/memory/ai_sram_1rw.v"}   { set f asic/syn/rtl/ai_sram_1rw_asic.v }
     lappend rtl $repo/$f
 }
 close $fh

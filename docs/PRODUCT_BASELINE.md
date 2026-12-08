@@ -47,7 +47,7 @@ not instantiate. `rtl/research/` is in none of them.
 | [`ai_accel_top`](../rtl/top/ai_accel_top.v) | **Product top.** Single clock. All product claims refer to it. |
 | `ai_accel_dual_clock_command_path`, `ai_accel_dual_clock_shell` | Experimental. Separate control and compute clocks; not part of the product. |
 | `ai_accel_top` with `NMAFORGE_ENABLE_MEMORY_FABRIC` | Experimental alternative SPAD wiring; off by default. |
-| `power/upf/ai_accel_top_experimental.upf` | Experimental power intent; not used by the product build. |
+| `asic/power/upf/ai_accel_top_experimental.upf` | Experimental power intent; not used by the product build. |
 
 ## 3. Product parameters
 
@@ -129,7 +129,7 @@ current parity and protection contract and cannot be reused unchanged.
 | Release | The integrator must release `aresetn` synchronously to `aclk`, or meet recovery/removal timing. The top has no internal reset synchronizer |
 | Traffic | No functional transaction until state has been re-initialized after release |
 | Static-analysis constraints | [`a8_constraints.sgdc`](../dv/spyglass/a8_constraints.sgdc): one clock, one reset |
-| Timing target | 250 MHz (4.0 ns). V1.7.1 meets setup pre-layout at five corners in the ASIC configuration (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`); SDC in [`syn/asic/sdc/`](../syn/asic/sdc/). Not post-layout or sign-off; see section 9 |
+| Timing target | 250 MHz (4.0 ns). V1.7.1 meets setup pre-layout at five corners in the ASIC configuration (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`); SDC in [`asic/syn/sdc/`](../asic/syn/sdc/). Not post-layout or sign-off; see section 9 |
 
 ## 7. DV status
 
@@ -154,7 +154,7 @@ run on a clean export of the source commit.
 V1.7.1 rerun (2026-12-06, VCS V-2023.12-SP1, Makefile-default SPAD size):
 top-level UVM `uvm_p2_dut_cov_regress` and `uvm_xprop`, `ai_smoke`, the seeded
 regression, `ai_precheck`, `ai_cnm_signoff`, `ai_no_cnm_check`, control UVM
-(9/9), DMA UVM (19/19), the FP suite and `syn/asic/tb/run_spad_checks.sh` all
+(9/9), DMA UVM (19/19), the FP suite and `asic/syn/tb/run_spad_checks.sh` all
 pass. The compute-cluster row above is the only failing gate, and it fails on
 the V1.7 baseline as well.
 
@@ -239,10 +239,10 @@ Details: [static-analysis report](verification/STATIC_ANALYSIS_REPORT.md) ·
 
 Setup WNS per corner, area and commands are in the
 [update log](project_update_log.md) entry "Timing changes toward 250 MHz,
-step 1". The flow is [`syn/asic/`](../syn/asic/); libraries, SRAM macros and the
+step 1". The flow is [`asic/`](../asic/README.md); libraries, SRAM macros and the
 private environment file stay outside the repository. The ASIC build replaces
 the behavioural scratchpad and SFU operand caches with SRAM wrappers;
-`syn/asic/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
+`asic/syn/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
 
 Still needed before sign-off: floorplan, clock-tree synthesis and hold fixing,
 a reset tree for `aresetn` removal, post-route STA with parasitics, LEC, DFT and

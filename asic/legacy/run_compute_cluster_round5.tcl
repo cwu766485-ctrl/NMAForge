@@ -1,7 +1,7 @@
 # Hierarchical, pre-layout DC run for the NMAForge Compute Cluster.
 # The standard-cell database and all outputs are supplied outside the repo.
 set script_dir [file dirname [file normalize [info script]]]
-set repo_root [file normalize [file join $script_dir ..]]
+set repo_root [file normalize [file join $script_dir .. ..]]
 set std_lib [getenv NMAFORGE_STD_LIB]
 set out_dir [getenv NMAFORGE_DC_OUT]
 set period_ns [getenv NMAFORGE_DC_PERIOD_NS]
