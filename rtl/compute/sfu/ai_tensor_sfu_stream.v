@@ -708,7 +708,11 @@ module ai_tensor_sfu_stream #(
                     end
 
                     P_FINISH: begin
-                        busy <= 1'b0; done <= 1'b1; error <= 1'b0;
+                        // A protection/parity fault on the final write latches
+                        // in the same cycle that moved the engine here; report
+                        // it instead of a clean completion.
+                        busy <= 1'b0; done <= 1'b1; error <= error_pending_r;
+                        if (error_pending_r) error_code <= pending_error_r;
                         phase_r <= P_IDLE;
                     end
                     default: phase_r <= P_IDLE;
