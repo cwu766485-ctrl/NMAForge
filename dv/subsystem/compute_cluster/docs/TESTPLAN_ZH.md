@@ -287,8 +287,9 @@ SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些
 
 - M≤4（只有一个行 tile）或 N≤16（只有一个列 tile）时都正确。
 - 关掉 `ENABLE_MATRIX_B_CACHE` 结果不变，所以不是 GEMM B cache 的问题。
-  怀疑 GEMV 下一 panel 的 B prefetch（`gemv_b_fill_next_panel_r`）在多个行
-  tile 时用错了数据。
+- 根因：M>4 时 GEMV 在多个行 tile 之间保留一个 B panel，但 panel 条目没有列 tile
+  标记，列 tile 前进时也不失效，只在单个 panel（N≤16）时才正确。修复：M>4 只在
+  N≤16 时启用这个 cache，宽 N 每个 tile 重新读 B（`gemv_b_cache_allowed`）。
 - 之前的测试只覆盖了宽 N 配 M=1（top smoke），以及 M≤16 配 N≤16（block 测试），
   这个组合从没测过。
 - 复现：`make run TEST=ccl_directed_test KNOBS="+CCL_OP=52 +CCL_M=5 +CCL_N=32 +CCL_K=16"`。
@@ -340,7 +341,6 @@ SFU 命令的 `div_start` 被忽略，拿到上一条命令的商：要么误报
 - 影响：只影响完成项 word2，写入 SPAD 的数据正确。
 - 原处理：TP31 单独计数（`f6_accumulate_result`），报 warning，不算失败。2026-12-09 起
   golden model 按 SPEC 预期 `R`，scoreboard 严格检查，计数器已删除。
-  owner 决定后：要么 RTL 改为报 `acc_sum3`，要么 SPEC 写明报 `R`，同时更新 golden。
 - 复现：`make run TEST=ccl_opcode_test SEED=1`（3 次，均为 0x31 `flags[7]`）。
 
 **O1（观察项，建议写入 SPEC）：watchdog limit 的边界各引擎不同。** Cluster SPEC
@@ -366,8 +366,9 @@ scalar、CNM、Matrix、Conv、KV 允许 W 个 busy 周期（`cycle_count == W` 
 清零才完成，而且不再响应 abort/watchdog，所以引擎一直 busy，只有复位能恢复。
 在全芯片中表现为命令挂死，CPLQ 不再前进。
 
-- 修复：转入 `P_DRAIN` 的那个周期也消费当拍的 done（`fix/cluster-fault-drain-gemv-wide`
-  a9ec4853，4 行）。research 和 main 上是同一份代码，同样有这个问题。
+- 修复：转入 `P_DRAIN` 的那个周期也消费当拍的 done（4 行）。main 上同样有这个问题。
+  F1–F5、F7 的修复已进入 research（db46a43f、c8338ac4、d6ac2125、ab25e730）和
+  `nmaforge-v1.7.2-400mhz`。
 - 发现方式：TP32 LayerNorm 变体，abort 在 launch 后第 49 个周期，正好落在
   `P_LN_MEAN` 除法完成的周期；48 和 50 都正常。随机测试要碰到这一个周期很难。
 - 复现（修复前）：`make run TEST=ccl_err_sweep_test SEED=1 KNOBS="+CCL_SWEEP_REPRO=4,1,49,0"`

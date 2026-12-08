@@ -34,15 +34,17 @@ block/subsystem acceptance rows. Do not copy dated run logs into this plan.
 | Top | `ai_accel_top`, AXI-Lite software model, DDR model, command/completion path | Observable result/status/completion, reset/abort behavior, seeded workload |
 | Sign-off support | Formal, lint/CDC/RDC, LEC, DFT, synthesis, STA/PPA and board | Tool-specific constraints, reviewed warnings/residuals, reproducible artifacts |
 
-## Current status and next closure work (V1.7)
+## Current status and next closure work (V1.7.2, 2026-12-09)
 
 | Area | State | Open before closure |
 |---|---|---|
-| Top-level UVM platform | 24-run regression passes at the 512 KiB product configuration; all 25 functional groups are hit; 27 opcodes have a golden predictor and the three macro opcodes an orchestration check | DUT code coverage (FSM is the weakest metric), the functional groups below 100%, and golden skips outside the strict test |
+| Stand-alone compute cluster UVM | 112-run regression passes on V1.7.2 RTL; feature-derived test points TP01–TP33 incl. boundary and exception cases; functional covergroups 4/4 at 100%; six RTL defects found and fixed ([test plan](../../dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)) | DUT code coverage (line 90.5%, FSM 87.6%): triage the remaining FSM arcs into reachable (directed tests) and unreachable (VC Formal FCA); protection/parity coinciding with a watchdog expiry; integration with the real `ai_spad_arbiter` belongs to the top-level environment |
+| Top-level UVM platform | (V1.7) 24-run regression passes at the 512 KiB product configuration; all 25 functional groups are hit; 27 opcodes have a golden predictor and the three macro opcodes an orchestration check | DUT code coverage (FSM is the weakest metric), the functional groups below 100%, and golden skips outside the strict test |
 | Block UVM | Control, DMA, command-processor, Matrix, SFU and CNN/KV regressions recorded on V1.7 | The FP block suite has no recorded V1.7 run |
 | Lint / CDC / RDC | Structural product-top goals complete on V1.7 RTL | See the [static-analysis report](STATIC_ANALYSIS_REPORT.md) for the open item and limits |
 | VC Formal | Selected block properties proven on pre-V1.7 RTL | Rerun every harness whose RTL changed in the V1.7 merge (Matrix, dispatcher, SPAD arbiter, command processor) and the Matrix proofs that back the FSM coverage waivers |
-| Synthesis, STA, LEC, DFT, power | Not run on V1.7 RTL | Run the plan in [PRE_SYNTHESIS_DECISIONS.md](PRE_SYNTHESIS_DECISIONS.md) |
+| Synthesis, STA | Pre-layout DC + five-corner PT: V1.7.1 at 250 MHz, V1.7.2 at 400 MHz (r11; r13 with the cluster fixes running), see the [synthesis report](TSMC28_SYNTHESIS_REPORT.md) | Floorplan, CTS and hold fixing, post-route STA |
+| LEC, DFT, power | Not run | Run the plan in [PRE_SYNTHESIS_DECISIONS.md](PRE_SYNTHESIS_DECISIONS.md); SAIF-based power |
 
 Numbers and evidence locations are in the product baseline. A hit functional
 group or an opcode with a predictor is not coverage closure.
@@ -104,6 +106,7 @@ passed; it does not cover the full A10 workstream.
 
 | Scope | Command |
 |---|---|
+| Stand-alone compute cluster UVM (112 runs, coverage merge) | `make -C dv/subsystem/compute_cluster/sim regress RUN_STAMP=<tag>` |
 | Selected five-engine cluster regression | `make -C dv/subsystem/tensor_datapath/sim cluster_regress` |
 | Real-top seven-engine Cluster UVM (three seeds) | `make -C dv/uvm/sim uvm_compute_cluster_regress COMPUTE_CLUSTER_UVM_SEEDS='20261025 20261026 20261027' COMPUTE_CLUSTER_UVM_OUT=/tmp/nmaforge_cluster_closeout_multiseed_20261026` |
 | Matrix depth/prefetch/cache comparison | `make -C dv/block/compute/matrix/sim matrix-config-comparison SEED=20261025 MATRIX_CONFIG_OUT=/tmp/nmaforge_matrix_config_c0832e5_20261025` (repeat for `20261026/20261027`; see candidate RTM) |

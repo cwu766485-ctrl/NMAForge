@@ -1,11 +1,26 @@
 # NMAForge execution frontier
 
-Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
-`research/nmaforge-v1.7.1-400mhz` (RTL 0fbfc425), checked out in the main
-worktree `NMAForge` · Configuration and results:
-[product baseline](../../PRODUCT_BASELINE.md)
+Status: 2026-12-09 · `main` at 9c9c322d (V1.7.1, PR #15) · **latest branch
+`nmaforge-v1.7.2-400mhz`** (worktree `NMAForge-int`) = research 400 MHz line +
+compute cluster fixes + stand-alone cluster UVM; RTL `ab25e730` ·
+Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
 
-## Latest state (resume here) — 2026-12-08 23:50
+## Latest state (resume here) — 2026-12-09 06:00
+
+- Docs refreshed for V1.7.2: README/README_ZH, product baseline, VPLAN,
+  verification matrix, bug register (CCL-BUG-F1…F5, F7), compute-engine
+  status, synthesis report, PPA report pointer, old cluster test plan pointer.
+- r13 running in the main worktree (`research/nmaforge-v1.7.1-400mhz`,
+  590967bd = RTL `ab25e730`); when it ends, fill the r13 row of the synthesis
+  report, the baseline section 9 and the README qualifier, then open the PR
+  from `nmaforge-v1.7.2-400mhz` to `main` (owner approval).
+- Branch cleanup done: stale local/remote branches deleted, unmerged ones kept
+  as `archive/*` tags on origin.
+- Next verification: FSM-arc triage of the cluster bench (reachable →
+  directed, unreachable → VC Formal FCA); protection/parity + watchdog same
+  cycle; rerun top-level UVM, DMA UVM and the FP suite on V1.7.2.
+
+## Earlier state — 2026-12-08 23:50
 
 Owner deadline: everything below reported by about 04:30 on 2026-12-09.
 Do not touch `rtl/` or `asic/` in this worktree until r12 finishes.

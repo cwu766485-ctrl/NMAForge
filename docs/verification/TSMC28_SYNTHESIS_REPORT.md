@@ -1,6 +1,6 @@
 # NMAForge TSMC 28 nm pre-layout synthesis evidence
 
-Status: 2026-12-08. All results are **pre-layout** (ideal clock, no routed
+Status: 2026-12-09. All results are **pre-layout** (ideal clock, no routed
 parasitics, no CTS). They are not post-route timing sign-off, an ASIC Fmax
 claim or a workload power claim. Per-run commands, commits and tool output
 summaries are in the [update log](../project_update_log.md).
@@ -33,7 +33,7 @@ violations. The first V1.7.1 closure (DC and PT at 4.0 ns) met setup at all
 corners with near-zero slow-corner margin; see the
 [product baseline](../PRODUCT_BASELINE.md#9-asic-implementation-status).
 
-## 400 MHz: research branch `research/nmaforge-v1.7.1-400mhz`
+## 400 MHz: V1.7.2 (`nmaforge-v1.7.2-400mhz`, from `research/nmaforge-v1.7.1-400mhz`)
 
 PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
 
@@ -43,6 +43,7 @@ PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
 | r10 | e73bbc24 | 2.2 | +0.211 | +0.278 | +0.575 | +0.638 | +0.621 | +0.030 | 1,739,387 | 98.8 mW |
 | **r11** (accepted) | 8d315f3c | 2.2 | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 | 1,764,466 | 110.9 mW |
 | r12 (rejected) | 377c3dc5 | 2.2 | −0.558 | −0.396 | +0.292 | +0.637 | +0.618 | −0.847 | 1,766,443 | 111.4 mW |
+| r13 (running) | 590967bd | 2.2 | | | | | | | | |
 
 - r11 adds the 32-beat DMA burst: the DMA read buffer doubles (`dma_u`
   31,865 → 59,888 µm²). The owner accepted r11 on 2026-12-08: the real

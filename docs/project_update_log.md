@@ -1,5 +1,29 @@
 # Project update log
 
+## V1.7.2 branch and documentation refresh — 2026-12-09
+
+New branch `nmaforge-v1.7.2-400mhz` (pushed) = `research/nmaforge-v1.7.1-400mhz`
+(a4957d47) + `integration/merge-20261209` + `feature/compute-cluster-uvm`
+(3c91214f), on top of `main` 9c9c322d. Its RTL/DV equal the int2 regression
+build (b28cab91); later merges changed docs only.
+
+Docs updated to the V1.7.2 state: README and README_ZH (evidence: stand-alone
+cluster UVM, 250/400 MHz pre-layout synthesis; layout adds `asic/`,
+`filelists/`), `PRODUCT_BASELINE.md` (V1.7.2 source, 400 MHz timing target,
+V1.7.2 DV rows, which rows were not rerun, ASIC table for both frequencies),
+`VPLAN.md`, `dv/VERIFICATION_MATRIX.md`, `A10_BUG_REGISTER.md`
+(CCL-BUG-F1…F5, F7), `COMPUTE_ENGINE_STATUS.md`, the synthesis report (r13
+row pending), pointers in the PPA report and the old cluster test plan, and the
+cluster test plan (F2 root cause, F6 text).
+
+Branch cleanup (owner-approved): local branches merged or superseded were
+deleted; unmerged ones were tagged `archive/<branch>` and pushed; remote
+branches `integration/nmaforge-v1.3`, `v1.4_gpt2_deit`, `v1.6_uvm_platform`,
+`v1.7`, `v1.7.1`, `integration/port-missing-fixes-20261121`,
+`research/bank-parallel-fault-precise-v1` and
+`research/harish-tiny-npu-fair-comparison-20261121` were deleted (each either in
+`main` or covered by its archive tag).
+
 ## Compute cluster fixes F1–F5, F7 ported; F6/O1 in the SPEC; r13 started — 2026-12-09
 
 Owner decision: port the compute cluster RTL fixes from

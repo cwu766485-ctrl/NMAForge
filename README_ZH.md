@@ -29,18 +29,23 @@ NMAForge 是一个可综合的、全数字近存张量加速器 IP。它**不是
 ## 已有证据与边界
 
 - VCS 顶层 smoke 和 Transformer 微工作负载回归已通过。
-- 顶层 UVM 平台（512 KiB 产品配置）的 24 次运行回归通过，功能覆盖组全部命中；
+- 顶层 UVM 平台（512 KiB 产品配置，V1.7 上记录）的 24 次运行回归通过，功能覆盖组全部命中；
   DUT 代码覆盖率与功能覆盖率**尚未收敛**。
 - DMA 与 AXI-Lite control block UVM 回归通过（分别为 19 项和 9 项测试）。
 - 单时钟产品顶层已运行 SpyGlass lint 与结构 CDC/RDC，属于 pre-layout RTL 证据；
   计数、豁免与限制见[静态分析报告](docs/verification/STATIC_ANALYSIS_REPORT.md)。
-- **历史**商用 28 nm pre-layout 综合研究在文档约束下满足 250 MHz。该结果早于 V1.7
-  RTL，V1.7 尚未综合；公开报告已经脱敏，见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
+- Stand-alone compute cluster UVM 环境（[测试计划](dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)）
+  按 cluster feature 提取验证点，含边界和异常场景。112 次回归在 V1.7.2 RTL 上全部通过，
+  4 个功能覆盖组均为 100%（DUT line/FSM 覆盖 90.5/87.6%，尚未收敛）；共发现并修复
+  6 个 RTL 缺陷。
+- TSMC 28 nm **pre-layout** 综合（DC + PrimeTime 五 corner，理想时钟）：V1.7.1 在 250 MHz
+  满足 setup；V1.7.2 的 400 MHz 配置（2.5 ns）五个 corner 均满足 setup，ssg −40 °C 余量
+  +0.146 ns（r11 网表，不含 cluster 修复；修复后的重新综合进行中）。见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
 - XCZU15EG 的 Vivado 与 bring-up 脚本在仓库中；完整上板仍依赖板卡拥有者私有的
   参考工程和实际硬件。
 
 这不是 ASIC sign-off，也不是生产级 LLM serving 的声明。coverage closure、
-全项目 formal、CDC/RDC 签核、V1.7 RTL 的综合与 STA、后布局 ASIC 签核和实板 workload
+全项目 formal、CDC/RDC 签核、布局布线与后布局 STA、LEC/DFT 和实板 workload
 性能测量仍待完成。
 
 ## 目录
@@ -51,6 +56,8 @@ dv/     smoke、block UVM、subsystem 测试和静态检查资料
 dv/uvm/ 可复用 UVM agent 与顶层 UVM bring-up
 sw/        ABI 头文件、mapper 与裸机 bring-up 源码
 fpga/      公开 Vivado flow 与板级集成脚本
+asic/      DC/PrimeTime flow 与实现占位（不含 foundry 数据）
+filelists/ 以仓库根目录为基准的 RTL 源码列表
 docs/      架构、规格、验证和公开发布说明
 ```
 

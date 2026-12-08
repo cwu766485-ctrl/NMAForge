@@ -37,7 +37,7 @@ one place: [`docs/PRODUCT_BASELINE.md`](docs/PRODUCT_BASELINE.md).
 
 - VCS directed top-level smoke and Transformer micro-workload regressions have
   passed.
-- The top-level UVM platform (512 KiB product configuration) passes its
+- The top-level UVM platform (512 KiB product configuration, recorded on V1.7) passes its
   24-run regression. All functional groups are hit, but DUT code and functional
   coverage are **not closed**.
 - DMA and AXI-Lite control block UVM regressions pass (19 and 9 tests).
@@ -45,17 +45,24 @@ one place: [`docs/PRODUCT_BASELINE.md`](docs/PRODUCT_BASELINE.md).
   pre-layout RTL evidence; see the
   [static-analysis report](docs/verification/STATIC_ANALYSIS_REPORT.md) for
   counts, waivers and limits.
-- A **historical** commercial 28 nm pre-layout synthesis study met a 250 MHz
-  constraint under its documented single-corner assumptions. It predates the
-  V1.7 RTL, which has not been synthesized; details are sanitized in
+- The stand-alone compute-cluster UVM environment
+  ([test plan](dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)) derives its
+  test points from the cluster features, including boundary and exception
+  cases. Its 112-run regression passes on the V1.7.2 RTL with all four
+  functional covergroups at 100% (DUT line/FSM coverage 90.5/87.6%, not closed).
+  It found six RTL defects, all fixed.
+- TSMC 28 nm **pre-layout** synthesis (DC + five-corner PrimeTime, ideal
+  clock): V1.7.1 meets setup at 250 MHz, and the V1.7.2 400 MHz configuration
+  (2.5 ns) meets setup at all five corners with +0.146 ns at ssg −40 °C (r11
+  netlist, before the cluster fixes; their resynthesis is pending). See
   [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md).
 - XCZU15EG FPGA synthesis/implementation and bring-up scripts are included,
   but a clean-clone board deployment still needs the board owner’s private
   reference project and hardware access.
 
 This is not ASIC sign-off or a production LLM-serving claim. Coverage closure,
-project-wide formal, CDC/RDC sign-off, synthesis and STA of the V1.7 RTL,
-post-layout ASIC sign-off, and real-board workload measurements remain open.
+project-wide formal, CDC/RDC sign-off, place and route with post-layout STA,
+LEC/DFT, and real-board workload measurements remain open.
 
 ## Repository layout
 
@@ -65,6 +72,8 @@ dv/     Smoke, block UVM, subsystem tests and static-analysis collateral
 dv/uvm/ Reusable UVM agents and top-level UVM bring-up
 sw/        ABI header, mapper and bare-metal bring-up source
 fpga/      Public Vivado flows and board integration scripts
+asic/      DC/PrimeTime flow and implementation placeholders (no foundry data)
+filelists/ Root-relative RTL source lists
 docs/      Architecture, specification, verification and public-release notes
 ```
 
