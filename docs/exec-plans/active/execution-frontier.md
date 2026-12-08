@@ -161,6 +161,56 @@ private library bindings are in `asic/out/` and `asic/private/` (ignored).
     scratchpad 112, others below 35. This is a broad wall of near-critical
     paths from the 2.3 ns DC target, not one deep path.
 
+### 400 MHz: model deployment outlook and re-simulation plan (2026-12-08)
+
+Raising the clock speeds up the same model; it does not raise the model size
+that fits. Capacity is set by the 512 KiB SPAD. The table projects the
+recorded model runs (round 40 GPT-2, round 37/38 DeiT) to 400 MHz. It is
+**not** simulated at 400 MHz:
+
+| Model | 250 MHz (simulated) | 400 MHz (projected) | Note |
+|---|---:|---:|---|
+| GPT-2 small, 1 sequence | 14.7 tok/s | ≈ 22 tok/s | — |
+| GPT-2 small, 4 sequences | 54.6 tok/s | ≈ 79–87 tok/s | — |
+| GPT-2 medium, 4 sequences | ≈ 15 tok/s | ≈ 22 tok/s | ≈ 3.5× small's work per token; LN d=1024 stays on the SFU fast path |
+| DeiT-Tiny, 1 image | 157 ms | ≈ 100 ms | — |
+| DeiT-Small, 1 image | — | ≈ 330 ms | Needs compiler re-tiling first: DeiT-Tiny already uses 494 of 504 KB of SPAD |
+
+- The low end of each range keeps the DMA-only time fixed in ns (DMA bound
+  by latency); the high end scales everything by 1.6×.
+- The GPT-2 and DeiT figures come from V1.4 RTL with CNM on. The V1.7.1 ASIC
+  configuration (`ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`) has not run them.
+- torch and the GPT-2/DeiT checkpoints are not installed here, so the model
+  programs cannot be regenerated yet.
+
+**Re-simulation needed at 400 MHz**, in order:
+
+1. **DDR latency in ns.** The r400c 250/400 MHz comparison uses the legacy AXI
+   model, whose latency scales with the clock, so 1.56–1.60× is an upper
+   bound. 100 cycles at 250 MHz (400 ns) is 160 cycles at 400 MHz: rerun with
+   `+AXI_MEM_READ_LATENCY=160 +AXI_MEM_STREAM=1` against 100 at 250 MHz.
+2. **DMA outstanding reads and burst length.** When the DMA is latency bound,
+   its bandwidth is about outstanding bytes ÷ latency, which does not depend
+   on the clock. 4 × 16 beats: ≈ 2.2 GB/s at 250 MHz and ≈ 2.3 GB/s at
+   400 MHz. 4 × 32 beats: ≈ 3.9 and ≈ 4.3 GB/s. Sweep 16/32 beats (and 4/8
+   outstanding reads if the parameter allows it) at latency 100/160.
+3. **External bandwidth cap.** 128-bit AXI at 400 MHz is 6.4 GB/s peak; the
+   memory model has latency and stream options but no bandwidth limit. Add a
+   throttle option, then rerun.
+4. **Model programs on the V1.7.1 ASIC configuration.** GPT-2 small/medium
+   and DeiT-Tiny tok/s and fps. Needs torch and checkpoints (owner approval
+   for the download).
+5. **Power and energy.** Vectorless dynamic power is 56.7 mW (r8, 4 ns) and
+   94.4 mW (r9, 2.5 ns), ×1.67. Energy per inference needs SAIF on real
+   workloads.
+6. **Cycle-based software constants.** `WATCHDOG` (0x0a8) counts cycles and is
+   set by software; drivers must scale it by 1.6×.
+7. **Interface clock.** AXI-Lite and AXI4 run on `aclk`. If the SoC fabric
+   cannot run at 400 MHz, an asynchronous bridge adds latency; see
+   `docs/architecture/CDC_DUAL_CLOCK_INTEGRATION_ZH.md`.
+
+Owner decision 2026-12-08: run items 1 and 2 after r10 finishes.
+
 ## Next actions
 
 1. Triage the three SFU mismatches from `ccl_mixed_test` (seeds 4, 8, 9 on the
@@ -180,20 +230,23 @@ private library bindings are in `asic/out/` and `asic/private/` (ignored).
    `<run>_derate11`). About 3.5 h. Precheck on 2026-12-08: see the update
    log. If ssg −40C still fails under derate, do an RTL batch only for the
    remaining paths, starting with the command processor (max_fanout 46/32).
-5. `asic/` layout is on the research branch. To bring it to `main`, open a PR
+5. After r10: 400 MHz re-simulation items 1 and 2 above (DDR latency in ns,
+   DMA burst/outstanding sweep), with no new installs. Items 3–7 follow;
+   item 4 needs the torch/checkpoint download approved first.
+6. `asic/` layout is on the research branch. To bring it to `main`, open a PR
    from `chore/asic-layout` (bcde3865) when the owner wants it; its elaboration
    check (`asic/out/layout_elab_check` in `NMAForge-asic`) matches
    `r8_top_4ns_margin` (38 macros, 0 latches, 107,689 flops).
-6. Bring the FP16 subnormal fix in `ai_accel_reference_model.svh` to `main` as
+7. Bring the FP16 subnormal fix in `ai_accel_reference_model.svh` to `main` as
    a separate small PR. `main` has the same model bug; the RTL is correct.
    This needs owner approval.
-7. On `main`, fix or disposition the open DV gates:
+8. On `main`, fix or disposition the open DV gates:
    - The Matrix `product-opcode-mutation-regress` script points to a removed
      source line.
    - The `core-prefetch-handoff-regress` grep expects `array=4`.
    - The compute-cluster 80 % coverage gate (`matrix_banked_fault_cancel` and
      `cplq_full` are never hit).
-8. Before sign-off: floorplan, clock-tree synthesis and hold fixing, a reset
+9. Before sign-off: floorplan, clock-tree synthesis and hold fixing, a reset
    tree for `aresetn`, post-route STA, LEC, DFT and SAIF-based power. See
    section 9 of the product baseline.
 
