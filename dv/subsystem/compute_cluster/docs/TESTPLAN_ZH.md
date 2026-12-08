@@ -230,6 +230,36 @@ VCS V-2023.12-SP1，`tmp/verify-cluster-fix` 工作树（F1–F5 修复，再加
   `ST_PREFETCH_A → ST_ERROR`（随机时机碰到的，另外三个 lane 已覆盖），其余
   cov4 靠随机碰到的 “状态 → ERROR” 弧现在由 TP32 确定命中。
 
+### 2026-12-09 产品 RTL 上的回归与功能覆盖收敛（int2）
+
+`integration/merge-20261209`（400 MHz research 线，含 F1–F5、F7 修复，加本环境），
+VCS V-2023.12-SP1，`make regress RUN_STAMP=int2`：
+
+- `CCL_REGRESS_PASS runs=112 default_build=98 option_builds=14`。第一次（int1，107 次）
+  有 2 次失败，都是 `ccl_err_sweep_test` 的 FP 尾段（产品 RTL 是 3 个周期，见 O1），
+  按 REQ-CL-029 修正 bench 规则后全部通过。
+- 检查量（默认构建 98 次运行）：17,115 个 launch，13,065 个按 golden 或注入码检查；
+  写入账本 1,923,640 字节，0 个意外写入；错误前缀 3,084 次，0 错；完成字段 6,756 次，
+  0 错（F6 已严格检查）；early done 0，late write 0；O1 尾段内正常完成 30 次。唯一的
+  mismatch 是 `ccl_selfcheck_test` 故意注入的写错误（scoreboard 抓到）。
+- 合并覆盖率（`tb_ccl_top.dut`）：
+
+| 指标 | cov7（main RTL + 修复） | int2（产品 RTL） |
+|---|---:|---:|
+| line | 90.29 | 90.47 |
+| cond | 86.34 | 86.29 |
+| toggle | 84.89 | 84.68 |
+| FSM | 87.56 | 87.62 |
+| branch | 89.70 | 89.69 |
+| 功能覆盖 launch / done / pair busy / pair done | 94.27 / 94.85 / 100 / 100 | **100 / 100 / 100 / 100** |
+
+- 功能覆盖的 cov7 缺口全部关闭：SPAD 读延迟 1（`cp_lat.fast` 和 7 个引擎 cross）、
+  0x33 × abort 由 TP33 覆盖；`ERR_OP` 由 TP33 的宏 opcode 覆盖（scalar）；0x3a/0x3b
+  research opcode 和 “CNM 已构建时的 CNM `ERR_OP`” 写明原因后排除。
+- 代码覆盖仍未收敛的部分（下一步）：FSM 未覆盖弧需逐条分为可达（补定向）和不可达
+  （写明原因，最好用 VC Formal FCA 证明）；protection/parity 与 watchdog 同周期尚未
+  定向构造。
+
 ## 7. 发现的 RTL 问题
 
 **F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
