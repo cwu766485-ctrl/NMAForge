@@ -390,3 +390,13 @@ class ccl_err_sweep_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP33: functional coverage closure (macro opcodes, op x abort, latency 1).
+class ccl_cov_close_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_cov_close_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_cov_close_seq s = ccl_cov_close_seq::type_id::create("cov_close");
+        s.start(env.agent.sqr);
+    endtask
+endclass

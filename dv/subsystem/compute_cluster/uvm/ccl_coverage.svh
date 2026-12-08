@@ -20,9 +20,14 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
             bins conv[]   = {8'h16, 8'h17};
             bins cnm[]    = {8'h20, 8'h21};
             bins matrix[] = {8'h30, 8'h31, 8'h52, 8'h53};
-            bins sfu[]    = {[8'h32:8'h3b]};
+            bins sfu[]    = {[8'h32:8'h39]};
             bins kv[]     = {8'h43, 8'h44};
             bins fp[]     = {8'h50, 8'h51};
+            // macro opcodes reach the scalar engine and must be rejected (TP33)
+            bins macro[]  = {8'h40, 8'h41, 8'h42};
+            // 0x3a RESIDUAL_REQUANT and 0x3b TENSOR_REPACK are research opcodes:
+            // not in the SPEC ABI and without a golden model
+            ignore_bins research = {8'h3a, 8'h3b};
         }
         cp_engine: coverpoint cov_engine { bins e[] = {[0:6]}; }
         cp_ready: coverpoint cov_ready_pct { bins full = {100}; bins mid = {[50:99]}; bins low = {[1:49]}; }
@@ -58,9 +63,14 @@ class ccl_coverage extends uvm_subscriber #(ccl_launch_item);
         }
         x_engine_err: cross cp_engine, cp_err {
             ignore_bins other = binsof(cp_err.other);
-            // ERR_OP is reachable only on the absent CNM engine (ENABLE_CNM=0)
-            ignore_bins op_not_cnm = binsof(cp_engine) intersect {0, 1, [3:6]} &&
+            // ERR_OP: the scalar engine rejects opcodes it does not implement
+            // (macro opcodes, TP33) and the absent CNM engine (ENABLE_CNM=0)
+            // reports it; the other engines are selected only by their own opcodes
+            ignore_bins op_not_cnm = binsof(cp_engine) intersect {1, [3:6]} &&
                                      binsof(cp_err) intersect {2};
+            // with CNM built in, 0x20/0x21 always reach a real CNM engine
+            ignore_bins op_cnm_present = binsof(cp_engine) intersect {CNM_PRESENT ? 2 : 99} &&
+                                         binsof(cp_err) intersect {2};
             ignore_bins conv_kv_split = binsof(cp_engine) intersect {5, 6} &&
                                         binsof(cp_err) intersect {5, 6};
             ignore_bins no_spad_code = binsof(cp_engine) intersect {[0:4]} &&
