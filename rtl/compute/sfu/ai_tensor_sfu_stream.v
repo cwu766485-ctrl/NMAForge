@@ -519,6 +519,10 @@ module ai_tensor_sfu_stream #(
                     wr_valid_r <= 1'b0;
                     drain_timer_r <= 5'd0;
                     phase_r <= P_DRAIN;
+                    // a div/sqrt done in this cycle is not seen by the phase
+                    // case below; consume it here or P_DRAIN waits forever
+                    if (div_wait_r && div_done) div_wait_r <= 1'b0;
+                    if (sqrt_wait_r && sqrt_done) sqrt_wait_r <= 1'b0;
                 end else case (phase_r)
                     // -------------------------------- elementwise
                     P_STREAM: begin
