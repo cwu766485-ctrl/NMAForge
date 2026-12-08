@@ -1,5 +1,66 @@
 # Project update log
 
+## 400 MHz r10 synthesis and DDR-latency/DMA-burst re-simulation — 2026-12-08
+
+**r10** (research branch e73bbc24, RTL hash equal to r9; ASIC configuration
+`ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`, 512 KiB SPAD; TSMC 28nm HPC+ 7-track
+SVT+LVT): DC V-2023.12-SP1 compile at 2.2 ns (SSM40), then PT V-2023.12-SP2 at
+2.5 ns in five corners, then PT with `NMA_PT_DERATE=1.1`. Commands:
+`bash asic/out/start_r10.sh` (wraps `NMA_PERIOD_NS=2.2 asic/run.sh compile`,
+`asic/run.sh sta` at 2.5 ns, and the derate rerun). Pre-layout, ideal clock,
+no wire parasitics; not signoff.
+
+| Corner | Setup WNS ×1.0 (ns) | ×1.1 derate (ns) | r9 ×1.0 (ns) |
+|---|---:|---:|---:|
+| ssg −40C | +0.211 | +0.030 | +0.163 |
+| ssg 125C | +0.278 | +0.148 | +0.234 |
+| tt 25C | +0.575 | +0.532 | +0.506 |
+| ffg −40C | +0.638 | +0.617 | +0.586 |
+| ffg 125C | +0.621 | +0.598 | +0.559 |
+
+Setup TNS is 0 in every corner and both derates; r9 failed the ×1.1 derate at
+ssg −40C (−0.016 ns, 2,945 endpoints), r10 passes it. Area 1,739,387 µm²
+(+0.37 % against r9), 612,646 leaf cells, vectorless power 98.8 mW (r9 94.4).
+13 max_fanout violations, worst −4, all in `tensor_sfu_u` (r9: 4, worst −14).
+At its own 2.2 ns target DC misses by −0.061 ns on 1,902 reg2reg endpoints
+(SFU 521, KV 239, Matrix 223); this is the intended over-constraint. Hold is
+negative in every corner (ideal clock).
+
+**Re-simulation items 1 and 2** (DDR latency fixed in ns; DMA burst length).
+Workload: `python3 sw/compiler/decode_stream_bench.py --layers 1 [--int8]`,
+one GPT-2-small-shaped decode layer (144 GEMMs, 290 descriptors, 3.80 MB INT4
+or 7.08 MB INT8 weights streamed by queued DMA). 250 MHz tree: main 9c9c322d;
+400 MHz tree: this branch. Both with the ASIC parameters through
+`-pvalue` and `+define+AI_NO_CNM`, `make ai_compiled_program
+AI_COMPILED_AXI_WORDS=4194304 AI_COMPILED_SIM_ARGS="+AXI_MEM_READ_LATENCY=<L> +AXI_MEM_STREAM=1"`,
+VCS V-2023.12-SP1, driver `asic/out/perf/dma_sweep.sh` (private). All 12 runs
+passed (`COMPILED_PROGRAM_PASS`, layer checkpoint and final ACC bit-exact).
+Latency 100 cycles at 400 MHz is the optimistic clock-scaled case; 160 cycles
+keeps the 400 ns of the 250 MHz baseline.
+
+| Weights | Burst | Tree | DDR latency | Cycles | µs | Matrix busy | DMA busy | DMA only | vs 250 MHz same burst |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|
+| i4 | 16 | base250 | 100 cyc (400 ns) | 1,145,841 | 4,583.4 | 1,096,604 | 936,869 | 48,622 | 1.00× |
+| i4 | 16 | r400 | 100 cyc (250 ns) | 1,148,223 | 2,870.6 | 1,098,849 | 931,276 | 48,758 | 1.60× |
+| i4 | 16 | r400 | 160 cyc (400 ns) | 1,178,721 | 2,946.8 | 1,090,980 | 1,022,484 | 87,068 | 1.56× |
+| i4 | 32 | base250 | 100 cyc (400 ns) | 1,142,470 | 4,569.9 | 1,098,163 | 889,596 | 43,692 | 1.00× |
+| i4 | 32 | r400 | 100 cyc (250 ns) | 1,144,063 | 2,860.2 | 1,099,619 | 886,503 | 43,828 | 1.60× |
+| i4 | 32 | r400 | 160 cyc (400 ns) | 1,155,657 | 2,889.1 | 1,100,697 | 908,994 | 54,284 | 1.58× |
+| i8 | 16 | base250 | 100 cyc (400 ns) | 1,189,571 | 4,758.3 | 1,073,658 | 1,065,416 | 115,301 | 1.00× |
+| i8 | 16 | r400 | 100 cyc (250 ns) | 1,192,090 | 2,980.2 | 1,076,387 | 1,062,513 | 115,090 | 1.60× |
+| i8 | 16 | r400 | 160 cyc (400 ns) | 1,511,085 | 3,777.7 | 984,088 | 1,468,866 | 526,324 | 1.26× |
+| i8 | 32 | base250 | 100 cyc (400 ns) | 1,145,956 | 4,583.8 | 1,095,362 | 909,022 | 49,979 | 1.00× |
+| i8 | 32 | r400 | 100 cyc (250 ns) | 1,147,612 | 2,869.0 | 1,096,881 | 912,392 | 50,115 | 1.60× |
+| i8 | 32 | r400 | 160 cyc (400 ns) | 1,168,667 | 2,921.7 | 1,096,936 | 951,932 | 71,055 | 1.57× |
+
+Findings. With latency held at 400 ns, INT4 weights keep 1.56× (burst 16)
+and 1.58× (burst 32) of the ideal 1.60×. INT8 weights at the RTL default
+burst of 16 beats drop to 1.26×: DMA-only cycles rise from 115 k to 526 k,
+because four outstanding 256-byte reads cover only 1 KiB per 400 ns. Burst 32
+restores 1.57× (DMA-only 71 k). At 250 MHz burst 32 is also slightly faster
+(INT8 −3.7 % cycles). The decode layer is otherwise Matrix-bound (Matrix busy
+about 93 % of cycles).
+
 ## 400 MHz work unified on the research branch; r10 precheck — 2026-12-08
 
 - `chore/asic-layout` is merged into `research/nmaforge-v1.7.1-400mhz`
