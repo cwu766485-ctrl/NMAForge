@@ -5,6 +5,51 @@ Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
 worktree `NMAForge` · Configuration and results:
 [product baseline](../../PRODUCT_BASELINE.md)
 
+## In flight now (resume here) — 2026-12-08 10:15
+
+Two background jobs on this machine. Both write only under `asic/out/` (ignored).
+**Do not change `rtl/` or `asic/` in this worktree until both finish.**
+
+1. **r10 synthesis.** Started 09:31:54 by `bash asic/out/start_r10.sh`, on
+   e73bbc24 (`dirty=0`). Queue: DC compile at 2.2 ns (SSM40, MVT) → five-corner
+   PT at 2.5 ns → PT ×1.1 derate probe. Expected end about 13:00 (r9 DC took
+   2.92 h).
+   - Progress: `tail asic/out/queue.log` (`START/OK/FAIL margin ...`, then
+     `DONE margin r10_top_2p5ns_dc2p2`).
+   - Results:
+     `grep -h ^NMA_STA asic/out/r10_top_2p5ns_dc2p2/pt_*.log asic/out/r10_top_2p5ns_dc2p2_derate11/pt_*.log | sort -u`;
+     area and design rules in `asic/out/r10_top_2p5ns_dc2p2/reports/qor.rpt`
+     and `constraints.rpt`; DC runtime at the end of `dc.log`.
+   - Compare with r9 (same RTL): 2.5 ns setup WNS ssg −40C +0.163, ssg 125C
+     +0.234, tt +0.506, ffg −40C +0.586, ffg 125C +0.559 ns; ×1.1 derate
+     ssg −40C −0.016 ns on 2,945 endpoints; area 1,732,935 µm²; 4 max_fanout.
+     r10 passes if ssg −40C is ≥ 0 under the ×1.1 derate.
+2. **DMA/latency sweep** (re-simulation items 1 and 2). Started in the
+   background as `bash asic/out/perf/dma_sweep.sh --wait-r10`; it waits for
+   r10's `DONE`/`FAIL` line in `queue.log`, then runs 12 VCS runs (about 1 h).
+   - Workload: `sw/compiler/decode_stream_bench.py` (a5c43e5e), one
+     GPT-2-small-shaped decode layer, INT4 and INT8 weights streamed from DDR.
+   - Trees: 250 MHz = main 9c9c322d (`NMAForge-mainchk`), latency 100 cycles
+     (400 ns); 400 MHz = this branch, latency 100 (clock-scaled) and 160
+     cycles (400 ns). Burst 16 and 32. ASIC configuration
+     (`ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`, 512 KiB SPAD) via `-pvalue`.
+   - Progress and results: `asic/out/perf/dma_sweep/sweep.log` (ends with
+     `SWEEP_DONE`), table in `asic/out/perf/dma_sweep/summary.md`
+     (regenerate with `python3 asic/out/perf/dma_sweep_summary.py asic/out/perf/dma_sweep`).
+   - If the script was lost (machine restart), rerun it without
+     `--wait-r10` once r10 is done.
+   - Not swept: DMA outstanding reads. `MAX_OUTSTANDING` is clamped to 4 in
+     RTL (four static read slots in `ai_axi128_dma`), and the AXI memory model
+     queues at most 4 reads; 8 would be an RTL change.
+
+**When both finish (owner request):** send the owner the r10 results and the
+sweep table together, then record both in `docs/project_update_log.md`
+(commands, commits, tool versions) and update the 400 MHz section and the
+re-simulation plan below. Then commit, and push only with owner approval.
+
+Branch state: local commits fafc3dd3 (frontier plan) and a5c43e5e (benchmark
+generator) are not pushed yet; `origin` is at e73bbc24.
+
 ## Current baseline
 
 - **V1.7.1 (`main`).** RTL regressions pass. The ASIC configuration
