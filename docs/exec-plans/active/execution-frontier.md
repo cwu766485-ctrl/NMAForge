@@ -5,50 +5,43 @@ Status: 2026-12-08 · `main` at 9c9c322d (V1.7.1, PR #15) · 400 MHz work on
 worktree `NMAForge` · Configuration and results:
 [product baseline](../../PRODUCT_BASELINE.md)
 
-## In flight now (resume here) — 2026-12-08 10:15
+## In flight now (resume here) — 2026-12-08 14:10
 
-Two background jobs on this machine. Both write only under `asic/out/` (ignored).
-**Do not change `rtl/` or `asic/` in this worktree until both finish.**
+**r10 is done** (13:52, `DONE margin r10_top_2p5ns_dc2p2`, e73bbc24, RTL
+hash equal to r9). PT at 2.5 ns, setup WNS (ns):
 
-1. **r10 synthesis.** Started 09:31:54 by `bash asic/out/start_r10.sh`, on
-   e73bbc24 (`dirty=0`). Queue: DC compile at 2.2 ns (SSM40, MVT) → five-corner
-   PT at 2.5 ns → PT ×1.1 derate probe. Expected end about 13:00 (r9 DC took
-   2.92 h).
-   - Progress: `tail asic/out/queue.log` (`START/OK/FAIL margin ...`, then
-     `DONE margin r10_top_2p5ns_dc2p2`).
-   - Results:
-     `grep -h ^NMA_STA asic/out/r10_top_2p5ns_dc2p2/pt_*.log asic/out/r10_top_2p5ns_dc2p2_derate11/pt_*.log | sort -u`;
-     area and design rules in `asic/out/r10_top_2p5ns_dc2p2/reports/qor.rpt`
-     and `constraints.rpt`; DC runtime at the end of `dc.log`.
-   - Compare with r9 (same RTL): 2.5 ns setup WNS ssg −40C +0.163, ssg 125C
-     +0.234, tt +0.506, ffg −40C +0.586, ffg 125C +0.559 ns; ×1.1 derate
-     ssg −40C −0.016 ns on 2,945 endpoints; area 1,732,935 µm²; 4 max_fanout.
-     r10 passes if ssg −40C is ≥ 0 under the ×1.1 derate.
-2. **DMA/latency sweep** (re-simulation items 1 and 2). Started in the
-   background as `bash asic/out/perf/dma_sweep.sh --wait-r10`; it waits for
-   r10's `DONE`/`FAIL` line in `queue.log`, then runs 12 VCS runs (about 1 h).
-   - Workload: `sw/compiler/decode_stream_bench.py` (a5c43e5e), one
-     GPT-2-small-shaped decode layer, INT4 and INT8 weights streamed from DDR.
-   - Trees: 250 MHz = main 9c9c322d (`NMAForge-mainchk`), latency 100 cycles
-     (400 ns); 400 MHz = this branch, latency 100 (clock-scaled) and 160
-     cycles (400 ns). Burst 16 and 32. ASIC configuration
-     (`ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`, 512 KiB SPAD) via `-pvalue`.
-   - Progress and results: `asic/out/perf/dma_sweep/sweep.log` (ends with
-     `SWEEP_DONE`), table in `asic/out/perf/dma_sweep/summary.md`
-     (regenerate with `python3 asic/out/perf/dma_sweep_summary.py asic/out/perf/dma_sweep`).
-   - If the script was lost (machine restart), rerun it without
-     `--wait-r10` once r10 is done.
-   - Not swept: DMA outstanding reads. `MAX_OUTSTANDING` is clamped to 4 in
-     RTL (four static read slots in `ai_axi128_dma`), and the AXI memory model
-     queues at most 4 reads; 8 would be an RTL change.
+| Corner | ×1.0 | ×1.1 derate | r9 ×1.0 |
+|---|---:|---:|---:|
+| ssg −40C | +0.211 | **+0.030** | +0.163 |
+| ssg 125C | +0.278 | +0.148 | +0.234 |
+| tt 25C | +0.575 | +0.532 | +0.506 |
+| ffg −40C | +0.638 | +0.617 | +0.586 |
+| ffg 125C | +0.621 | +0.598 | +0.559 |
 
-**When both finish (owner request):** send the owner the r10 results and the
-sweep table together, then record both in `docs/project_update_log.md`
-(commands, commits, tool versions) and update the 400 MHz section and the
-re-simulation plan below. Then commit, and push only with owner approval.
+r10 passes the margin criterion (r9 under ×1.1: ssg −40C −0.016 ns on 2,945
+endpoints). Area 1,739,387 µm² (+0.37 %), 612,646 leaf cells, vectorless
+power 98.8 mW (r9 94.4), 13 max_fanout (worst −4, all `tensor_sfu_u`; r9 had 4,
+worst −14). DC at its own 2.2 ns target misses by −0.061 ns on 1,902 reg2reg
+endpoints (SFU 521, KV 239, Matrix 223): expected over-constraint, not a
+2.5 ns problem. Hold is negative at every corner (ideal clock, pre-layout).
 
-Branch state: local commits fafc3dd3 (frontier plan) and a5c43e5e (benchmark
-generator) are not pushed yet; `origin` is at e73bbc24.
+**DMA sweep, second attempt, running** (started about 14:05 as
+`bash asic/out/perf/dma_sweep.sh`, no wait). The first attempt failed at
+compile on all 12 points: the testbench references `g_cnm` unless
+`+define+AI_NO_CNM` is given with `ENABLE_CNM=0`. The script now passes it.
+A probe point (r400, burst 16, latency 160, INT4) passed bit-exact:
+1,178,721 cycles, matrix_busy 1,090,980, dma_only 87,068.
+   - Progress: `asic/out/perf/dma_sweep/sweep.log` (ends with `SWEEP_DONE`);
+     table: `asic/out/perf/dma_sweep/summary.md`. If lost, rerun the script.
+   - Details of the workload, trees and parameters: see commit 425144ee's
+     version of this section and the script header.
+
+**When the sweep finishes (owner request):** send the owner the r10 results
+and the sweep table together, record both in `docs/project_update_log.md`,
+update the 400 MHz section below, commit, and push only with owner approval.
+
+Branch state: fafc3dd3, a5c43e5e, 425144ee and later are local; `origin` is at
+e73bbc24.
 
 ## Current baseline
 
