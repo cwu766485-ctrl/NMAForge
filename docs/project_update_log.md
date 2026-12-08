@@ -1,5 +1,27 @@
 # Project update log
 
+## r12 synthesis (validator/SFU pipelining): rejected — 2026-12-09
+
+`NMA_PERIOD_NS=2.2 asic/run.sh compile r12_top_2p5ns_dc2p2_final`, then
+`sta` and the ×1.1 derate probe, on 377c3dc5 (includes a9bd9c8b), same
+settings as r11 (SSM40 compile, MVT, `-no_autoungroup`, 32-beat burst).
+Pre-layout, ideal clock.
+
+| Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C | ssg −40C ×1.1 |
+|---|---:|---:|---:|---:|---:|---:|
+| r11 setup WNS (ns) | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 |
+| r12 setup WNS (ns) | −0.558 | −0.396 | +0.292 | +0.637 | +0.618 | −0.847 |
+
+r12: 8,675 setup-violating endpoints at ssg −40C, area 1,766,443 µm²,
+vectorless 111.4 mW. Worst paths: `parallel_compute_dispatcher_u/v_length`
+→ `descriptor_validator_u/g_pipe_kv_flag02_capacity_r` and
+`g_pipe_kv_stride_mod_zero_r` (−0.558 ns, divide/modulo now registered as
+full 32-bit results; validator area 6,464 → 13,267 µm²), then SFU stream
+`inv_r` → `wr_data_r` (−0.530 ns). DC's own REG2REG TNS goes from −220 to
+−4,552 at 2.2 ns. The DECODE settle cycles have no multicycle constraint.
+Decision: r11 remains accepted; a9bd9c8b to be reworked or reverted
+(owner).
+
 ## Compiler static reorder; 250 vs 400 MHz model performance — 2026-12-09
 
 `sw/compiler/nmaf/program.py`: `Program(reorder=W)` (format v3 only) adds a

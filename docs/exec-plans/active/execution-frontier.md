@@ -25,7 +25,12 @@ Do not touch `rtl/` or `asic/` in this worktree until r12 finishes.
   boundary engine-defined; FP ST_WRITE +2, SFU P_FINISH +1).
 - Model sims all done (02:27), table in `docs/project_update_log.md`
   (2026-12-09): 400 MHz 1.54–1.57× over 250 MHz, reorder 16 another
-  2.5–7.0% cycles. r12 compile OK 02:20, STA running.
+  2.5–7.0% cycles.
+- r12 done 02:40: **rejected** (ssg −40C −0.558 ns, 8,675 endpoints; r11
+  +0.146). Cause: a9bd9c8b validator PIPE=1 (worst path into the new
+  registers) and a worse SFU LayerNorm output path. r11 stays accepted.
+  Owner: revert a9bd9c8b, or rework it with a multicycle constraint for the
+  three DECODE settle cycles.
 
 **Running jobs**
 

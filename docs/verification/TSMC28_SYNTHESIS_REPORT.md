@@ -42,14 +42,23 @@ PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
 | r9 | 0fbfc425 | 2.3 | +0.163 | +0.234 | +0.506 | +0.586 | +0.559 | −0.016 | 1,732,935 | 94.4 mW |
 | r10 | e73bbc24 | 2.2 | +0.211 | +0.278 | +0.575 | +0.638 | +0.621 | +0.030 | 1,739,387 | 98.8 mW |
 | **r11** (accepted) | 8d315f3c | 2.2 | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 | 1,764,466 | 110.9 mW |
+| r12 (rejected) | 377c3dc5 | 2.2 | −0.558 | −0.396 | +0.292 | +0.637 | +0.618 | −0.847 | 1,766,443 | 111.4 mW |
 
 - r11 adds the 32-beat DMA burst: the DMA read buffer doubles (`dma_u`
   31,865 → 59,888 µm²). The owner accepted r11 on 2026-12-08: the real
   2.5 ns setup closes in all corners; the ×1.1 probe misses by 75 ps on
   1,180 endpoints (SFU, KV, command processor, Matrix, SPAD; DMA only 6).
-- The two worst probe paths (dispatcher descriptor validation, SFU x-cache →
-  softmax quotient) were pipelined in RTL after r11 (a9bd9c8b); their timing
-  effect needs the next synthesis run.
+- r12 synthesizes a9bd9c8b, which pipelined the two worst r11 probe paths
+  (dispatcher descriptor validation, SFU softmax multiply). It is worse, not
+  better: 8,675 setup-violating endpoints at ssg −40C (r11: 0); DC REG2REG
+  slack −0.858 ns / TNS −4,552 at 2.2 ns (r11 −0.154 / −220). The worst path
+  is now `v_length` → the new `PIPE=1` registers in the dispatcher's
+  `ai_descriptor_validator` (about 70 logic levels of divide/modulo; the
+  validator instance area doubles, 6,464 → 13,267 µm²); the next is the SFU
+  LayerNorm output `inv_r` → `wr_data_r` (−0.530 ns), which met in r11. The
+  three DECODE settle cycles are not described to the tools (no multicycle
+  constraint), so the registered divide is still timed in one cycle. r11
+  stays the accepted netlist; a9bd9c8b needs rework or revert (owner).
 - Vectorless power is a default-activity estimate, not workload power.
 
 ## Not done
