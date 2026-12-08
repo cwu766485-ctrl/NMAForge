@@ -13,7 +13,7 @@
 | 5. P2 计算融合 | GEMM→SFU streaming，减少 SPAD 中间写回 | **未实现**。当前仍由独立命令和 scratchpad 写回连接算子。 |
 | 6. Compute Cluster UVM | 实际 Cluster、全部 Engine、共享 SPAD、跨 Engine 并发、Abort/Reset 与 feature→testpoint→coverage 闭环 | **真实 top 七引擎 UVM 三 seed 在 fixed SHA clean worktree PASS**；每 seed 3,536 words、0 mismatch/unknown、parity subset 14/14，UVM warning/error/fatal=`0/0/0`。focused covergroup=`97.92%`，DMA/completion response-client bins 未命中。一次 scratchpad read-data bit-flip mutation 被 checker 检出，恢复后同 seed PASS；八配置 Matrix 和 86-descriptor fixed-weight Transformer 也完成 clean replay。完整 REQ/fault-phase closure 与更广 mutation campaign 仍开放。见[clean replay evidence](history/COMPUTE_CLUSTER_CLEAN_REPLAY_2026-10-26.md)。 |
 | 7. P1 Matrix FSM/code coverage | 补 reachable FSM transition、reset/abort phase 与未命中分析 | **prefetch-enabled DUT profile 为 49/53 transitions（92.45%）**；15/15 状态、prefetch FSM 9/9。四个原始 miss 逐项 review；另一个 prefetch-off Golden benchmark 命中 `ST_MAC→ST_A_REQ`，不同 macro VDB 不合并百分比。Matrix child array code coverage 仍部分。 |
-| 8. Benchmark 与 ASIC PPA | Effective GOPS、MAC 利用率、SPAD traffic、cycles/token、面积、频率和功耗 | **VCS 同 seed 八配置比较完成；新 PPA 仍受输入缺失阻塞**。`dc_shell -x exit` 当前可启动，但本 checkout 没有 Matrix/Top 综合入口、时序 SDC、标准单元库或 SRAM timing view；不得用历史报告替代当前 RTL 的 PPA。 |
+| 8. Benchmark 与 ASIC PPA | Effective GOPS、MAC 利用率、SPAD traffic、cycles/token、面积、频率和功耗 | **VCS 同 seed 八配置比较完成；全 top pre-layout PPA 已有**（2026-12 更新）：`asic/run.sh` 在 TSMC28 HPC+ 上综合 ASIC 配置全 top，250 MHz（V1.7.1）与 400 MHz（研究分支 r9–r11）五 corner setup 收敛，面积/功耗见 [TSMC28 综合报告](../verification/TSMC28_SYNTHESIS_REPORT.md)。Matrix 单独的 block 级 PPA 和 SAIF 功耗仍未做。 |
 
 ## 2. 冻结基线
 
@@ -419,13 +419,12 @@ commands, artifacts, and coverage limitations are in the
 
 ### 3.8 PPA disposition
 
-`dc_shell -x exit` succeeds on the current image, so the DC executable and its
-startup license are available. However, `syn/` contains no current synthesis
-runner or timing SDC, and private TSMC standard-cell/SRAM timing inputs are
-unset. The historical sanitized 28 nm report therefore remains historical
-evidence and cannot be refreshed for the current 16×16 RTL. Area, critical
-path/Fmax and power remain unmeasured; a comparable, reproducible PPA requires
-the private library/SRAM overlay and approved clock constraints.
+Updated 2026-12-08: the paragraph previously here (no synthesis runner, libraries
+unset) is obsolete. The full top, including the 16×16 Matrix, is synthesized by
+`asic/run.sh` with the private TSMC28 HPC+ libraries and SRAM macros; pre-layout
+five-corner results at 250 MHz and 400 MHz are in the
+[TSMC28 synthesis report](../verification/TSMC28_SYNTHESIS_REPORT.md). Still
+unmeasured: Matrix-only block PPA, post-layout timing and SAIF-annotated power.
 
 ## 4. 尚未收敛的 P0/P1 项
 

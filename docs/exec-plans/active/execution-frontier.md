@@ -244,6 +244,18 @@ recorded model runs (round 40 GPT-2, round 37/38 DeiT) to 400 MHz. It is
 
 Owner decision 2026-12-08: run items 1 and 2 after r10 finishes.
 
+Status 2026-12-08 (details in the update log):
+
+| Item | Status |
+|---|---|
+| 1. DDR latency in ns | Done. INT4 1.56–1.58×; INT8 1.26× at 16-beat bursts |
+| 2. Burst / outstanding | Done. Burst 32 restores INT8 to 1.57×; adopted in the ASIC configuration (r11). Outstanding 8 not done (RTL change) |
+| 3. Bandwidth cap | Done. INT8 needs ≈ 3 GB/s at 400 MHz (1.55× at 3.2 GB/s, 1.22× at 2.0 GB/s); INT4 keeps 1.56× at 2.0 GB/s |
+| 4. Model programs | Waiting for owner approval (torch, checkpoints) |
+| 5. SAIF energy | Not run; first step of the low-power plan |
+| 6. Software cycle constants | Checked: only FPGA bring-up sets `WATCHDOG`; ASIC drivers scale by 1.6× |
+| 7. Interface clock | Documentation only |
+
 ## Next actions
 
 1. Triage the three SFU mismatches from `ccl_mixed_test` (seeds 4, 8, 9 on the

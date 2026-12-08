@@ -1,5 +1,75 @@
 # Project update log
 
+## 400 MHz re-simulation item 3: external read bandwidth cap; doc audit — 2026-12-08
+
+`dv/block/dma/env/axi_memory_model.sv` gains
+`+AXI_MEM_READ_BYTES_PER_KCYCLE=<n>`: a token bucket (four-beat depth) that
+presents a 16-byte read beat only when the credit after that cycle's refill
+covers it; 0 (default) keeps the previous timing exactly. Checks after the
+change: `make ai_smoke SEED=20261208` TEST PASS; `dv/block/dma/sim make
+uvm_regress` PASS (0 UVM error/fatal). A first version presented beats one
+cycle late and quantized every cap above 8 B/cycle to 8 B/cycle; it was fixed
+before the runs below, and the measured average DMA rate stays under each cap.
+
+Sweep (`asic/out/perf/dma_bw_sweep.sh`, private): the decode-shaped layer of
+`sw/compiler/decode_stream_bench.py`, ASIC configuration with 32-beat bursts,
+DDR latency 400 ns (100 cycles at 250 MHz, 160 at 400 MHz), read cap
+unlimited / 3.2 / 2.0 GB/s converted at each clock. 250 MHz tree: main
+9c9c322d with this memory model copied in; 400 MHz tree: a9bd9c8b plus this
+model. All 12 runs `COMPILED_PROGRAM_PASS`, bit-exact.
+
+| Weights | Read cap | Tree | Cycles | µs | DMA busy | DMA only | Avg DMA rate while busy | vs 250 MHz same cap |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| INT4 | unlimited | 250 MHz | 1,142,470 | 4,569.9 | 889,596 | 43,692 | 1.07 GB/s | 1.00× |
+| INT4 | unlimited | 400 MHz | 1,155,837 | 2,889.6 | 909,152 | 54,420 | 1.67 GB/s | 1.58× |
+| INT4 | 3.2 GB/s | 250 MHz | 1,142,819 | 4,571.3 | 890,382 | 43,865 | 1.07 GB/s | 1.00× |
+| INT4 | 3.2 GB/s | 400 MHz | 1,157,781 | 2,894.5 | 942,900 | 57,007 | 1.61 GB/s | 1.58× |
+| INT4 | 2.0 GB/s | 250 MHz | 1,144,101 | 4,576.4 | 894,520 | 44,629 | 1.06 GB/s | 1.00× |
+| INT4 | 2.0 GB/s | 400 MHz | 1,171,904 | 2,929.8 | 959,167 | 70,207 | 1.58 GB/s | 1.56× |
+| INT8 | unlimited | 250 MHz | 1,145,956 | 4,583.8 | 909,022 | 49,979 | 1.95 GB/s | 1.00× |
+| INT8 | unlimited | 400 MHz | 1,169,023 | 2,922.6 | 951,822 | 71,191 | 2.98 GB/s | 1.57× |
+| INT8 | 3.2 GB/s | 250 MHz | 1,147,812 | 4,591.2 | 902,494 | 51,167 | 1.96 GB/s | 1.00× |
+| INT8 | 3.2 GB/s | 400 MHz | 1,184,438 | 2,961.1 | 1,044,550 | 98,173 | 2.71 GB/s | 1.55× |
+| INT8 | 2.0 GB/s | 250 MHz | 1,165,569 | 4,662.3 | 938,172 | 67,046 | 1.89 GB/s | 1.00× |
+| INT8 | 2.0 GB/s | 400 MHz | 1,530,460 | 3,826.2 | 1,488,321 | 565,473 | 1.90 GB/s | 1.22× |
+
+Findings: the 400 MHz INT8 decode stream needs about 3 GB/s of sustained read
+bandwidth; with 3.2 GB/s it keeps 1.55×, with 2.0 GB/s it drops to 1.22×
+(DMA-only cycles 71 k → 565 k). INT4 weights need about 1.6 GB/s and keep
+1.56× even at 2.0 GB/s. 250 MHz is unaffected by these caps (it needs
+about 2 GB/s for INT8).
+
+Other items of the 400 MHz re-simulation plan: item 6 (cycle-based software
+constants) — the only software use is `sw/baremetal/cimforge_bringup.c`,
+`WATCHDOG=1000000` for FPGA bring-up at the FPGA clock; an ASIC driver must
+scale cycle counts by 1.6× at 400 MHz (no code change). Item 7 (interface
+clock) is documentation only (`docs/architecture/CDC_DUAL_CLOCK_INTEGRATION_ZH.md`).
+Item 4 waits for owner approval (torch and checkpoints); item 5 (SAIF energy)
+is the first step of the low-power plan.
+
+Documentation audit (stale current-state statements):
+- `docs/verification/TSMC28_SYNTHESIS_REPORT.md` rewritten as the current
+  report: flow, V1.7.1 250 MHz margin run, 400 MHz r9/r10/r11 table, open
+  items. The pre-V1.7 study is reduced to a historical note.
+- Moved to `docs/archive/verification_history/` (repository rule: history is
+  archived, not deleted) and indexed there:
+  `OLD_VS_NEW_SYNTHESIS_AUDIT.md` → `OLD_VS_NEW_SYNTHESIS_AUDIT_2026-11-07.md`;
+  `docs/verification/frontend_closeout/` → `frontend_closeout_2026-11-12/`
+  (its 128 KiB `ASIC_MAPPING_BLOCKED` readiness and `BLOCKED` PPA rows).
+  Inbound links updated.
+- `ARCHITECTURE.md` §4: ASIC SRAM mapping (38 macros through `ai_sram_1rw`)
+  and the DMA burst parameter (default 16, ASIC 32) replace the retired
+  32-macro adapter text.
+- `SYSTEM_LOW_POWER_PLAN_ZH.md`: current status and next steps at the top; P3
+  gains the local TSMC28 library inventory (ICG, SRAM SLP/SD, power switch,
+  always-on, retention, level shifter present; isolation cells and
+  low-voltage LVT/HVT/SRAM corners missing). The 2026-09 records stay as
+  history.
+- `COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md`: the "no synthesis runner,
+  libraries unset" PPA status is replaced by the current state.
+- `asic/power/README.md`: file status (normalize script current,
+  `report_saif_power.tcl` legacy, UPF draft only).
+
 ## r11 accepted; RTL fixes for the two worst ×1.1-derate paths — 2026-12-08
 
 Owner decision: r11 is the accepted 400 MHz netlist (real 2.5 ns setup closes

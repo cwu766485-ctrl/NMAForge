@@ -1,5 +1,18 @@
 # NMAForge 系统级低功耗设计与验证计划
 
+> **2026-12-08 状态。** 下文 P0–P5 的执行记录（2026-09）使用已退役的 `syn/`
+> 脚本、单一 TT 库和 smoke SAIF，命令已不可直接运行，数值也不对应当前 RTL，
+> 只作历史参考。当前 ASIC 流程是 `asic/run.sh`（DC + 五 corner PT，见
+> [TSMC28 综合报告](../verification/TSMC28_SYNTHESIS_REPORT.md)）。现状：
+> - r11（400 MHz，2.5 ns）vectorless 功耗 110.9 mW，其中 cell internal power
+>   约 99.8%，leakage 约 0.12 mW；DC 脚本**尚未插入 clock gating**。
+> - 下一步顺序：(1) 用真实 workload（decode/DeiT 程序）导出 SAIF，在 PT 上做
+>   annotated power 基线；(2) DC `-gate_clock` 加库 ICG 自动门控；(3) engine
+>   级粗粒度 clock enable；(4) SRAM `SLP`/`SD` 控制；(5) UPF 电源域与 DVFS。
+> - 库资源（2026-12-08 核对，见 P3）：ICG、SRAM sleep pin、power switch、
+>   always-on、retention、level shifter 已有；缺专用 isolation cell、LVT/HVT
+>   与 SRAM 的低电压 corner。
+
 ## 目标与边界
 
 本计划的目标是在不改变 AXI ABI、算子结果、命令生命周期或吞吐周期的前提下，减少
@@ -210,7 +223,19 @@ post-layout 或 signoff 证据，也不能声称 2.4 ns 或 400 MHz silicon 已�
 
 ### P3：工艺依赖的 ICG / UPF
 
-取得目标库后，按下列顺序实施：
+本地 TSMC28 HPC+ 7T 库资源（2026-12-08 核对，库文件不入库）：
+
+| 资源 | 现状 |
+|---|---|
+| ICG | 标准单元库有 `CKLNQ`/`CKLHQ`/`CKLNQOPTMA`（`clock_gating_integrated_cell`） |
+| SRAM 低功耗 pin | macro 有 `SLP`（light sleep）和 `SD`（shut down），当前 wrapper 接 0 |
+| Power switch / always-on / retention | `cg` 库：header `HDR*`，`PTBUF/PTINV/PTDFCN`，retention `RSDFC*`（仅 SVT） |
+| Level shifter | SVT 双电压库中 `LVLLH`/`LVLLHC`/`LVLSRLH` 等 18 个 |
+| 低电压 corner | SVT 与 `cg` 库 0.72–1.05 V；LVT/HVT 只有 5 个标称 corner；SRAM 最低 0.81 V |
+| PG pin | 标准单元与 SRAM `.lib` 均含 `pg_pin` |
+| 缺失 | 专用 isolation cell；LVT/HVT 与 SRAM 低电压 corner；power-aware 仿真模型待确认 |
+
+按下列顺序实施：
 
 1. 用工艺指定 ICG cell 和门控检查约束映射 P2 的 CE；
 2. 先做 AON control + switchable compute，SRAM 是否 retention 由 macro 支持决定；

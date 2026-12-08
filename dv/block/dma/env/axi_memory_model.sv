@@ -131,9 +131,20 @@ module axi_memory_model #(
     // Optional DDR-like read timing (plusargs, default off = legacy timing):
     //   +AXI_MEM_READ_LATENCY=<n>  first beat no earlier than n cycles after
     //                              its AR handshake (queued ARs overlap);
-    //   +AXI_MEM_STREAM=1          beats back to back (RVALID stays high).
+    //   +AXI_MEM_STREAM=1          beats back to back (RVALID stays high);
+    //   +AXI_MEM_READ_BYTES_PER_KCYCLE=<n>
+    //                              external read bandwidth cap: at most n bytes
+    //                              per 1000 cycles (token bucket, four-beat
+    //                              depth; 0 = unlimited). A 16-byte beat is
+    //                              presented only when, after the refill of
+    //                              the presenting cycle, 16 bytes of credit
+    //                              exist.
     integer    cfg_read_latency = 0;
     integer    cfg_read_stream = 0;
+    integer    cfg_read_bw = 0;
+    longint    bw_credit_r;         // milli-bytes
+    localparam longint BW_BEAT = 16000;
+    localparam longint BW_CAP  = 64000;
     longint    mem_cycle_r;
     longint    read_time_fifo [0:3];
     initial begin
@@ -141,8 +152,25 @@ module axi_memory_model #(
             cfg_read_latency = 0;
         if (!$value$plusargs("AXI_MEM_STREAM=%d", cfg_read_stream))
             cfg_read_stream = 0;
-        if (cfg_read_latency != 0 || cfg_read_stream != 0)
-            $display("AXI_MEM_TIMING read_latency=%0d stream=%0d", cfg_read_latency, cfg_read_stream);
+        if (!$value$plusargs("AXI_MEM_READ_BYTES_PER_KCYCLE=%d", cfg_read_bw))
+            cfg_read_bw = 0;
+        if (cfg_read_latency != 0 || cfg_read_stream != 0 || cfg_read_bw != 0)
+            $display("AXI_MEM_TIMING read_latency=%0d stream=%0d read_bytes_per_kcycle=%0d",
+                     cfg_read_latency, cfg_read_stream, cfg_read_bw);
+    end
+    // Credit after this cycle's refill and accepted beat.
+    wire    bw_beat_taken = rvalid && rready;
+    longint bw_credit_next;
+    always @(*) begin
+        bw_credit_next = bw_credit_r + cfg_read_bw;
+        if (bw_credit_next > BW_CAP) bw_credit_next = BW_CAP;
+        if (bw_beat_taken) bw_credit_next = bw_credit_next - BW_BEAT;
+    end
+    wire bw_present_ok = (cfg_read_bw == 0) || (bw_credit_next >= BW_BEAT);
+    wire bw_stream_ok  = (cfg_read_bw == 0) || (bw_credit_next >= BW_BEAT);
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) bw_credit_r <= BW_CAP;
+        else if (cfg_read_bw != 0) bw_credit_r <= bw_credit_next;
     end
     wire read_dequeue = !read_active_r && !rvalid && read_q_count_r != 0 &&
                         (mem_cycle_r >= read_time_fifo[read_q_head_r]);
@@ -470,7 +498,7 @@ module axi_memory_model #(
             if (read_active_r && !rvalid) begin
                 if (read_gap_r != 2'd0) begin
                     read_gap_r <= read_gap_r - 2'd1;
-                end else begin
+                end else if (bw_present_ok) begin
                     if (read_addr_error) rdata <= 128'd0;
                     else if (read_size_r == AXI_SIZE_128B)
                         rdata <= {mem[read_word_addr+3],mem[read_word_addr+2],mem[read_word_addr+1],mem[read_word_addr]};
@@ -489,7 +517,7 @@ module axi_memory_model #(
                 end
             end
 
-            if (rvalid && rready && !rlast && (cfg_read_stream != 0)) begin
+            if (rvalid && rready && !rlast && (cfg_read_stream != 0) && bw_stream_ok) begin
                 // Streaming: present the next beat in the accepting cycle.
                 read_idx_r <= read_idx_r + 8'd1;
                 if (stream_addr_error) rdata <= 128'd0;

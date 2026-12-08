@@ -30,7 +30,7 @@ retry was not completed. The corrected runner now validates the requested
 operating condition and rejects zero-area/unmapped output. The historical
 full-top 512 KiB report has no retained source SHA, netlist, exact SDC or raw
 report archive and cannot be reproduced from the released tree. Details are
-in the [historical/current synthesis audit](../verification/OLD_VS_NEW_SYNTHESIS_AUDIT.md).
+in the [historical/current synthesis audit](../archive/verification_history/OLD_VS_NEW_SYNTHESIS_AUDIT_2026-11-07.md).
 
 Innovation 1 shows useful gains for batched M=8/16 Matrix-core GEMV when
 B-fold Cache is enabled, but the H=4 single-token Transformer Decode showed
