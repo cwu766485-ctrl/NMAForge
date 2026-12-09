@@ -86,8 +86,9 @@ module ccl_spad_bfm (
     function automatic int port_engine(int p);
         return (p < 7) ? p : (p == P_CNM) ? 2 : 3;
     endfunction
-    function automatic bit parity_hit(int e);
+    function automatic bit parity_hit(int e, bit word_port = 1'b0);
         bit hit;
+        if (parity_word_only && !word_port) return 1'b0;
         if (eparity_arm[e]) begin
             if (eparity_skip[e] != 0) begin eparity_skip[e]--; return 1'b0; end
             eparity_arm[e] = 1'b0;
@@ -162,7 +163,7 @@ module ccl_spad_bfm (
                     if (r.due <= word_last_due[i]) r.due = word_last_due[i] + 1;
                     word_last_due[i] = r.due;
                     r.data = prot ? 32'd0 : read_word(word_addr(i));
-                    r.err = prot || parity_hit(i);
+                    r.err = prot || parity_hit(i, 1'b1);
                     if (r.err && !prot) stat_parity_errors++;
                     if (lat > stat_max_latency) stat_max_latency = lat;
                     word_q[i].push_back(r);

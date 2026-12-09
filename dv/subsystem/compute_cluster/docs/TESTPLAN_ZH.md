@@ -99,8 +99,9 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP28 | 同周期 abort × watchdog 优先级：7 个引擎各跑一条固定命令，watchdog limit W∈{6,11,20}，abort 在 launch 后 W−6..W+6 周期扫描，使部分 launch 的 abort 与 watchdog 同周期 | `ccl_prio_test` + tb 优先级监视器 | 完成 |
 | TP29 | SPEC 边界：FP 奇数长度，最后一个字的高半字两个操作数都填 NaN，不得参与计算（REQ-CL-026）；KV 地址运算：token/head 乘积、两者之和、最后一个字地址越过 2^32 时报 `ERR_CONFIG` 且不发请求，不溢出但越过 SPAD 时报 `ERR_SPAD`（REQ-CL-025）；Conv 宽度 128 合法、129 报 `ERR_CONFIG`（REQ-CL-024）；Matrix dst 4 字节对齐但非 16 字节对齐：走 32 bit 写回退路径，带 accumulate 时报 `ERR_CONFIG`（Line 合同 v1.5） | `ccl_boundary2_test` | 完成 |
 | TP30 | 每一对引擎（21 对）同周期 done（REQ-PC-005）：先单独测出每个引擎命令的时长，较长的先启动，较短的按时长差延迟启动，按实测 done 差值自适应调整，直到两个 done 落在同一周期；另有 5 组三个引擎同周期 done。各条命令的结果照常与 golden 比对。SPAD 口设为独立（`single_grant=0`），避免仲裁改变命令时长 | `ccl_same_done_test` | 完成（每个种子两两 21/21、三个 5/5） |
-| TP32 | 每个周期的 abort 和 watchdog：7 个引擎各跑一条固定命令（每次操作数相同），先测时长 L，abort 依次放在 launch 后第 1..L−1 个周期，再把 watchdog limit 依次设为 1..L−1。另有 3 条变体命令经过默认命令不走的状态：scalar 0x11 带 bias、Matrix GEMM 带 bias 且 K=8、SFU stream LayerNorm（除法和开方阶段）。命令经过的每个状态都会遇到这两种终止，“状态 → ERROR” 弧不再依赖随机时机 | `ccl_err_sweep_test` | 完成（修复 F7 后；每个种子约 3,400 个 launch）；O1 已写入 SPEC（REQ-CL-029） |
+| TP32 | 每个周期的 abort 和 watchdog：7 个引擎各跑一条固定命令（每次操作数相同），先测时长 L，abort 依次放在 launch 后第 1..L−1 个周期，再把 watchdog limit 依次设为 1..L−1。另有 3 条变体命令经过默认命令不走的状态：scalar 0x11 带 bias、Matrix GEMM 带 bias 且 K=8、SFU stream LayerNorm（除法和开方阶段）。命令经过的每个状态都会遇到这两种终止，“状态 → ERROR” 弧不再依赖随机时机 | `ccl_err_sweep_test` | 完成（修复 F7 后；每个种子约 3,400 个 launch）；O1 已写入 SPEC（REQ-CL-029）。2026-12-09 加变体 2：Matrix 0x52 B bulk fill 两个 panel（M=1、N=32、K=32）、SFU legacy LayerNorm（长度 20、gamma=1、带 beta）、KV byte-scatter append |
 | TP33 | 功能覆盖收敛（按 cov7 的缺口）：宏 opcode 0x40–0x42 到达 cluster 时落到 scalar，必须报 `ERR_OP` 且不访问 SPAD；26 个 opcode 各在 launch 后 1–24 周期 abort 一次；SPAD 读延迟 1（比产品的 2 快）下 26 个 opcode 各跑普通与边界参数，再跑 60 个并发带故障的 launch | `ccl_cov_close_test` | 完成 |
+| TP34 | FSM 弧收敛（按 int2 的 FSM 缺口）：SFU legacy LayerNorm 长度 16/32（均值、方差的 2 的幂精确除法）和 20，gamma 取自 src1 或 src1=0，beta 开/关；legacy RMSNorm src1=0；legacy REQUANT_I8 线性 INT8 打包（dst 在 src0 下方一个字，不走 stream）；Matrix 字模式 bias（bias 基址非 16 字节对齐）上的 protection 和 parity；Matrix 0x52 B bulk fill 配 4 字节对齐、非 16 字节对齐的 dst（每个 panel 经 `ST_NEXT` 结束）；FP 先出 abort/parity/protection/watchdog 错误，再发配置非法的命令。然后同样的形状叠加 TP17 故障组合、和其他引擎并发 40 次 | `ccl_fsm_close_test` | 完成；发现 F8、F9 |
 | TP31 | 完成字段：所有成功完成比对 `result`、`element_count`，检查 `cycle_count` 上界 | 所有测试 | 发现问题 F6（仅 accumulate 的 result 字） |
 
 ### Feature → 验证点矩阵
@@ -260,6 +261,44 @@ VCS V-2023.12-SP1，`make regress RUN_STAMP=int2`：
   （写明原因，最好用 VC Formal FCA 证明）；protection/parity 与 watchdog 同周期尚未
   定向构造。
 
+### 2026-12-09 FSM 弧收敛（int3 / int4）
+
+`nmaforge-v1.7.2-400mhz` 加 F8、F9 修复，VCS V-2023.12-SP1：
+
+- 新增 TP34（`ccl_fsm_close_test`，5 个种子）和 TP32 变体 2。TP34 第一次运行就发现 F8、F9（见第 7 节）。
+- `make regress RUN_STAMP=int3`：`CCL_REGRESS_PASS runs=117 default_build=103 option_builds=14`。
+  int3 后把 TP32 变体 2 的 LayerNorm 从长度 16 改成 20（长度 ≤16 走 cache，不经过 `ST_LN_VAR_WAIT`），
+  重跑 `make regress RUN_STAMP=int4`：同样 117/117 通过。
+- int4 检查量（默认构建 103 次运行）：19,467 个 launch，13,940 个按 golden 或注入码检查；写入账本
+  1,711,720 字节，0 个意外写入；错误前缀 3,848 次，0 错；完成字段 6,305 次，0 错；early done 0，
+  late write 0。唯一的 mismatch 仍是 `ccl_selfcheck_test` 故意注入的写错误。
+- 合并覆盖率（`tb_ccl_top.dut`）：
+
+| 指标 | int2 | int4 |
+|---|---:|---:|
+| line | 90.47 | 91.87 |
+| cond | 86.29 | 87.47 |
+| toggle | 84.68 | 84.77 |
+| FSM | 87.62 | **92.68** |
+| branch | 89.69 | 91.01 |
+| 功能覆盖 launch / done / pair busy / pair done | 100 / 100 / 100 / 100 | 100 / 100 / 100 / 100 |
+
+- FSM 剩下 31 个未覆盖项（状态 + 弧，按 module 计），逐条看过 RTL，都不可达或不属于产品配置。
+  除掉这些项后 FSM 为 100%：
+
+| 类别 | 未覆盖项 | 原因 |
+|---|---|---|
+| research opcode | SFU `ST_RP_*`（0x3b TENSOR_REPACK）4 个状态及其弧、`ST_IDLE->ST_RP_SETUP`；`ST_VEC_B_WAIT->ST_VEC_A_REQ`（只有 0x3a RESIDUAL_REQUANT 打包） | 0x3a/0x3b 只在隔离的研究分支实现，不属于产品 ABI（见 SPEC_ZH 的研究候选说明），产品 bench 不发 |
+| 死代码 | SFU `ST_RMS_WRITE->ST_VEC_WRITE` | 只有 RMSNorm/LayerNorm 进入 `ST_RMS_WRITE`，其中 `op_r==OP_RESIDUAL_I32` 分支永远不成立 |
+| 参数 | Matrix `ST_MAC->ST_A_REQ`、`ST_PREFETCH_WAIT->ST_A_REQ`、`ST_A_REQ->ST_PREP_MAC` | 只在 `ENABLE_NEXT_K_PREFETCH=0` 时存在（产品为 1）；进入 `ST_A_REQ` 的其他路径都把 `k_group_r` 清零，`gemv_a_line_reuse` 不成立。Matrix block 的 `core-no-prefetch-*` 目标覆盖这个配置 |
+| 条件排除 | Matrix `ST_ERROR->ST_ERROR_DRAIN`、`ST_IDLE->ST_ERROR_DRAIN` | abort/watchdog 分支要求 `state_r` 不是 `ST_ERROR`/`ST_ERROR_DRAIN` 且 `busy`；IDLE 时没有在途的 banked 请求。Matrix formal `ap_idle_does_not_enter_error_drain`、`ap_error_does_not_reenter_error_drain` 证明这两条 |
+| 条件排除 | CNM core `ST_ERROR->ST_DRAIN`、`ST_IDLE->ST_DRAIN`；lane controller `ST_IDLE->ST_ERROR`（4 个实例） | 分支要求 `busy`（core 还要求不在 `ST_ERROR`/`ST_DRAIN`）；`busy` 与离开 IDLE 同拍置 1，回到 IDLE 时同拍清 0 |
+| 条件排除 | SFU stream `P_FINISH->P_DRAIN` | 终止分支要求 `phase_r` 不是 `P_DRAIN`/`P_FINISH`（最后写回不可打断，REQ-CL-029） |
+| 条件排除 | FP `pending_error_r` 从 ABORT/CONFIG/PARITY/WATCHDOG 到 PROTECTION（`ST_WRITE` 的写保护） | 只有 `pending_error_r==ERR_NONE` 时才进入 `ST_WRITE`，所以 `ST_WRITE` 里的前一个值只能是 NONE |
+
+- 这些排除还没有做成 URG exclusion 文件；条件排除项计划用 VC Formal FCA 逐条证明。
+- 剩下的 line/cond/branch/toggle 缺口还没逐项分析（下一步）。
+
 ## 7. 发现的 RTL 问题
 
 **F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
@@ -373,3 +412,30 @@ scalar、CNM、Matrix、Conv、KV 允许 W 个 busy 周期（`cycle_count == W` 
   `P_LN_MEAN` 除法完成的周期；48 和 50 都正常。随机测试要碰到这一个周期很难。
 - 复现（修复前）：`make run TEST=ccl_err_sweep_test SEED=1 KNOBS="+CCL_SWEEP_REPRO=4,1,49,0"`
   （driver 报 `op 0x38 did not finish`）。
+
+**F8：0x52 B bulk fill 在 dst 4 字节对齐、非 16 字节对齐时，第二个及之后的 panel 结果错误。**
+M=1、N>16、不带 bias 的 0x52 走 B bulk fill（stream 模式），panel 之间由 `ST_GEMV_B_FILL` 推进
+（等读 drain、清 `gemv_b_panel_cached_r`、kick 下一个 panel 的第一组 B）。dst 16 字节对齐时最后一次
+写走 line store，`gemv_cached_last_write` 直接交给 `ST_GEMV_B_FILL`；dst 只 4 字节对齐时写回走
+32 bit 回退路径，经 `ST_NEXT` 结束 panel。`ST_NEXT` 自己推进 `col_tile_r`，但不清
+`gemv_b_panel_cached_r`、不设 `gemv_panel_advance_pending_r`，下一个 panel 命中上一个 panel 的
+B cache，列 16 以后全部算错，不报错。SPEC 对 0x52 的 dst 只要求字对齐，所以产品可以碰到。
+
+- 修复：`ST_NEXT` 在 stream bulk fill 且还有下一个 panel 时，和 `gemv_cached_last_write` 一样设
+  `gemv_panel_advance_pending_r`、转入 `ST_GEMV_B_FILL`，由它推进 panel。
+- 之前 0x52 宽 N 只配 16 字节对齐的 dst 测过（top smoke 和 TP11），`ST_NEXT->ST_GEMV_B_FILL` 从没覆盖。
+- 复现（修复前）：`make run TEST=ccl_fsm_close_test SEED=1`（0x52 M=1 N=32/48/64，dst=+0xC004，
+  每个种子 300–540 个 mismatch，从 `dst+0x40` 开始）。
+
+**F9：Matrix 字模式 bias 读出错时不等在途的读就报 done。** bias 基址非 16 字节对齐（或列数不是
+4 的倍数）时，bias 走字端口逐字读。`ST_BIAS_REQ` 的 protection 错误和 `ST_BIAS_WAIT` 的 parity 错误
+直接进 `ST_ERROR`，一个周期后报 done，不等 banked prefetch 的读；被拒绝的 bias 读本身也还会回一个
+响应（`ai_compute_spad_mux` 对每个被接收的读都回响应）。abort/watchdog 落在字模式 bias 读期间时，
+`ST_ERROR_DRAIN` 也只等 banked FIFO，不等这个字读。残留响应会送到已经空闲（或已开始下一条命令）的引擎。
+
+- 修复：这两处改进 `ST_ERROR_DRAIN`；新增 `bias_word_rd_pending_r`（字端口 bias 读被接收时置 1，
+  响应返回时清 0），`ST_ERROR_DRAIN` 等 banked FIFO 和它都清空。
+- 复现（修复前）：`make run TEST=ccl_fsm_close_test SEED=2`（`CCL_EARLY_DONE`：0x30 bias@+0x8004，
+  code 6，1 个读在途）。
+- Matrix block TB（`tb_ai_tensor_matrix_core_random.sv`）以前对被拒绝的读不回响应，和产品不一致；
+  修复后这个 TB 会卡在 `ST_ERROR_DRAIN`。已改成和 `ai_compute_spad_mux` 一样回响应（数据为 0）。

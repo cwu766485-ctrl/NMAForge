@@ -22,6 +22,7 @@ package ccl_mem_pkg;
     bit [6:0]    parity_engines  = 7'h7f; // engines whose read responses may carry parity errors
     bit          parity_once     = 1'b0; // clear parity_pct after the first injected error
     int unsigned parity_skip     = 0;    // eligible read lanes to pass before injecting
+    bit          parity_word_only = 1'b0; // inject only on word-port reads (Matrix bias in word mode)
 
     // Per-engine fault arms for concurrent random injection (TP17): a denied
     // window per engine, and one parity error on engine e after

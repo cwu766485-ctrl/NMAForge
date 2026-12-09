@@ -400,3 +400,14 @@ class ccl_cov_close_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP34: FSM arc closure (legacy SFU norm/pack, Matrix word-mode bias faults
+// and unaligned bulk fill, FP error followed by a configuration error).
+class ccl_fsm_close_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_fsm_close_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_fsm_close_seq s = ccl_fsm_close_seq::type_id::create("fsm_close");
+        s.start(env.agent.sqr);
+    endtask
+endclass

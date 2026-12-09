@@ -1,5 +1,39 @@
 # Project update log
 
+## Compute cluster FSM-arc closure, CCL-BUG-F8/F9 — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`. New TP34 `ccl_fsm_close_test` and TP32
+variant 2 (`dv/subsystem/compute_cluster/`) target the FSM arcs left open by
+int2. TP34 found two Matrix bugs, fixed in
+`rtl/compute/matrix/ai_tensor_matrix_core.v`:
+
+- CCL-BUG-F8: 0x52 B bulk fill (M=1, N>16, no bias) with a word- but not
+  16-byte-aligned `dst` computed every panel after the first from the
+  previous panel's B. `ST_NEXT` now hands the panel advance to
+  `ST_GEMV_B_FILL`.
+- CCL-BUG-F9: a word-mode bias protection/parity fault completed with reads
+  in flight. Both now enter `ST_ERROR_DRAIN`, which also waits for an
+  outstanding word-port bias read.
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int4`:
+  `CCL_REGRESS_PASS runs=117 default_build=103 option_builds=14`; 19,467
+  launches, 0 ledger/prefix/counter errors. Coverage on `tb_ccl_top.dut`:
+  line 91.87, cond 87.47, toggle 84.77, FSM 92.68 (int2: 87.62), branch
+  91.01, functional 100. Remaining FSM items classified in the cluster test
+  plan (research opcodes, dead code, `ENABLE_NEXT_K_PREFETCH=0` only,
+  condition-excluded).
+- `cd dv/subsystem/top_smoke/sim && make ai_smoke`, `make ai_cnm_signoff`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: PASS.
+- `make -C dv/block/compute/matrix/sim core-random-regress SEEDS='20261021 20261022 20261023'`:
+  PASS after the block TB's SPAD model was changed to answer denied reads,
+  as `ai_compute_spad_mux` does (it hung in `ST_ERROR_DRAIN` before).
+- `make -C dv/block/compute/matrix/formal fsm-guards`: not concluded; timed
+  out at 360 s (and at 1500 s for the unmodified RTL) with the host
+  overloaded by the r13 DC run. Rerun pending.
+- The r13 synthesis tree predates these fixes.
+
 ## V1.7.2 branch and documentation refresh — 2026-12-09
 
 New branch `nmaforge-v1.7.2-400mhz` (pushed) = `research/nmaforge-v1.7.1-400mhz`

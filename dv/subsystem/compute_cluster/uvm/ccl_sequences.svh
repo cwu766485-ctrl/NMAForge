@@ -237,6 +237,46 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     task wait_all_idle();
         for (int e = 0; e < 7; e++) wait_engine_idle(e);
     endtask
+
+    // --- shapes that reach the less common FSM arcs (TP34, err_sweep variant 2)
+    // SFU RMSNorm/LayerNorm on the legacy FSM: the destination sits one word
+    // below src0, which the stream path rejects. gamma_zero passes src1=0
+    // (gamma = 1.0 without reads).
+    task sfu_norm_legacy(bit [7:0] op, int unsigned len, bit gamma_zero, bit beta);
+        ccl_launch_item it = new_item(op, 4);
+        if (!no_wait) wait_engine_idle(4);
+        it.length = len; it.k = len; it.aux0 = 4; it.shift = 0; it.activation = 0; it.flags = 8'd0;
+        it.bias_enable = (op == 8'h38) && beta;
+        it.src0 = it.src0 + 32'h100;
+        it.dst = it.src0 - 4;
+        fill_word(it.src0 - 4, len + 1, -1024, 1023);
+        if (gamma_zero) it.src1 = 32'd0;
+        else fill_word(it.src1, len, 0, 32767);
+        if (it.bias_enable) fill_word(it.bias_base, len);
+        if (fault_next == F_PROT_WR) fault_next = F_PROT_RD;  // dst lies in the src0 window
+        finish_launch(it, 4);
+    endtask
+    // GEMV K-fold (0x52), INT8 K elements; M=1, N>16, no bias selects the
+    // B bulk fill with one panel per 16 columns.
+    task gemv_kfold(bit [15:0] m, bit [15:0] n, bit [15:0] k, bit bias = 1'b0);
+        ccl_launch_item it = new_item(8'h52, 3);
+        it.m = m; it.n = n; it.k = k; it.length = k; it.bias_enable = bias;
+        it.flags = {7'd0, bias}; it.shift = 0; it.activation = 0;
+        prep_launch(it, 3, 16*m*((k+15)/16), k*((n+15)/16)*16, bias ? n : 0, 4*m*n, 0, -8, 7);
+    endtask
+    // KV_WRITE Matrix-B token append (byte scatter), 16 features, capacity 16.
+    task kv_scatter_append();
+        ccl_launch_item it = new_item(8'h43, 6);
+        if (!no_wait) wait_engine_idle(6);
+        it.flags = 8'h01; it.length = 16; it.k = 16;
+        it.src0_stride = 32'd16; it.src1_stride = 32'd256;
+        it.aux0 = {16'd1, 16'd5};
+        fill_word(it.src0, 16);
+        fill_word(it.dst, 320, -2147483647, 2147483647);
+        parity_skip_max = 2;
+        finish_launch(it, 6);
+        parity_skip_max = -1;
+    endtask
 endclass
 
 // One launch per engine, serially.
@@ -1406,8 +1446,9 @@ class ccl_err_sweep_seq extends ccl_same_done_seq;
                 it.m = 4; it.k = 4; it.length = 4; it.bias_enable = 1'b1;
                 prep_launch(it, 0, 16, 64, 4, 16, 0, -8, 7);
             end
-            3: matrix_gemm(16, 32, 8, 1, 2, 0);
-            default: begin
+            3: if (variant == 2) gemv_kfold(1, 32, 32); else matrix_gemm(16, 32, 8, 1, 2, 0);
+            6: kv_scatter_append();
+            default: if (variant == 2) sfu_norm_legacy(8'h38, 20, 1'b1, 1'b1); else begin
                 ccl_launch_item it = new_item(8'h38, 4);
                 it.length = 32; it.k = 32; it.aux0 = 4; it.bias_enable = 1'b1;
                 prep_launch(it, 4, 128, 128, 32, 128, 1, -1024, 1023, 0, 32767);
@@ -1463,6 +1504,10 @@ class ccl_err_sweep_seq extends ccl_same_done_seq;
         for (int e = 0; e < 7; e++) if (e != 2 || CNM_PRESENT) sweep(e);
         variant = 1;
         sweep(0); sweep(3); sweep(4);
+        // variant 2: Matrix B bulk fill over two panels, SFU legacy
+        // LayerNorm (length 20, gamma=1, beta), KV byte-scatter append
+        variant = 2;
+        sweep(3); sweep(4); sweep(6);
     endtask
 endclass
 
@@ -1507,5 +1552,124 @@ class ccl_cov_close_seq extends ccl_mixed_seq;
         mixed_launches = 60;
         super.body();   // mixed faults and concurrency at latency 1
         ccl_mem_pkg::lat_min = lmin; ccl_mem_pkg::lat_max = lmax;
+    endtask
+endclass
+
+// TP34: FSM arc closure, from the int2 FSM holes (see TESTPLAN section 9).
+// - SFU legacy LayerNorm at lengths 16 and 32 (exact power-of-two mean and
+//   variance) and 20, with gamma from src1 or src1=0, beta on and off;
+//   legacy RMSNorm with src1=0.
+// - SFU legacy REQUANT_I8 with linear INT8 packing (flags[4]): a destination
+//   one word below src0 keeps it off the stream path.
+// - Matrix bias in word mode (bias base not 16-byte aligned): a protection
+//   window on the bias words and a parity error on the first word-port read.
+// - Matrix 0x52 B bulk fill (M=1, N>16, no bias) with a destination that is
+//   word- but not 16-byte aligned, so each panel ends through ST_NEXT.
+// - FP dot: an abort, parity, protection or watchdog error followed by a
+//   launch with an invalid configuration (pending error -> ERR_CONFIG).
+class ccl_fsm_close_seq extends ccl_mixed_seq;
+    `uvm_object_utils(ccl_fsm_close_seq)
+    function new(string name = "ccl_fsm_close_seq"); super.new(name); endfunction
+
+    task requant_pack_legacy(int unsigned len);
+        ccl_launch_item it = new_item(8'h36, 4);
+        wait_engine_idle(4);
+        it.length = len; it.k = len; it.flags = 8'h10; it.shift = 5'($urandom_range(8, 0));
+        it.activation = 0;
+        it.src0 = it.src0 + 32'h100;
+        it.dst = it.src0 - 4;
+        fill_word(it.src0 - 4, len + 1, -40000, 40000);
+        if (fault_next == F_PROT_WR) fault_next = F_PROT_RD;  // dst lies in the src0 window
+        finish_launch(it, 4);
+    endtask
+
+    task matrix_bias_fault(bit parity);
+        ccl_launch_item it = new_item(8'h30, 3);
+        it.m = 16; it.n = 32; it.k = 16; it.length = 16; it.bias_enable = 1'b1;
+        it.shift = 0; it.activation = 0;
+        it.bias_base = it.bias_base + 4;   // word mode: bias base not 16-byte aligned
+        wait_engine_idle(3);
+        fill_int8(it.src0, 16*16); fill_int8(it.src1, 16*32);
+        fill_word(it.bias_base, 32); clear_dst(it.dst, 4*16*32);
+        if (parity) begin
+            ccl_mem_pkg::parity_word_only = 1'b1;
+            ccl_mem_pkg::eparity_skip[3] = 0;
+            ccl_mem_pkg::eparity_arm[3] = 1'b1;
+            expect_error[3] = fault_code(3, 1'b1);
+            launch_fault_pending = F_PARITY;
+        end else begin
+            ccl_mem_pkg::eprot_lo[3] = it.bias_base;
+            ccl_mem_pkg::eprot_hi[3] = it.bias_base + 4*32;
+            ccl_mem_pkg::eprot_en[3] = 1'b1;
+            expect_error[3] = fault_code(3, 1'b0);
+            launch_fault_pending = F_PROT_RD;
+        end
+        launch(it);
+        wait_engine_idle(3);
+        ccl_mem_pkg::parity_word_only = 1'b0;
+    endtask
+
+    task gemv_bulk_unaligned(bit [15:0] n, bit [15:0] k);
+        ccl_launch_item it = new_item(8'h52, 3);
+        it.m = 1; it.n = n; it.k = k; it.length = k; it.bias_enable = 1'b0;
+        it.flags = 8'd0; it.shift = 0; it.activation = 0;
+        it.dst = it.dst + 4;
+        prep_launch(it, 3, 16*((k+15)/16), k*((n+15)/16)*16, 0, 4*n, 0, -8, 7);
+    endtask
+
+    task fp_error_then_config(fault_e f);
+        ccl_launch_item it = new_item(8'h51, 1);
+        it.length = 16; it.k = 16; it.m = 1; it.n = 1;
+        wait_engine_idle(1);
+        fill_half(it.src0, 16, 1'b1); fill_half(it.src1, 16, 1'b1); clear_dst(it.dst, 64);
+        if (f == F_ABORT) abort_after_next = $urandom_range(6, 2);
+        else fault_next = f;
+        finish_launch(it, 1);
+        wait_engine_idle(1);
+        it = new_item(8'h51, 1);
+        it.length = 0; it.k = 0; it.m = 1; it.n = 1;
+        expect_error[1] = ERR_CONFIG;
+        launch_fault_pending = F_CONFIG;
+        launch(it);
+        wait_engine_idle(1);
+    endtask
+
+    task body();
+        int unsigned ln_lens[3] = '{16, 32, 20};
+        int unsigned rq_lens[5] = '{1, 4, 7, 16, 61};
+        concurrent = 1'b0;
+        foreach (ln_lens[i])
+            for (int g = 0; g < 2; g++)
+                for (int b = 0; b < 2; b++) sfu_norm_legacy(8'h38, ln_lens[i], g[0], b[0]);
+        for (int g = 0; g < 2; g++) begin
+            sfu_norm_legacy(8'h33, 16, g[0], 1'b0);
+            sfu_norm_legacy(8'h33, $urandom_range(64, 17), g[0], 1'b0);
+        end
+        foreach (rq_lens[i]) requant_pack_legacy(rq_lens[i]);
+        matrix_bias_fault(1'b0); matrix_bias_fault(1'b1);
+        matrix_bias_fault(1'b0); matrix_bias_fault(1'b1);
+        gemv_bulk_unaligned(32, 32); gemv_bulk_unaligned(48, 64); gemv_bulk_unaligned(64, 16);
+        fp_error_then_config(F_ABORT);
+        fp_error_then_config(F_PARITY);
+        fp_error_then_config(F_PROT_RD);
+        fp_error_then_config(F_WATCHDOG);
+        wait_all_idle();
+        // the same shapes with the TP17 fault mix and other engines running
+        concurrent = 1'b1;
+        repeat (40) begin
+            fault_next = pick_fault();
+            if ($urandom_range(99, 0) < abort_pct) abort_after_next = $urandom_range(400, 1);
+            case ($urandom_range(3, 0))
+                0: sfu_norm_legacy($urandom_range(1, 0) ? 8'h38 : 8'h33, $urandom_range(1, 0) ? 16 : 32,
+                                   $urandom_range(1, 0), $urandom_range(1, 0));
+                1: requant_pack_legacy($urandom_range(64, 1));
+                2: gemv_bulk_unaligned(16 * $urandom_range(4, 2), 16 * $urandom_range(4, 1));
+                default: begin
+                    int others[5] = '{0, 1, 2, 5, 6};
+                    run_engine(others[$urandom_range(4, 0)]);
+                end
+            endcase
+        end
+        wait_all_idle();
     endtask
 endclass

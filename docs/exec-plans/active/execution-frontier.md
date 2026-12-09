@@ -5,7 +5,29 @@ Status: 2026-12-09 · `main` at 9c9c322d (V1.7.1, PR #15) · **latest branch
 compute cluster fixes + stand-alone cluster UVM; RTL `ab25e730` ·
 Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
 
-## Latest state (resume here) — 2026-12-09 06:00
+## Latest state (resume here) — 2026-12-09 15:30
+
+- Main worktree is on `nmaforge-v1.7.2-400mhz`; `NMAForge-int` is removed
+  automatically once r13 ends.
+- **Cluster FSM-arc closure done (local commit, not pushed):** TP34
+  `ccl_fsm_close_test` + TP32 variant 2. TP34 found two Matrix RTL bugs,
+  fixed in `ai_tensor_matrix_core.v`: CCL-BUG-F8 (0x52 bulk fill wrong after
+  the first panel with a word-aligned `dst`) and CCL-BUG-F9 (word-mode bias
+  fault completes with reads in flight). `make regress RUN_STAMP=int4`:
+  117/117 PASS; FSM 87.62 → 92.68, line 91.87, cond 87.47, branch 91.01,
+  functional 100. The 31 remaining FSM items are unreachable or outside the
+  product configuration (table in the cluster test plan, section 6).
+  Top gates on the fixed RTL: `make ai_smoke`, `make ai_cnm_signoff`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345` PASS; Matrix block
+  `core-random-regress` (3 seeds) PASS after its SPAD model was made to
+  answer denied reads. Matrix `fsm-guards` formal did not finish within
+  360 s/1500 s while DC runs (the unmodified RTL does not finish either;
+  host overloaded): rerun after r13.
+- **r13 does not contain F8/F9** (its tree is RTL `ab25e730`). Its timing
+  result still stands for the closure decision; a later resynthesis must
+  include the Matrix change (small: one flag, two transitions).
+
+## Earlier state — 2026-12-09 06:00
 
 - Docs refreshed for V1.7.2: README/README_ZH, product baseline, VPLAN,
   verification matrix, bug register (CCL-BUG-F1…F5, F7), compute-engine
@@ -26,8 +48,8 @@ Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
   accumulator, dispatcher); fallback run at DC 2.3 ns (r9 setting, +0.163 ns).
 - Branch cleanup done: stale local/remote branches deleted, unmerged ones kept
   as `archive/*` tags on origin.
-- Next verification: FSM-arc triage of the cluster bench (reachable →
-  directed, unreachable → VC Formal FCA); protection/parity + watchdog same
+- Next verification: VC Formal FCA for the condition-excluded FSM arcs, URG
+  exclusion file; line/cond/branch gaps; protection/parity + watchdog same
   cycle; rerun top-level UVM, DMA UVM and the FP suite on V1.7.2.
 
 ## Earlier state — 2026-12-08 23:50
