@@ -186,8 +186,8 @@ module tb_ccl_top;
     // Two or more classes in the first event cycle of a task: the completion
     // code must follow the table (strict, all engines). A first event alone
     // followed by other classes in later cycles: the SPEC fixes "first
-    // sampled error wins" for Mixed FP only (strict); the other engines are
-    // counted per outcome for review (observation O2).
+    // sampled error wins" for Mixed FP; Matrix keeps it too since the O2 fix
+    // (both strict); the other engines are counted per outcome (O2).
     logic [4:0] ev_now[7];
     always_comb begin
         for (int e = 0; e < 7; e++) ev_now[e] = '0;
@@ -247,11 +247,11 @@ module tb_ccl_top;
                         prio2_cross_other[e]++;
                         if (!prio2_other_kinds.exists(k)) prio2_other_kinds[k] = 0;
                         prio2_other_kinds[k] = prio2_other_kinds[k] + 1;
-                        if (e == 1) begin
+                        if (e == 1 || e == 3) begin
                             prio_errors++;
                             uvm_pkg::uvm_report_error("CCL_PRIO", $sformatf(
-                                "engine 1 (Mixed FP): first event %05b, later %05b, completed code %0d, SPEC first-sampled error wants %0d",
-                                ev_first[e], ev_later[e], got, want));
+                                "engine %0d: first event %05b, later %05b, completed code %0d, first-sampled error wants %0d",
+                                e, ev_first[e], ev_later[e], got, want));
                         end
                     end
                 end

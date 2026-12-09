@@ -1,5 +1,34 @@
 # Project update log
 
+## Matrix first-error fix (O2), SFU per-pass faults, Matrix shape sweep — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`.
+
+- RTL: `rtl/compute/matrix/ai_tensor_matrix_core.v` keeps the first sampled
+  error as the final cause: in `ST_ERROR`/`ST_ERROR_DRAIN` a protection or
+  parity response of a read still in flight is only drained (and the
+  `main_fault_trap` mirror matches). Before, a software abort could complete
+  with PARITY. `COMPUTE_CLUSTER_SPEC_ZH.md` 4.2.2 updated; Scalar/CNM/SFU
+  cross-cycle cause documented as implementation-defined.
+- DV: TP38 `ccl_sfu_phase_test` (parity at every pass boundary and protection
+  turned on mid-command for the SFU legacy multi-pass ops); TP36 adds 0x53
+  with M not a multiple of 16 and 60 random Matrix shapes under
+  back-pressure; tb monitor checks Matrix cross-cycle strictly. Golden model
+  M5: 0x52 shape contract (M<=16, N<=16 or 32..256 step 16) -> ERR_CONFIG.
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int6`:
+  `CCL_REGRESS_PASS runs=124 default_build=110 option_builds=14`; 20,793
+  launches, 0 ledger/prefix/counter/priority errors. Coverage on
+  `tb_ccl_top.dut`: line 94.63, cond 89.52, toggle 85.11, FSM 92.68, branch
+  93.75, functional 100.
+- `cd dv/subsystem/top_smoke/sim && make ai_smoke`, `make ai_cnm_signoff`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: PASS.
+- `make -C dv/block/compute/matrix/sim core-random-regress SEEDS='20261021 20261022 20261023'`: PASS.
+- `make -C dv/block/compute/matrix/formal fsm-guards`: does not finish within
+  its 360 s limit (1 of 5 proven, 4 still running); a 1-hour run is pending.
+
 ## Compute cluster priority, data-edge and counter test points (TP35–TP37) — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz`, DV only (no RTL change). New in

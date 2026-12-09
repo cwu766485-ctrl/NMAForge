@@ -679,6 +679,11 @@ class ai_golden_model_registry extends uvm_object;
         if (m_size == 0 || n_size == 0 || k_elems == 0) begin
             exp.skip_reason = "INVALID_GEMV_KFOLD_DIMS"; return exp;
         end
+        // SPEC 0x52 shape contract: 1<=M<=16, N<=16 or N=32,48,...,256; the
+        // Matrix core rejects other shapes at start with ERR_CONFIG
+        if (m_size > 16 || n_size > 256 || (n_size > 16 && n_size[3:0] != 4'd0)) begin
+            exp.expected_error = 4'd1; exp.element_count = 0; exp.supported = 1'b1; return exp;
+        end
         for (r = 0; r < m_size; r++) begin
             for (c = 0; c < n_size; c++) begin
                 acc = 64'sd0;

@@ -432,3 +432,14 @@ class ccl_edge_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP38: SPAD faults in the later passes of the SFU legacy operations.
+class ccl_sfu_phase_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_sfu_phase_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_sfu_phase_seq s = ccl_sfu_phase_seq::type_id::create("sfu_phase");
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        s.start(env.agent.sqr);
+    endtask
+endclass

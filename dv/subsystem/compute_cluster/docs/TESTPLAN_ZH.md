@@ -103,9 +103,10 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP33 | 功能覆盖收敛（按 cov7 的缺口）：宏 opcode 0x40–0x42 到达 cluster 时落到 scalar，必须报 `ERR_OP` 且不访问 SPAD；26 个 opcode 各在 launch 后 1–24 周期 abort 一次；SPAD 读延迟 1（比产品的 2 快）下 26 个 opcode 各跑普通与边界参数，再跑 60 个并发带故障的 launch | `ccl_cov_close_test` | 完成 |
 | TP34 | FSM 弧收敛（按 int2 的 FSM 缺口）：SFU legacy LayerNorm 长度 16/32（均值、方差的 2 的幂精确除法）和 20，gamma 取自 src1 或 src1=0，beta 开/关；legacy RMSNorm src1=0；legacy REQUANT_I8 线性 INT8 打包（dst 在 src0 下方一个字，不走 stream）；Matrix 字模式 bias（bias 基址非 16 字节对齐）上的 protection 和 parity；Matrix 0x52 B bulk fill 配 4 字节对齐、非 16 字节对齐的 dst（每个 panel 经 `ST_NEXT` 结束）；FP 先出 abort/parity/protection/watchdog 错误，再发配置非法的命令。然后同样的形状叠加 TP17 故障组合、和其他引擎并发 40 次 | `ccl_fsm_close_test` | 完成；发现 F8、F9 |
 | TP31 | 完成字段：所有成功完成比对 `result`、`element_count`，检查 `cycle_count` 上界 | 所有测试 | 发现问题 F6（仅 accumulate 的 result 字） |
-| TP35 | SPAD 故障 × abort/watchdog 优先级（SPEC §4.2.2）：7 个引擎 × 4 种故障（首个读 protection、首个读 parity、5 个好读之后的 parity、首个写 protection），每种故障先单独跑一次（操作数、故障、时序每次相同），测出引擎看到故障的周期 D，再把 abort 放在 launch 后 D−8..D+4 各一次、watchdog limit 设为 D−8..D+4 各一次。tb 优先级监视器按引擎自己的 SPAD 错误输入逐周期记录 abort / watchdog / protection（FP 分读、写）/ parity：首个事件周期有两类以上同时成立时，完成码必须符合 §4.2.2 表（所有引擎严格）；首个事件之后出现其他事件时，FP 按 SPEC 的“先采到的错误保持”严格检查，其他引擎按结果分类统计（O2）。最后写回阶段（FP `ST_WRITE`、SFU stream `P_FINISH`）不采 abort/watchdog（REQ-CL-029），不算事件。scoreboard 接受注入码、`ERR_ABORT`，或（watchdog 扫描时）`ERR_WATCHDOG`，仍检查 late write 和前缀 | `ccl_prio2_test` + tb 监视器 | 完成；同周期 0 错；发现 O2 |
-| TP36 | 数据/形状边界：Matrix GEMM bias 接近 ±(2^31−1)（post-process 饱和，含 shift、ReLU）及 accumulate 旧值接近同侧极值（epilogue `sat_add_i32` 饱和）；FP BF16 乘积接近 2^127 时和上溢为 ±Inf、Inf 加有限值、x·y + x·(−y) 精确抵消为 +0、大项抵消后剩小项、尾数 24 个 1 舍入进位上溢为 +Inf、1−2^−24+1 舍入进位为 2.0、和落入 FP32 subnormal；SFU legacy REQUANT_I8 tile 打包（`flags=0x30`，dst 在 src0 下方一个字）4×4..16×16；0x53 线性输出（`aux0[7]`）N=4（M=4、64）和 N=16（M=16、32、128）；0x53 tile forwarding：16×16 capture（`aux0[5]`）后接 consume（`aux0[6]`，src0 = 上一条的 dst，K=4），K1=1/2/4、N2=16/32，另有一次 src0 不等于 tag（不命中）。forwarding 不得改变结果 | `ccl_edge_test` | 完成；修正 golden model M4 |
+| TP35 | SPAD 故障 × abort/watchdog 优先级（SPEC §4.2.2）：7 个引擎 × 4 种故障（首个读 protection、首个读 parity、5 个好读之后的 parity、首个写 protection），每种故障先单独跑一次（操作数、故障、时序每次相同），测出引擎看到故障的周期 D，再把 abort 放在 launch 后 D−8..D+4 各一次、watchdog limit 设为 D−8..D+4 各一次。tb 优先级监视器按引擎自己的 SPAD 错误输入逐周期记录 abort / watchdog / protection（FP 分读、写）/ parity：首个事件周期有两类以上同时成立时，完成码必须符合 §4.2.2 表（所有引擎严格）；首个事件之后出现其他事件时，FP 和 Matrix（O2 修复后）按“先采到的错误保持”严格检查，Scalar/CNM/SFU 按结果分类统计（O2）。最后写回阶段（FP `ST_WRITE`、SFU stream `P_FINISH`）不采 abort/watchdog（REQ-CL-029），不算事件。scoreboard 接受注入码、`ERR_ABORT`，或（watchdog 扫描时）`ERR_WATCHDOG`，仍检查 late write 和前缀 | `ccl_prio2_test` + tb 监视器 | 完成；同周期 0 错；发现 O2（Matrix 已修复） |
+| TP36 | 数据/形状边界：Matrix GEMM bias 接近 ±(2^31−1)（post-process 饱和，含 shift、ReLU）及 accumulate 旧值接近同侧极值（epilogue `sat_add_i32` 饱和）；FP BF16 乘积接近 2^127 时和上溢为 ±Inf、Inf 加有限值、x·y + x·(−y) 精确抵消为 +0、大项抵消后剩小项、尾数 24 个 1 舍入进位上溢为 +Inf、1−2^−24+1 舍入进位为 2.0、和落入 FP32 subnormal；SFU legacy REQUANT_I8 tile 打包（`flags=0x30`，dst 在 src0 下方一个字）4×4..16×16；0x53 线性输出（`aux0[7]`）N=4（M=4、64）和 N=16（M=16、32、128）；0x53 tile forwarding：16×16 capture（`aux0[5]`）后接 consume（`aux0[6]`，src0 = 上一条的 dst，K=4），K1=1/2/4、N2=16/32，另有一次 src0 不等于 tag（不命中）。forwarding 不得改变结果。2026-12-09 补：0x53 M 不是 16 的倍数（线性 N=16/N=4 和 tile 输出，走非 ping-pong 的逐 line 写回）；60 个随机 Matrix 形状（0x30 M/N=4..64、K=1..16、bias/shift/激活随机；0x52 M=1..16、N≤16 或 32..128、K=1..80、bias 随机，1/8 用非法 N 预期 `ERR_CONFIG`），一半在 SPAD 反压下 | `ccl_edge_test` | 完成；修正 golden model M4、M5 |
 | TP37 | 完成计数精确值：干净完成时 `cycle_count` 必须等于 bench 测得的 launch→done 边沿数减 1（7 个引擎在 opcode、mixed（含反压）运行中实测都恒为 1，之后改为严格检查，替代 TP31 的上界检查）；scoreboard 输出各引擎差值直方图 `CCL_CYCLE_GAP` | 所有测试 | 完成 |
+| TP38 | SFU legacy 多 pass 算子后续 pass 的 SPAD 故障：softmax/causal softmax（长度 260/270，3 个 pass）、RMSNorm（1030 走第二遍读、40）、LayerNorm（1030 带 beta 5 个读阶段、40 带 beta、20 走 row cache）、residual（dst 与 src0 重叠）。每条命令先单独跑一次测出读数 R，再在每个 pass 边界（L−1、L、L+1、2L−1…、R−1）各注入一次 parity；在第 L、L+1、2L、2L+1、R−2 个读之后把源区（src0/gamma/beta）改成受保护，打到第二、三个 pass 的 protection；gamma（src1）、beta、residual 第二源静态保护 | `ccl_sfu_phase_test` | 完成；每 pass 的 protection/parity 分支全部覆盖 |
 
 ### Feature → 验证点矩阵
 
@@ -332,6 +333,36 @@ VCS V-2023.12-SP1，`make regress RUN_STAMP=int2`：
   abort/reset 边界已由 TP10、TP30、TP32 覆盖。FP32 加法器 subnormal 舍入进位到最小正规数
   （`ai_fp32_add.v` 163–165 行）仍未覆盖：BF16/FP16 乘积凑不出需要舍入的 subnormal 和。
 
+### 2026-12-09 O2 的 Matrix 修复、SFU 分 pass 故障、Matrix 形状扫描（int6）
+
+`nmaforge-v1.7.2-400mhz` 加 O2 的 Matrix 修复（`ai_tensor_matrix_core.v`：protection/parity 分支在
+`ST_ERROR`/`ST_ERROR_DRAIN` 中不改原因码），VCS V-2023.12-SP1。新增 TP38（`ccl_sfu_phase_test`），
+TP36 补 0x53 非 16 倍数 M 和 60 个随机 Matrix 形状；golden model 补 M5（0x52 形状合同）。
+
+- `make regress RUN_STAMP=int6`（在单独 worktree `NMAForge-v172dv` 上）：
+  `CCL_REGRESS_PASS runs=124 default_build=110 option_builds=14`。
+- 检查量（默认构建 110 次运行）：20,793 个 launch，14,938 个按 golden 或注入码检查；写入账本
+  2,774,760 字节，0 错；错误前缀 3,945 次，0 错；完成字段 6,944 次，0 错；early done 0，late write 0；
+  tb 优先级监视器 0 错（Matrix 跨周期也严格检查）。唯一的 mismatch 是 `ccl_selfcheck_test` 故意注入的。
+- 顶层 gate（同一 RTL）：`make ai_smoke`、`make ai_cnm_signoff`、`make ai_run AI_RANDOM_CASES=20
+  AI_SEED=12345` 通过；Matrix block `core-random-regress`（3 个种子）通过。
+- Matrix `fsm-guards` formal：Makefile 的 360 s 时限内只证完 `ap_prefetch_wait_does_not_fall_back_to_a_req`，
+  其余 4 条已过 vacuity 检查仍在证明（F8/F9 之后即如此，机器空闲时也一样）；1 小时长跑结果待补。
+- 合并覆盖率（`tb_ccl_top.dut`）：
+
+| 指标 | int5 | int6 |
+|---|---:|---:|
+| line | 93.41 | **94.63** |
+| cond | 89.35 | 89.52 |
+| toggle | 85.00 | 85.11 |
+| FSM | 92.68 | 92.68 |
+| branch | 92.76 | **93.75** |
+| 功能覆盖 | 100 | 100 |
+
+- SFU legacy core 剩下的未覆盖行：research opcode 0x3a/0x3b（repack、residual requant）和除法/开方
+  NUMERIC 分支（数值上不可达）。Matrix 剩下的主要是 `ENABLE_NEXT_K_PREFETCH=0` 分支、tile forwarding
+  在 buffer 1 上的 copy、少数 prefetch 时序组合，下一步逐条分类。
+
 ## 7. 发现的 RTL 问题
 
 **F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
@@ -395,6 +426,8 @@ SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些
   element count 按 M·N/4。NPU v2 SPEC §3.2 规定每行写一条 128 bit line（`dst + 16r`），N=4 时
   低 32 bit 是这一行、高 96 bit 写 0；RTL 符合 SPEC，element count 是每行 4 个字（4M）。N=16 两者相同，
   所以以前的测试没有发现。golden 已按 SPEC 改（TP36 发现）。
+- M5：golden model 的 0x52 没有 SPEC 形状合同检查（1≤M≤16，N≤16 或 N=32、48…256），非法 N（如 57）
+  照算并预期成功；RTL 按合同报 `ERR_CONFIG`。golden 已补合同检查（TP36 随机形状发现）。
 
 **F5：SFU legacy 状态机被终止时不等共享除法器/开方单元空闲。**
 `ai_tensor_sfu_core.v` 的 `ST_ERROR`（watchdog、abort、SPAD 故障）只等读 drain
@@ -449,7 +482,11 @@ scalar、CNM、Matrix、Conv、KV 允许 W 个 busy 周期（`cycle_count == W` 
 - 不影响结果数据：late write 0、错误前缀 0 错、early done 0；只影响 completion 里的原因码。
 - 方向也不一致：Scalar/CNM/SFU 是后来的 abort/watchdog 覆盖先出现的 SPAD 错误，Matrix 反过来，是
   后来的 parity 覆盖先出现的 abort/watchdog（软件 abort 之后可能收到 PARITY）。
-- 建议二选一：(a) SPEC 把“先采到的错误保持”推广到所有引擎（以引擎 SPAD 端口上的错误出现时刻为准），Scalar、CNM、SFU、Matrix 都要改 RTL；其中 Scalar/CNM 要在接收/响应当拍锁存原因，改动比 Matrix（错误分支排除 `ST_ERROR_DRAIN`）大；
+- **处理（2026-12-09）：** Matrix 改成先采到的错误保持：`ai_tensor_matrix_core.v` 的 protection/parity
+  分支（及镜像 `main_fault_trap`）只在不处于 `ST_ERROR`/`ST_ERROR_DRAIN` 时生效，在途响应只 drain。
+  TP35 重跑 Matrix 跨周期 22/22 先到者保持，tb 对 Matrix 改为严格检查。Scalar/CNM/SFU 的行为写入
+  `COMPUTE_CLUSTER_SPEC_ZH.md` §4.2.2 说明（跨周期原因实现相关，软件不得依赖），RTL 暂不改。
+- 原建议二选一：(a) SPEC 把“先采到的错误保持”推广到所有引擎（以引擎 SPAD 端口上的错误出现时刻为准），Scalar、CNM、SFU、Matrix 都要改 RTL；其中 Scalar/CNM 要在接收/响应当拍锁存原因，改动比 Matrix（错误分支排除 `ST_ERROR_DRAIN`）大；
   (b) SPEC 写明跨周期原因由各引擎实现决定，并列出上表。现在 tb 只统计（`CCL_PRIO2_SUMMARY`、
   `CCL_PRIO2_OTHER`），不判失败；FP 严格检查。
 

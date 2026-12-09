@@ -310,9 +310,11 @@ R52 在固定测试 SHA 上仅使用已分配的 Activation 0/1/2，对 VDOT/GEM
 | Engine | 同拍运行时优先级（高 → 低） | 证据边界 |
 |---|---|---|
 | Scalar INT8、CNM、SFU | Abort > Watchdog > Protection > Parity | 单故障有码表测试；CNM/SFU 本轮增加 Abort 与已到期 Watchdog 同拍测试；完整 Fault × Phase 未闭环 |
-| Matrix | Abort > Watchdog > Protection > Parity > bank-response context/config | Matrix core 定向回归检查已到期 Watchdog 同拍 Abort 和 Abort 与 bank parity/protection；并发 Phase 矩阵仍部分 |
+| Matrix | Abort > Watchdog > Protection > Parity > bank-response context/config；跨周期先采到的错误保持为最终原因（进入 `ST_ERROR`/`ST_ERROR_DRAIN` 后，在途读的 protection/parity 响应只 drain，不改原因码） | Matrix core 定向回归检查已到期 Watchdog 同拍 Abort 和 Abort 与 bank parity/protection；cluster TP35 逐周期扫描 SPAD 故障 × abort/watchdog，同拍与跨周期均严格检查（2026-12-09） |
 | Conv、KV | Watchdog > Abort > 合并 SPAD error | 本轮逐个检查 Watchdog 已到期时与 Abort/SPAD error 同拍 |
 | Mixed FP | 当前尚无 pending error 时，Parity > Read Protection > Write Protection > Abort > Watchdog；跨周期先采到的错误保持为最终原因 | R176 在 BF16/FP16 检查同拍结果写 Protection+Abort 最终报告 Protection；R178 检查同拍 Parity 响应+Abort 最终报告 Parity；R179 检查 Abort 与已到期 Watchdog 同拍时报告 Abort。读 Protection+Abort 同拍接受请求因 abort 门控尚无合法可达性结论，其余同拍组合和故障阶段仍待测 |
+
+**跨周期原因（2026-12-09，cluster TP35 实测）：** Mixed FP、Matrix、Conv、KV 保持先采到的错误。Scalar INT8、CNM、SFU 目前在 SPAD 错误被引擎确认之前（Scalar：等被拒绝读的响应；CNM：lane 错误经 lane controller 汇总；SFU stream：统一终止锁存），后到的 Abort/Watchdog 会成为最终原因。这三个引擎的跨周期原因暂定为实现相关，软件不得依赖；结果数据与已提交前缀不受影响。
 
 #### 4.2.3 已提交输出前缀
 

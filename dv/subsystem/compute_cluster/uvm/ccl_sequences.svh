@@ -1861,6 +1861,42 @@ class ccl_edge_seq extends ccl_base_seq;
         wait_engine_idle(3);
     endtask
 
+    // 0x53 legacy (tile) output with M not a multiple of 16: no ping-pong
+    // write-back, the per-line fallback path
+    task matrix_fused_partial(bit [15:0] m, bit [15:0] n, bit [15:0] k);
+        ccl_launch_item it = new_item(8'h53, 3);
+        wait_engine_idle(3);
+        it.m = m; it.n = n; it.k = k; it.length = k;
+        it.aux0 = 32'($urandom_range(10, 0));
+        fill_int8(it.src0, 4 * m * k, -128, 127); fill_int8(it.src1, 4 * n * k, -128, 127);
+        clear_dst(it.dst, m * n);
+        finish_launch(it, 3);
+    endtask
+
+    // random Matrix shapes (0x30 N=4..64, K=1..16; 0x52 M=1..16, N<=16 or
+    // 32..128 step 16 (1 in 8 illegal), K=1..80, bias), half of them under SPAD back-pressure, for the
+    // prefetch / B-group / panel paths fixed shapes do not reach
+    task matrix_shape_sweep(int unsigned count);
+        repeat (count) begin
+            bit slow = $urandom_range(1, 0);
+            wait_engine_idle(3);
+            ccl_mem_pkg::ready_pct = slow ? $urandom_range(80, 40) : 100;
+            ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = slow ? $urandom_range(6, 2) : 2;
+            if ($urandom_range(1, 0))
+                matrix_gemm(4 * $urandom_range(16, 1), 4 * $urandom_range(16, 1), $urandom_range(16, 1),
+                            $urandom_range(1, 0), $urandom_range(3, 0), $urandom_range(2, 0));
+            else begin
+                // legal N (<=16 or a multiple of 16 up to 256); 1 in 8 an
+                // illegal N that the core must reject with ERR_CONFIG
+                int unsigned n = ($urandom_range(7, 0) == 0) ? $urandom_range(63, 17) :
+                                 $urandom_range(1, 0) ? $urandom_range(16, 1) : 16 * $urandom_range(8, 2);
+                gemv_kfold($urandom_range(16, 1), n, $urandom_range(80, 1), $urandom_range(1, 0));
+            end
+        end
+        wait_engine_idle(3);
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+    endtask
+
     task body();
         concurrent = 1'b0;
         for (int i = 0; i < 2; i++) begin
@@ -1875,8 +1911,107 @@ class ccl_edge_seq extends ccl_base_seq;
         requant_tile_legacy(8, 12); requant_tile_legacy(16, 16);
         matrix_lin(4, 4, 1); matrix_lin(64, 4, 2); matrix_lin(16, 16, 4); matrix_lin(32, 16, 3);
         matrix_lin(128, 16, 1);
+        matrix_lin(4, 16, 2); matrix_lin(8, 16, 3); matrix_lin(20, 16, 1); matrix_lin(36, 16, 4);
+        matrix_lin(12, 4, 2); matrix_lin(20, 4, 1);
+        matrix_fused_partial(4, 16, 2); matrix_fused_partial(8, 32, 4); matrix_fused_partial(20, 16, 3);
+        matrix_fused_partial(12, 4, 1);
+        matrix_shape_sweep(60);
         tile_forward(1'b1, 4, 16); tile_forward(1'b1, 2, 32); tile_forward(1'b0, 4, 16);
         tile_forward(1'b1, 1, 16);
         wait_all_idle();
+    endtask
+endclass
+
+// TP38: SPAD faults in the later passes of the SFU legacy multi-pass
+// operations (softmax / causal softmax 257..320, RMSNorm and LayerNorm past
+// the row cache and short, residual add with an aliased destination). Every
+// command is replayed with the same operands: once clean to count its read
+// admissions R, then with one parity error at each pass boundary (L-1, L,
+// L+1, 2L-1, ...), with the source window turned protected after L or 2L
+// reads (protection in the second or third pass), and with a protected
+// gamma (src1), beta (bias_base) or second residual source.
+class ccl_sfu_phase_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_sfu_phase_seq)
+    int unsigned base_seed;
+    function new(string name = "ccl_sfu_phase_seq"); super.new(name); endfunction
+
+    // kind 0: clean, 1: parity after arg good reads, 2: window slot arg
+    // protected from the start, 3: source slots protected after arg reads
+    task legacy(bit [7:0] op, int unsigned len, bit beta, int kind, int unsigned arg);
+        int e = 4;
+        ccl_launch_item it = new_item(op, e);
+        wait_engine_idle(e);
+        process::self().srandom(base_seed + 4096 * op + len);
+        it.shift = 0; it.activation = 0; it.flags = 8'd0;
+        it.length = len; it.k = len;
+        case (op)
+            8'h32, 8'h39: begin
+                if (op == 8'h39) it.aux0 = len / 2;
+                fill_word(it.src0, len, -2048, 2047); clear_dst(it.dst, 4 * len);
+            end
+            8'h33, 8'h38: begin
+                it.aux0 = 4; it.bias_enable = beta;
+                fill_word(it.src0, len, -1024, 1023); fill_word(it.src1, len, 0, 32767);
+                if (beta) fill_word(it.bias_base, len);
+                clear_dst(it.dst, 4 * len);
+            end
+            default: begin  // 0x34 residual, dst one word below src0
+                it.src0 = it.src0 + 32'h100; it.src1 = it.src1 + 32'h100; it.dst = it.src0 - 4;
+                fill_word(it.src0 - 4, len + 1, -100000, 100000);
+                fill_word(it.src1 - 4, len + 1, -100000, 100000);
+            end
+        endcase
+        case (kind)
+            1: begin
+                ccl_mem_pkg::eparity_skip[e] = arg; ccl_mem_pkg::eparity_arm[e] = 1'b1;
+                expect_error[e] = ERR_PARITY; launch_fault_pending = F_PARITY;
+            end
+            2: begin
+                ccl_mem_pkg::eprot_lo[e] = win(e, arg); ccl_mem_pkg::eprot_hi[e] = win(e, arg) + 32'h4000;
+                ccl_mem_pkg::eprot_en[e] = 1'b1;
+                expect_error[e] = ERR_PROTECTION; launch_fault_pending = F_PROT_RD;
+            end
+            3: begin
+                expect_error[e] = ERR_PROTECTION; launch_fault_pending = F_PROT_RD;
+                fork begin
+                    @(posedge vif.aclk iff vif.engine_busy[e] === 1'b1);
+                    while (vif.engine_busy[e] === 1'b1 && ccl_mem_pkg::rd_count[e] < arg) @(posedge vif.aclk);
+                    // every source slot (src0, gamma/src1, beta), not dst: the
+                    // row-cache LayerNorm reads only gamma/beta after pass 1
+                    if (vif.engine_busy[e] === 1'b1) begin
+                        ccl_mem_pkg::eprot_lo[e] = win(e, 0); ccl_mem_pkg::eprot_hi[e] = win(e, 3);
+                        ccl_mem_pkg::eprot_en[e] = 1'b1;
+                    end
+                end join_none
+            end
+            default: ;
+        endcase
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    task sweep(bit [7:0] op, int unsigned len, bit beta);
+        int unsigned r, pts[$], dyn[$];
+        legacy(op, len, beta, 0, 0);
+        r = ccl_mem_pkg::rd_count[4];
+        `uvm_info("CCL_SFU_PHASE", $sformatf("op 0x%02h len %0d beta %0d: %0d reads", op, len, beta, r), UVM_LOW)
+        pts = '{0, len - 1, len, len + 1, 2 * len - 1, 2 * len, 2 * len + 1, 3 * len - 1, 3 * len,
+                r / 3, r / 2, r - 2, r - 1};
+        pts = pts.unique();
+        foreach (pts[i]) if (pts[i] < r) legacy(op, len, beta, 1, pts[i]);
+        dyn = '{len, len + 1, 2 * len, 2 * len + 1, r - 2};
+        dyn = dyn.unique();
+        foreach (dyn[i]) if (dyn[i] > 0 && dyn[i] < r - 1) legacy(op, len, beta, 3, dyn[i]);
+        if (op == 8'h33 || op == 8'h38 || op == 8'h34) legacy(op, len, beta, 2, 1);  // gamma / second source
+        if (op == 8'h38 && beta) legacy(op, len, beta, 2, 2);                         // beta
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        base_seed = $urandom;
+        sweep(8'h32, 260, 0); sweep(8'h39, 270, 0);
+        sweep(8'h33, 1030, 0); sweep(8'h33, 40, 0);
+        sweep(8'h38, 1030, 1); sweep(8'h38, 40, 1); sweep(8'h38, 20, 0);
+        sweep(8'h34, 32, 0);
     endtask
 endclass

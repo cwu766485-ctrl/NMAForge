@@ -1640,7 +1640,8 @@ module ai_tensor_matrix_core #(
     wire main_fault_trap =
         (busy && abort && (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
         (watchdog_expired && (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
-        banked_request_fault || banked_response_fault ||
+        ((banked_request_fault || banked_response_fault) &&
+         (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
         banked_response_context_fault || matrix_overlap_write_fault;
     wire start_config_invalid =
         !valid_operation || invalid_dimensions || invalid_alignment ||
@@ -2267,10 +2268,15 @@ module ai_tensor_matrix_core #(
                          (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_WATCHDOG;
                 state_r <= ST_ERROR_DRAIN;
-            end else if (banked_request_fault) begin
+            // The first sampled error stays the final cause (SPEC 4.2.2,
+            // O2): once in ST_ERROR/ST_ERROR_DRAIN, a protection or parity
+            // response of a read still in flight is only drained.
+            end else if (banked_request_fault && (state_r != ST_ERROR) &&
+                         (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_PROTECTION;
                 state_r <= ST_ERROR_DRAIN;
-            end else if (banked_response_fault) begin
+            end else if (banked_response_fault && (state_r != ST_ERROR) &&
+                         (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_PARITY;
                 state_r <= ST_ERROR_DRAIN;
             end else if (banked_response_context_fault) begin
