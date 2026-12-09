@@ -391,6 +391,17 @@ class ccl_err_sweep_test extends ccl_fault_test_base;
     endtask
 endclass
 
+// TP35: SPAD fault x abort/watchdog priority (SPEC 4.2.2).
+class ccl_prio2_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_prio2_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_prio2_seq s = ccl_prio2_seq::type_id::create("prio2");
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
 // TP33: functional coverage closure (macro opcodes, op x abort, latency 1).
 class ccl_cov_close_test extends ccl_fault_test_base;
     `uvm_component_utils(ccl_cov_close_test)
@@ -408,6 +419,16 @@ class ccl_fsm_close_test extends ccl_fault_test_base;
     function new(string name, uvm_component parent); super.new(name, parent); endfunction
     task run_fault_seq();
         ccl_fsm_close_seq s = ccl_fsm_close_seq::type_id::create("fsm_close");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP36: data and shape edges.
+class ccl_edge_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_edge_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_edge_seq s = ccl_edge_seq::type_id::create("edge");
         s.start(env.agent.sqr);
     endtask
 endclass

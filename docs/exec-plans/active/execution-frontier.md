@@ -5,7 +5,22 @@ Status: 2026-12-09 · `main` at 9c9c322d (V1.7.1, PR #15) · **latest branch
 compute cluster fixes + stand-alone cluster UVM; RTL `ab25e730` ·
 Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
 
-## Latest state (resume here) — 2026-12-09 15:30
+## Latest state (resume here) — 2026-12-09 17:00
+
+- **Cluster TP35–TP37 (DV only, local commit, not pushed):** SPAD fault ×
+  abort/watchdog priority (`ccl_prio2_test`), data/shape edges
+  (`ccl_edge_test`), strict `cycle_count`. `make regress RUN_STAMP=int5`:
+  123/123 PASS; line 93.41, cond 89.35, branch 92.76, FSM 92.68. Golden fix
+  M4 (0x53 linearized N=4). **Open decision O2:** cross-cycle final error
+  cause differs per engine (Scalar/CNM/SFU: later abort/watchdog wins;
+  Matrix: later parity wins) — SPEC either generalizes "first sampled wins"
+  (RTL change in four engines) or documents per-engine behaviour. See the
+  cluster test plan.
+- The main worktree is now on `nmaforge-v1.8-asic-lec-power` with V1.8 work
+  in progress; this commit was made from a separate worktree on
+  `nmaforge-v1.7.2-400mhz`.
+
+## Earlier state — 2026-12-09 15:30
 
 - Main worktree is on `nmaforge-v1.7.2-400mhz`; `NMAForge-int` is removed
   automatically once r13 ends.

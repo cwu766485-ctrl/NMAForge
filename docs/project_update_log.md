@@ -1,5 +1,37 @@
 # Project update log
 
+## Compute cluster priority, data-edge and counter test points (TP35–TP37) — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`, DV only (no RTL change). New in
+`dv/subsystem/compute_cluster/`:
+
+- TP35 `ccl_prio2_test`: SPAD fault (read/write protection, parity) swept
+  against abort and the watchdog per engine; the tb priority monitor now
+  checks SPEC 4.2.2 for every same-cycle pair (all engines) and the
+  first-sampled rule across cycles for Mixed FP. 0 priority errors.
+  Observation O2 (needs a SPEC decision): across cycles, Scalar/CNM/SFU let a
+  later abort/watchdog replace an earlier SPAD error, and Matrix lets a later
+  in-flight parity response replace an earlier abort/watchdog; FP, Conv, KV
+  keep the first. Data is unaffected (0 late writes, 0 prefix errors).
+- TP36 `ccl_edge_test`: Matrix bias/accumulate saturation, FP32 adder
+  overflow / rounding carry / exact cancellation, SFU legacy tile pack, 0x53
+  linearized output and tile-forward capture->consume. Found M4, a shared
+  golden-model bug (`dv/uvm/env/model/ai_golden_model_registry.svh`): 0x53
+  `aux0[7]` with N=4 must write one 16-byte line per row (NPU v2 SPEC 3.2);
+  the RTL was right. N=16 (used by the top e2e) is unchanged.
+- TP37: clean completions must have `cycle_count == launch-to-done - 1` on
+  every engine (strict; was an upper bound).
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int5`:
+  `CCL_REGRESS_PASS runs=123 default_build=109 option_builds=14`; 20,306
+  launches, 14,453 checked, 0 ledger/prefix/counter/priority errors. Coverage
+  on `tb_ccl_top.dut`: line 93.41, cond 89.35, toggle 85.00, FSM 92.68,
+  branch 92.76, functional 100 (int4: 91.87 / 87.47 / 84.77 / 92.68 / 91.01).
+- Details: `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md` (TP35–TP37,
+  section "2026-12-09 优先级、数据边界和计数精确值（int5）", O2, M4).
+
 ## Compute cluster FSM-arc closure, CCL-BUG-F8/F9 — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz`. New TP34 `ccl_fsm_close_test` and TP32

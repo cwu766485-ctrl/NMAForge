@@ -24,6 +24,16 @@ package ccl_pkg;
     // complete with (-1: use the golden model). Consumed at launch.
     int expect_error[7] = '{default: -1};
 
+    // TP35: an alternative error code the next launch on an engine may
+    // complete with instead of expect_error (-1: none). Used when a sweep
+    // places the watchdog around an injected SPAD fault; the white-box
+    // priority monitor in tb_ccl_top decides which of the two is correct.
+    int expect_alt[7] = '{default: -1};
+    // TP35/TP37: edges from the launch to the first injected fault the
+    // engine saw, and from the launch to done, of each engine's last
+    // completed launch (0: no fault).
+    longint unsigned last_fault_delta[7], last_done_delta[7];
+
     // Fault class of the next launch per engine and the back-pressure phase,
     // for functional coverage (set by sequences/tests, sampled at launch).
     typedef enum int {F_NONE, F_PROT_RD, F_PROT_WR, F_PARITY, F_WATCHDOG, F_ABORT, F_RESET, F_CONFIG} fault_e;
