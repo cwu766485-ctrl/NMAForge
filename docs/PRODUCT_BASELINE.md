@@ -245,14 +245,14 @@ Details: [static-analysis report](verification/STATIC_ANALYSIS_REPORT.md) ·
 
 | Step | V1.7.2 (400 MHz) | V1.7.1 (250 MHz, `main`) |
 |---|---|---|
-| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT+LVT, 32-beat DMA burst; DC at 2.2 ns (over-constrained). Accepted netlist r11 (RTL `8d315f3c`); r13 on `ab25e730` running | DC at 3.6 ns, SVT |
-| PrimeTime STA | PT V-2023.12-SP2 at 2.5 ns, five corners: setup WNS +0.146 (ssg −40 °C) to +0.632 ns; ×1.1 delay-derate probe −0.075 ns. Area 1,764,466 µm², vectorless power 110.9 mW | PT at 4.0 ns: setup WNS +0.280 to +1.179 ns |
+| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT+LVT, 32-beat DMA burst; DC at 2.2 ns (over-constrained). Accepted netlist r13 (RTL `ab25e730`, tree 2074ccb6); it predates the Matrix fixes CCL-BUG-F8/F9/F10 | DC at 3.6 ns, SVT |
+| PrimeTime STA | PT V-2023.12-SP2 at 2.5 ns, five corners: setup WNS +0.0002 (ssg −40 °C) to +0.638 ns, so 400 MHz meets setup without derate. With a flat ×1.1 delay derate: ssg −40 °C −0.236 ns, ssg 125 °C −0.094 ns, i.e. about 365 MHz (estimated from slack). Area 1,766,580 µm², vectorless power 110.9 mW | PT at 4.0 ns: setup WNS +0.280 to +1.179 ns |
 | Hold, reset removal | Negative with an ideal clock at every corner (expected before CTS) | Same |
 | LEC, DFT, gate-level simulation | Not run | Not run |
 | SAIF-based power | Not run | Not run |
 | Place and route, sign-off DRC/LVS | Not run | Not run |
 
-Per-run tables (r9–r12, including the rejected r12) are in the
+Per-run tables (r9–r13, including the rejected r12) are in the
 [synthesis report](verification/TSMC28_SYNTHESIS_REPORT.md); commands are in the
 [update log](project_update_log.md). The flow is [`asic/`](../asic/README.md); libraries, SRAM macros and the
 private environment file stay outside the repository. The ASIC build replaces

@@ -41,9 +41,9 @@ PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | r9 | 0fbfc425 | 2.3 | +0.163 | +0.234 | +0.506 | +0.586 | +0.559 | −0.016 | 1,732,935 | 94.4 mW |
 | r10 | e73bbc24 | 2.2 | +0.211 | +0.278 | +0.575 | +0.638 | +0.621 | +0.030 | 1,739,387 | 98.8 mW |
-| **r11** (accepted) | 8d315f3c | 2.2 | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 | 1,764,466 | 110.9 mW |
+| r11 (accepted 2026-12-08, superseded by r13) | 8d315f3c | 2.2 | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 | 1,764,466 | 110.9 mW |
 | r12 (rejected) | 377c3dc5 | 2.2 | −0.558 | −0.396 | +0.292 | +0.637 | +0.618 | −0.847 | 1,766,443 | 111.4 mW |
-| r13 (running) | 590967bd | 2.2 | | | | | | | | |
+| **r13** (accepted, V1.7.2 final pre-layout) | 2074ccb6 (RTL ab25e730) | 2.2 | +0.0002 | +0.127 | +0.576 | +0.638 | +0.621 | −0.236 | 1,766,580 | 110.9 mW |
 
 - r11 adds the 32-beat DMA burst: the DMA read buffer doubles (`dma_u`
   31,865 → 59,888 µm²). The owner accepted r11 on 2026-12-08: the real
@@ -61,6 +61,22 @@ PT at 2.5 ns, setup WNS (ns). Hold is negative at every corner (ideal clock).
   constraint), so the registered divide is still timed in one cycle. r11
   stays the accepted netlist; the a9bd9c8b RTL was reverted on 2026-12-09, so
   the branch RTL equals the r11 source (8d315f3c).
+- r13 synthesizes the V1.7.2 RTL with the cluster fixes F1–F5 and F7
+  (`ab25e730`, tree 2074ccb6), r11 settings otherwise. Without derate the
+  2.5 ns setup closes at all five corners, but the ssg −40C margin is only
+  +0.2 ps (r11 +146 ps). With the ×1.1 delay derate, ssg −40C misses by
+  236 ps on 3,551 endpoints and ssg 125C by 94 ps on 585 endpoints (Matrix
+  1,020, SPAD SRAM inputs 816, SFU 752, KV 247 at ssg −40C; worst paths
+  dispatcher `v_length` → `descriptor_invalid`, SFU stream `sum_sq_r`, SFU
+  row-cache SRAM → `sa_qest_r`). The misses are spread over many blocks, not
+  one path.
+- **Accepted on 2026-12-09 as the V1.7.2 pre-layout timing evidence:** 400 MHz
+  meets setup without derate; with a flat 10 % derate the design corresponds
+  to about **365 MHz** (2.5 ns + 0.236 ns ≈ 2.74 ns, estimated from the
+  ssg −40C ×1.1 slack, not a separate run). Pre-layout, ideal clock; not
+  sign-off. No further timing-only resynthesis is planned: the next full run
+  is the V1.8 LEC/power run on frozen RTL, which must include the Matrix
+  changes made after r13 (CCL-BUG-F8, F9, F10).
 - Vectorless power is a default-activity estimate, not workload power.
 
 ## Not done

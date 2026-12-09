@@ -48,13 +48,14 @@ one place: [`docs/PRODUCT_BASELINE.md`](docs/PRODUCT_BASELINE.md).
 - The stand-alone compute-cluster UVM environment
   ([test plan](dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)) derives its
   test points from the cluster features, including boundary and exception
-  cases. Its 112-run regression passes on the V1.7.2 RTL with all four
-  functional covergroups at 100% (DUT line/FSM coverage 90.5/87.6%, not closed).
-  It found six RTL defects, all fixed.
+  cases. Its 124-run regression passes on the V1.7.2 RTL with all four
+  functional covergroups at 100% (DUT line/branch/FSM coverage
+  94.6/93.8/92.7%, not closed). It found nine RTL defects, all fixed.
 - TSMC 28 nm **pre-layout** synthesis (DC + five-corner PrimeTime, ideal
   clock): V1.7.1 meets setup at 250 MHz, and the V1.7.2 400 MHz configuration
-  (2.5 ns) meets setup at all five corners with +0.146 ns at ssg −40 °C (r11
-  netlist, before the cluster fixes; their resynthesis is pending). See
+  (2.5 ns) meets setup at all five corners without derate (r13, ssg −40 °C
+  margin about 0); with a flat 10 % delay derate it corresponds to about
+  365 MHz. r13 predates the Matrix fixes F8–F10. See
   [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md).
 - XCZU15EG FPGA synthesis/implementation and bring-up scripts are included,
   but a clean-clone board deployment still needs the board owner’s private

@@ -35,12 +35,12 @@ NMAForge 是一个可综合的、全数字近存张量加速器 IP。它**不是
 - 单时钟产品顶层已运行 SpyGlass lint 与结构 CDC/RDC，属于 pre-layout RTL 证据；
   计数、豁免与限制见[静态分析报告](docs/verification/STATIC_ANALYSIS_REPORT.md)。
 - Stand-alone compute cluster UVM 环境（[测试计划](dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)）
-  按 cluster feature 提取验证点，含边界和异常场景。112 次回归在 V1.7.2 RTL 上全部通过，
-  4 个功能覆盖组均为 100%（DUT line/FSM 覆盖 90.5/87.6%，尚未收敛）；共发现并修复
-  6 个 RTL 缺陷。
+  按 cluster feature 提取验证点，含边界和异常场景。124 次回归在 V1.7.2 RTL 上全部通过，
+  4 个功能覆盖组均为 100%（DUT line/branch/FSM 覆盖 94.6/93.8/92.7%，尚未收敛）；共发现并修复
+  9 个 RTL 缺陷。
 - TSMC 28 nm **pre-layout** 综合（DC + PrimeTime 五 corner，理想时钟）：V1.7.1 在 250 MHz
-  满足 setup；V1.7.2 的 400 MHz 配置（2.5 ns）五个 corner 均满足 setup，ssg −40 °C 余量
-  +0.146 ns（r11 网表，不含 cluster 修复；修复后的重新综合进行中）。见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
+  满足 setup；V1.7.2 的 400 MHz 配置（2.5 ns）不加 derate 时五个 corner 均满足 setup（r13，ssg −40 °C
+  余量约为 0）；加 10% 平坦 derate 时约相当于 365 MHz。r13 不含 Matrix 修复 F8–F10。见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
 - XCZU15EG 的 Vivado 与 bring-up 脚本在仓库中；完整上板仍依赖板卡拥有者私有的
   参考工程和实际硬件。
 
