@@ -10,10 +10,20 @@ Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
 - Docs refreshed for V1.7.2: README/README_ZH, product baseline, VPLAN,
   verification matrix, bug register (CCL-BUG-F1…F5, F7), compute-engine
   status, synthesis report, PPA report pointer, old cluster test plan pointer.
-- r13 running in the main worktree (`research/nmaforge-v1.7.1-400mhz`,
-  590967bd = RTL `ab25e730`); when it ends, fill the r13 row of the synthesis
-  report, the baseline section 9 and the README qualifier, then open the PR
-  from `nmaforge-v1.7.2-400mhz` to `main` (owner approval).
+- **r13 rerun running (started 13:40, expected about 18:15):**
+  `bash asic/out/start_r13_v172.sh` (in the main worktree's `asic/out`), run
+  `r13_top_2p5ns_dc2p2_v172`, tree **`NMAForge-int`** (this branch, 2074ccb6,
+  RTL `ab25e730`), r11 settings (DC 2.2 ns SSM40 MVT `-no_autoungroup`, PT
+  2.5 ns, ×1.1 probe). Do not touch `rtl/` or `asic/` in `NMAForge-int` until
+  it ends. The first r13 (590967bd, same RTL) was killed in DC mapping by a
+  WSL restart after 06:04; its directory is kept as
+  `r13_top_2p5ns_dc2p2_final_killed`. Collect:
+  `grep -h ^NMA_STA asic/out/r13_top_2p5ns_dc2p2_v172/pt_*.log asic/out/r13_top_2p5ns_dc2p2_v172_derate11/pt_*.log | sort -u`.
+  Then fill the r13 row of the synthesis report, the baseline section 9 and
+  the README qualifier, and open the PR to `main` (owner approval).
+- If r13 misses setup: inspect the worst paths against r11 (near-critical in
+  r11's ×1.1 probe: SFU stream `sa_qest_r`, SFU sqrt/divider, SRAM parity, FP
+  accumulator, dispatcher); fallback run at DC 2.3 ns (r9 setting, +0.163 ns).
 - Branch cleanup done: stale local/remote branches deleted, unmerged ones kept
   as `archive/*` tags on origin.
 - Next verification: FSM-arc triage of the cluster bench (reachable →
