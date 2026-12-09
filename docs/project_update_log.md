@@ -1,5 +1,40 @@
 # Project update log
 
+## V1.7.2 pre-merge gates — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz` at fe81f159 (400 MHz ASIC configuration,
+RTL frozen) before merging to `main`. VCS V-2023.12-SP1, SpyGlass
+V-2023.12-SP1, VC Formal V-2023.12-SP2, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Top-level UVM coverage regression | `make -C dv/uvm/sim uvm_p2_dut_cov_regress` | `P2_DUT_ONLY_COV_REGRESS_PASS` |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` | Pass |
+| Control UVM | `make -C dv/block/control/sim uvm_regress` | 9/9, UVM error/fatal 0 |
+| DMA UVM | `make -C dv/block/dma/sim uvm_regress` | 19/19, UVM error/fatal 0 |
+| Top smoke, seeded, precheck | `make ai_smoke`; `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; `make ai_precheck` | `TEST PASS` |
+| CNM/Matrix focused | `make ai_cnm_signoff` | Pass |
+| CNM-free build | `make ai_no_cnm_check` | `AI_NO_CNM_PASS` |
+| ASIC SRAM wrapper | `bash asic/syn/tb/run_spad_checks.sh` | `SPAD_ASIC_CHECKS_PASS` (behavioural macro model) |
+| FP block suite | `make -C dv/block/compute/fp/sim run dot-core-test dot-core-random-test dot-core-parity-max-test dot-uvm-regress` | Pass; 220/220 bit-exact |
+| Stand-alone cluster UVM | `make -C dv/subsystem/compute_cluster/sim regress RUN_STAMP=int6` | 124/124 |
+| Matrix block | `make -C dv/block/compute/matrix/sim core-random-regress` (3 seeds) | Pass |
+| Matrix FSM formal | `make -C dv/block/compute/matrix/formal fsm-guards` | 5/5 proven, 2/2 covered |
+| SpyGlass lint | `dv/spyglass/run_spyglass_a8.sh lint` | 0 fatal / 0 error / 0 warning; baseline gate pass |
+| Real compute-cluster UVM | `make -C dv/uvm/sim uvm_compute_cluster_regress` | **Fail (existing)**: coverage 80 % |
+
+- The real compute-cluster UVM coverage gap is the one recorded for V1.7.1:
+  `matrix_banked_fault_cancel=0`, `cplq_full=0`; all functional markers
+  (`CLUSTER_STAGED_BENCH_PASS`, `COMPUTE_CLUSTER_REAL_UVM_PASS`) pass. The
+  check was not relaxed.
+- Timing evidence is r13 (pre-layout, RTL ab25e730): see the synthesis
+  report. r13 predates CCL-BUG-F8/F9/F10; the V1.8 r14 run on this RTL
+  confirms timing.
+- `make ai_precheck` regenerates `sw/workloads/transformer_micro/manifest.json`
+  with `spad_capacity_bytes=524288` (the tracked file says 131072); the
+  regenerated file was not committed.
+- Vivado is not installed here, so no FPGA build was run.
+
 ## Matrix first-error fix (O2), SFU per-pass faults, Matrix shape sweep — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz`.
