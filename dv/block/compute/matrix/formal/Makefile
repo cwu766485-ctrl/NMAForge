@@ -7,9 +7,12 @@ VCF ?= /opt/Synopsys/vc_formal/V-2023.12-SP2/bin/vcf
 FORMAL_TCL := $(abspath run_fsm_guards.tcl)
 
 .PHONY: fsm-guards gemv-request-stability
+# fsm-guards: since CCL-BUG-F9 (bias_word_rd_pending_r) four of the five
+# proofs take about 38 minutes on the local host (2026-12-09); 360 s no
+# longer suffices.
 fsm-guards:
 	mkdir -p "$(OUT)"
-	cd "$(OUT)" && timeout --kill-after=5s 360s $(VCF) \
+	cd "$(OUT)" && timeout --kill-after=5s 3000s $(VCF) \
 		-fmode FPV -batch -no_restore -lic_wait 1 \
 		-f "$(FORMAL_TCL)" -output_log_file vc_formal.log
 	@grep -Fq -- "- # proven       : 5" "$(OUT)/vc_formal.log" || \

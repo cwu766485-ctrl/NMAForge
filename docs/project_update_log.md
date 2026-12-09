@@ -26,8 +26,9 @@ Evidence (VCS V-2023.12-SP1, local WSL):
 - `cd dv/subsystem/top_smoke/sim && make ai_smoke`, `make ai_cnm_signoff`,
   `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: PASS.
 - `make -C dv/block/compute/matrix/sim core-random-regress SEEDS='20261021 20261022 20261023'`: PASS.
-- `make -C dv/block/compute/matrix/formal fsm-guards`: does not finish within
-  its 360 s limit (1 of 5 proven, 4 still running); a 1-hour run is pending.
+- Matrix `fsm-guards` formal (VC Formal V-2023.12-SP2): 5/5 proven, 2/2
+  covered, no setup issues; four proofs take about 37.6 min since F9, so the
+  Makefile limit was raised from 360 s to 3000 s.
 
 ## Compute cluster priority, data-edge and counter test points (TP35–TP37) — 2026-12-09
 

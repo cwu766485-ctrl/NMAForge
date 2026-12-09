@@ -346,8 +346,9 @@ TP36 补 0x53 非 16 倍数 M 和 60 个随机 Matrix 形状；golden model 补 
   tb 优先级监视器 0 错（Matrix 跨周期也严格检查）。唯一的 mismatch 是 `ccl_selfcheck_test` 故意注入的。
 - 顶层 gate（同一 RTL）：`make ai_smoke`、`make ai_cnm_signoff`、`make ai_run AI_RANDOM_CASES=20
   AI_SEED=12345` 通过；Matrix block `core-random-regress`（3 个种子）通过。
-- Matrix `fsm-guards` formal：Makefile 的 360 s 时限内只证完 `ap_prefetch_wait_does_not_fall_back_to_a_req`，
-  其余 4 条已过 vacuity 检查仍在证明（F8/F9 之后即如此，机器空闲时也一样）；1 小时长跑结果待补。
+- Matrix `fsm-guards` formal（VC Formal V-2023.12-SP2）：5/5 proven、2/2 covered、无 setup 问题。
+  F9 之后其中 4 条各需约 37.6 分钟（`ap_prefetch_wait_does_not_fall_back_to_a_req` 5 s），原 Makefile
+  的 360 s 时限不够，已改为 3000 s。
 - 合并覆盖率（`tb_ccl_top.dut`）：
 
 | 指标 | int5 | int6 |
