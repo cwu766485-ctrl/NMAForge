@@ -209,16 +209,31 @@ module ai_tensor_sfu_stream #(
     reg        vc_pend_r, vp_pend_r;
     reg signed [31:0] vc_val_r;
     reg [63:0] vp_val_r;
+    // sum_sq_r adds in two 32-bit halves: the low-half carry is registered in
+    // sq_cy_r and folded into the high half one cycle later (400 MHz; a
+    // 64-bit carry chain did not fit). P_LN_MSQ waits until it is folded.
+    reg        sq_cy_r;
     reg signed [31:0] mean_r, max_r;
     reg [31:0] inv_r;
-    // Output pipeline (stage A -> staged write).
+    // Output pipeline, four stages before the staged write (400 MHz with
+    // margin; each stage holds one multiply at most):
+    //   A  cached x / gamma / beta registered after the SRAM read
+    //   B  softmax exp numerator; LayerNorm gamma scaling
+    //   C  softmax quotient estimate a * recip; LayerNorm normalization
+    //   D  softmax estimate check (q + 1) * sum_exp <= a
+    // A stage moves when the next one is free (valid/free chain), so the
+    // pipeline keeps one element per cycle and stalls as a whole on a held
+    // write.
     reg [17:0] out_idx_r;
-    reg        sa_valid_r;
-    reg [17:0] sa_idx_r;
-    reg signed [31:0] sa_p1_r;          // LN post-gamma value
-    reg signed [31:0] sa_beta_r;
-    reg        sa_masked_r;
-    reg [63:0] sa_qest_r, sa_a_r;
+    reg        sa_valid_r, sb_valid_r, sc_valid_r, sd_valid_r;
+    reg [17:0] sa_idx_r, sb_idx_r, sc_idx_r, sd_idx_r;
+    reg        sa_masked_r, sb_masked_r, sc_masked_r, sd_masked_r;
+    reg signed [31:0] sa_x_r, sa_g_r, sa_beta_r, sb_beta_r;
+    reg signed [31:0] sb_p1_r;          // LN post-gamma value
+    reg [63:0] sb_a_r, sc_a_r;          // softmax numerator
+    reg [63:0] sc_qest_r, sd_qest_r;    // softmax quotient estimate
+    reg [31:0] sc_norm_r, sd_norm_r;    // LN output
+    reg        sd_inc_r;                // estimate + 1 still fits
 
     // Shared combinational fixed-point arithmetic (identical to legacy).
     wire [31:0] m_exp_q15, m_requant, m_residual, m_gamma_scaled, m_norm, m_gelu;
@@ -229,7 +244,7 @@ module ai_tensor_sfu_stream #(
         .softmax_delta_q8_8(m_softmax_delta), .requant_value(fifo_x),
         .requant_shift(shift_r), .residual_x(fifo_x), .residual_y(fifo_y),
         .residual_shift(shift_r), .gamma_x(m_gamma_x), .gamma(m_gamma),
-        .norm_x(sa_p1_r), .norm_inv_rms(inv_r), .norm_beta(sa_beta_r),
+        .norm_x(sb_p1_r), .norm_inv_rms(inv_r), .norm_beta(sb_beta_r),
         .norm_add_beta(1'b1), .gelu_product(m_gelu_product),
         .silu_product(64'sd0), .softmax_exp_q15(m_exp_q15),
         .requant_i8_value(m_requant), .residual_value(m_residual),
@@ -254,7 +269,11 @@ module ai_tensor_sfu_stream #(
     wire g_fill = row_fill && (rsp_seg == 2'd1);
     wire b_fill = row_fill && (rsp_seg == 2'd2);
     wire wr_free;   // staged write slot is empty or retires this cycle
-    wire out_advance = (phase_r == P_OUT) && (!sa_valid_r || wr_free) &&
+    wire sd_free = !sd_valid_r || wr_free;
+    wire sc_free = !sc_valid_r || sd_free;
+    wire sb_free = !sb_valid_r || sc_free;
+    wire sa_free = !sa_valid_r || sb_free;
+    wire out_advance = (phase_r == P_OUT) && sa_free &&
                        (out_idx_r < len18) && (!is_ln || rsp_count_r >= rd_total_r);
     wire row_advance = (phase_r == P_LN_VAR) || (phase_r == P_SM_SUM);
     wire [CACHE_AW-1:0] fill_ci = rsp_row_elem[CACHE_AW-1:0];
@@ -284,7 +303,7 @@ module ai_tensor_sfu_stream #(
     wire signed [31:0] row_x = (row_idx_r == 18'd0) ? x_first_r : x_q;
 
     // Cached-row operands for the next output element / iteration.
-    wire signed [31:0] out_x_centered = out_x - mean_r;     // 32-bit wrap
+    wire signed [31:0] out_x_centered = sa_x_r - mean_r;    // 32-bit wrap
     wire signed [31:0] var_centered   = row_x - mean_r;     // 32-bit wrap
     wire out_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
                       (out_idx_r[15:0] > epsilon_r[15:0]);
@@ -292,12 +311,12 @@ module ai_tensor_sfu_stream #(
                       (row_idx_r[15:0] > epsilon_r[15:0]);
     wire rsp_masked = (op_r == OP_CAUSAL_SOFTMAX_Q15) &&
                       (rsp_row_elem[15:0] > epsilon_r[15:0]);
-    wire [63:0] sm_a = {m_exp_q15, 15'd0} & 64'h0000_7fff_ffff_ffff;
-    wire [127:0] sm_prod = sm_a * recip_r;
+    wire [63:0] sm_a = {m_exp_q15, 15'd0} & 64'h0000_7fff_ffff_ffff;   // stage B
+    wire [127:0] sm_prod = sb_a_r * recip_r;                            // stage C
     wire [63:0] sm_qest = sm_prod[SM_SHIFT +: 64];
-    wire [127:0] sm_check = (sa_qest_r + 64'd1) * sum_exp_r;
-    wire [63:0] sm_q = (sm_check[63:0] <= sa_a_r && sm_check[127:64] == 0) ?
-                       (sa_qest_r + 64'd1) : sa_qest_r;
+    wire [127:0] sm_check = (sc_qest_r + 64'd1) * sum_exp_r;            // stage D
+    wire sm_inc = (sm_check[63:0] <= sc_a_r) && (sm_check[127:64] == 0);
+    wire [63:0] sm_q = sd_inc_r ? (sd_qest_r + 64'd1) : sd_qest_r;      // write
     wire [31:0] sm_out = (sm_q > 64'd32768) ? 32'd32768 : sm_q[31:0];
 
     always @(*) begin
@@ -307,9 +326,9 @@ module ai_tensor_sfu_stream #(
             P_XREAD:  m_softmax_delta = $signed(spad_rdata) - max_r;
             P_SM_SUM: m_softmax_delta = row_x - max_r;
             P_OUT: begin
-                m_softmax_delta = out_x - max_r;
+                m_softmax_delta = sa_x_r - max_r;
                 m_gamma_x = out_x_centered;
-                m_gamma = use_gamma_r ? out_g : 32'sd32768;
+                m_gamma = use_gamma_r ? sa_g_r : 32'sd32768;
             end
             default: begin end
         endcase
@@ -396,10 +415,16 @@ module ai_tensor_sfu_stream #(
             pack_group_base_r <= 32'd0; row_idx_r <= 18'd0; sum_x_r <= 64'sd0;
             sum_sq_r <= 64'd0; sum_exp_r <= 64'd0; mean_sq_r <= 64'd0; recip_r <= 64'd0;
             sx_pend_r <= 1'b0; sx_val_r <= 32'sd0; vc_pend_r <= 1'b0; vc_val_r <= 32'sd0;
-            vp_pend_r <= 1'b0; vp_val_r <= 64'd0;
+            vp_pend_r <= 1'b0; vp_val_r <= 64'd0; sq_cy_r <= 1'b0;
             mean_r <= 32'sd0; max_r <= 32'sh8000_0000; inv_r <= 32'd0;
-            out_idx_r <= 18'd0; sa_valid_r <= 1'b0; sa_idx_r <= 18'd0; sa_p1_r <= 32'sd0;
-            sa_beta_r <= 32'sd0; sa_masked_r <= 1'b0; sa_qest_r <= 64'd0; sa_a_r <= 64'd0;
+            out_idx_r <= 18'd0;
+            sa_valid_r <= 1'b0; sb_valid_r <= 1'b0; sc_valid_r <= 1'b0; sd_valid_r <= 1'b0;
+            sa_idx_r <= 18'd0; sb_idx_r <= 18'd0; sc_idx_r <= 18'd0; sd_idx_r <= 18'd0;
+            sa_masked_r <= 1'b0; sb_masked_r <= 1'b0; sc_masked_r <= 1'b0; sd_masked_r <= 1'b0;
+            sa_x_r <= 32'sd0; sa_g_r <= 32'sd0; sa_beta_r <= 32'sd0; sb_beta_r <= 32'sd0;
+            sb_p1_r <= 32'sd0; sb_a_r <= 64'd0; sc_a_r <= 64'd0;
+            sc_qest_r <= 64'd0; sd_qest_r <= 64'd0; sc_norm_r <= 32'd0; sd_norm_r <= 32'd0;
+            sd_inc_r <= 1'b0;
             div_start <= 1'b0; div_accelerate <= 1'b0; div_dividend <= 64'd0;
             div_divisor <= 64'd0; sqrt_start <= 1'b0; sqrt_radicand <= 64'd0;
             div_wait_r <= 1'b0; sqrt_wait_r <= 1'b0;
@@ -415,6 +440,7 @@ module ai_tensor_sfu_stream #(
             if (phase_r == P_IDLE) begin
                 busy <= 1'b0;
                 sx_pend_r <= 1'b0; vc_pend_r <= 1'b0; vp_pend_r <= 1'b0;
+                sq_cy_r <= 1'b0;
                 if (start) begin
                     busy <= 1'b1; op_r <= op_mode; src0_r <= src0_base;
                     src1_r <= src1_base; beta_base_r <= beta_base; dst_r <= dst_base;
@@ -435,7 +461,9 @@ module ai_tensor_sfu_stream #(
                     pack_row_r <= 16'd0; pack_k_group_r <= 16'd0; pack_group_base_r <= 32'd0;
                     row_idx_r <= 18'd0; sum_x_r <= 64'sd0; sum_sq_r <= 64'd0;
                     sum_exp_r <= 64'd0; max_r <= 32'sh8000_0000; mean_r <= 32'sd0;
-                    out_idx_r <= 18'd0; sa_valid_r <= 1'b0; div_wait_r <= 1'b0;
+                    out_idx_r <= 18'd0; div_wait_r <= 1'b0;
+                    sa_valid_r <= 1'b0; sb_valid_r <= 1'b0;
+                    sc_valid_r <= 1'b0; sd_valid_r <= 1'b0;
                     sqrt_wait_r <= 1'b0;
                     if (op_mode == OP_RESIDUAL_I32)
                         rd_total_r <= {1'b0, length, 1'b0};
@@ -460,7 +488,13 @@ module ai_tensor_sfu_stream #(
                 vc_val_r <= var_centered;
                 vp_pend_r <= vc_pend_r;
                 vp_val_r <= vc_val_r * vc_val_r;
-                if (vp_pend_r) sum_sq_r <= sum_sq_r + vp_val_r;
+                if (vp_pend_r || sq_cy_r) begin
+                    {sq_cy_r, sum_sq_r[31:0]} <= {1'b0, sum_sq_r[31:0]} +
+                                                 {1'b0, vp_pend_r ? vp_val_r[31:0] : 32'd0};
+                    sum_sq_r[63:32] <= sum_sq_r[63:32] +
+                                       (vp_pend_r ? vp_val_r[63:32] : 32'd0) +
+                                       {31'd0, sq_cy_r};
+                end
 
                 // ---------------- read issue / response bookkeeping
                 if (rd_fire) begin
@@ -601,7 +635,7 @@ module ai_tensor_sfu_stream #(
                         else row_idx_r <= row_idx_r + 18'd1;
                     end
                     P_LN_MSQ: begin
-                        if (!div_wait_r && !vc_pend_r && !vp_pend_r) begin
+                        if (!div_wait_r && !vc_pend_r && !vp_pend_r && !sq_cy_r) begin
                             div_start <= 1'b1; div_accelerate <= 1'b1;
                             div_dividend <= sum_sq_r; div_divisor <= {48'd0, length_r};
                             div_wait_r <= 1'b1;
@@ -635,7 +669,9 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b0;
                             if (!div_error) begin
                                 inv_r <= div_quotient[31:0];
-                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
+                                out_idx_r <= 18'd0;
+                                sa_valid_r <= 1'b0; sb_valid_r <= 1'b0;
+                                sc_valid_r <= 1'b0; sd_valid_r <= 1'b0;
                                 phase_r <= P_OUT;
                             end
                         end
@@ -659,7 +695,9 @@ module ai_tensor_sfu_stream #(
                             div_wait_r <= 1'b0;
                             if (!div_error) begin
                                 recip_r <= div_quotient;
-                                out_idx_r <= 18'd0; sa_valid_r <= 1'b0;
+                                out_idx_r <= 18'd0;
+                                sa_valid_r <= 1'b0; sb_valid_r <= 1'b0;
+                                sc_valid_r <= 1'b0; sd_valid_r <= 1'b0;
                                 phase_r <= P_OUT;
                             end
                         end
@@ -673,25 +711,43 @@ module ai_tensor_sfu_stream #(
                             phase_r <= P_FINISH;
                         end else begin
                             if (wr_free) begin
-                                if (sa_valid_r) begin
+                                if (sd_valid_r) begin
                                     wr_valid_r <= 1'b1;
-                                    wr_addr_r <= dst_r + {12'd0, sa_idx_r, 2'b00};
-                                    wr_data_r <= is_ln ? m_norm :
-                                                 (sa_masked_r ? 32'd0 : sm_out);
+                                    wr_addr_r <= dst_r + {12'd0, sd_idx_r, 2'b00};
+                                    wr_data_r <= is_ln ? sd_norm_r :
+                                                 (sd_masked_r ? 32'd0 : sm_out);
                                     wr_elems_r <= 3'd1;
-                                    wr_last_r <= (sa_idx_r == len18 - 18'd1);
+                                    wr_last_r <= (sd_idx_r == len18 - 18'd1);
                                 end else if (wr_fire) wr_valid_r <= 1'b0;
+                            end
+                            if (sd_free) begin
+                                sd_valid_r <= sc_valid_r;
+                                sd_idx_r <= sc_idx_r; sd_masked_r <= sc_masked_r;
+                                sd_qest_r <= sc_qest_r; sd_inc_r <= sm_inc;
+                                sd_norm_r <= sc_norm_r;
+                            end
+                            if (sc_free) begin
+                                sc_valid_r <= sb_valid_r;
+                                sc_idx_r <= sb_idx_r; sc_masked_r <= sb_masked_r;
+                                sc_a_r <= sb_a_r; sc_qest_r <= sm_qest;
+                                sc_norm_r <= m_norm;
+                            end
+                            if (sb_free) begin
+                                sb_valid_r <= sa_valid_r;
+                                sb_idx_r <= sa_idx_r; sb_masked_r <= sa_masked_r;
+                                sb_beta_r <= sa_beta_r;
+                                sb_p1_r <= m_gamma_scaled;
+                                sb_a_r <= sm_a;
                             end
                             if (out_advance) begin
                                 sa_valid_r <= 1'b1;
                                 sa_idx_r <= out_idx_r;
-                                sa_p1_r <= m_gamma_scaled;
+                                sa_x_r <= out_x;
+                                sa_g_r <= out_g;
                                 sa_beta_r <= beta_en_r ? out_b : 32'sd0;
                                 sa_masked_r <= out_masked;
-                                sa_a_r <= sm_a;
-                                sa_qest_r <= sm_qest;
                                 out_idx_r <= out_idx_r + 18'd1;
-                            end else if (wr_free) begin
+                            end else if (sa_free) begin
                                 sa_valid_r <= 1'b0;
                             end
                         end

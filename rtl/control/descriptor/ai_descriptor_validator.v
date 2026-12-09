@@ -159,16 +159,25 @@ module ai_descriptor_validator (
                       !flags[1] && (batch_count <= 16'd1) &&
                       (src0_stride == 0))));
 
-    wire [31:0] kv_flag02_capacity =
-        (length != 0) ? (src1_stride / length) : 32'd0;
+    // The capacity src1_stride / length must be 4, 8, 12 or 16 and divide
+    // exactly. With length 4..16 that holds iff src1_stride equals one of
+    // the four products c * length, so no divider is built (400 MHz: a
+    // 32/16 divider was the deepest validator path).
+    wire [31:0] kv_len_x4  = {14'd0, length, 2'b00};
+    wire [31:0] kv_len_x8  = {13'd0, length, 3'b000};
+    wire [31:0] kv_len_x12 = kv_len_x8 + kv_len_x4;
+    wire [31:0] kv_len_x16 = {12'd0, length, 4'b0000};
+    wire [4:0] kv_flag02_capacity =
+        (src1_stride == kv_len_x4)  ? 5'd4  :
+        (src1_stride == kv_len_x8)  ? 5'd8  :
+        (src1_stride == kv_len_x12) ? 5'd12 :
+        (src1_stride == kv_len_x16) ? 5'd16 : 5'd0;
     wire kv_flag02_fields_valid =
         (op == 8'h43) && (version == 8'd6) &&
         (length >= 16'd4) && (length <= 16'd16) &&
         (length[1:0] == 2'b00) && (src0_stride == 32'd16) &&
-        (src1_stride != 0) && ((src1_stride % length) == 0) &&
-        (kv_flag02_capacity >= 4) && (kv_flag02_capacity <= 16) &&
-        ((kv_flag02_capacity & 32'd3) == 0) &&
-        ({16'd0,aux0[15:0]} < kv_flag02_capacity) &&
+        (kv_flag02_capacity != 5'd0) &&
+        ({16'd0,aux0[15:0]} < {27'd0,kv_flag02_capacity}) &&
         (dst_stride == 0);
     wire kv_fields_valid =
         !((op == 8'h43) || (op == 8'h44)) ||
@@ -178,7 +187,14 @@ module ai_descriptor_validator (
           ((flags == 8'h02) && kv_flag02_fields_valid)) :
          (flags == 8'd0));
 
-    wire [15:0] repack_head_dim = n_size / 16'd3;
+    // 0x3b needs n_size = 48 * j, j = 1..8; head_dim = n_size / 3 = 16 * j.
+    // Matched against the eight constants instead of a divider (400 MHz).
+    wire [3:0] repack_j =
+        (n_size == 16'd48)  ? 4'd1 : (n_size == 16'd96)  ? 4'd2 :
+        (n_size == 16'd144) ? 4'd3 : (n_size == 16'd192) ? 4'd4 :
+        (n_size == 16'd240) ? 4'd5 : (n_size == 16'd288) ? 4'd6 :
+        (n_size == 16'd336) ? 4'd7 : (n_size == 16'd384) ? 4'd8 : 4'd0;
+    wire [15:0] repack_head_dim = {8'd0, repack_j, 4'd0};
     // Legacy 0x3b sources use the sparse INT32 Matrix-A word footprint
     // (1 KiB per 16x16 tile). 0x53 packed INT8 writeback instead stores each
     // Matrix-A tile compactly (256 bytes per 16x16 tile); aux0[4] selects
@@ -190,7 +206,7 @@ module ai_descriptor_validator (
         (repack_src_elements << 2);
     wire [31:0] repack_dst_bytes =
         (aux0[1:0] == 2'd2) ?
-        (({16'd0,repack_head_dim} / 16) *
+        ({28'd0,repack_j} *
          ((({16'd0,m_size} * 16) + 4095) & 32'hffff_f000)) :
         ({16'd0,m_size} * {16'd0,repack_head_dim});
     wire [32:0] repack_src_end = {1'b0,src0} + {1'b0,repack_src_bytes};
@@ -206,7 +222,7 @@ module ai_descriptor_validator (
          (aux0[31:5] == 0) && (aux0[1:0] <= 2) && (aux0[3:2] <= 2) &&
          (length != 0) && (length <= m_size) &&
          (m_size >= 16) && (m_size <= 256) && (m_size[3:0] == 0) &&
-         (n_size >= 48) && (n_size <= 384) && (n_size % 16'd48 == 0) &&
+         (n_size >= 48) && (n_size <= 384) && (repack_j != 4'd0) &&
          (k_words == 0) && (src1 == 0) && (src0_stride == 0) &&
          (src1_stride == 0) && (dst_stride == {16'd0,m_size}) &&
          (batch_count == 0) && (head_count == 0) &&
