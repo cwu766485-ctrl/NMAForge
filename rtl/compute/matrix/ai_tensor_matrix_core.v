@@ -206,6 +206,9 @@ module ai_tensor_matrix_core #(
     reg gemv_b_stream_enable_r;
     reg gemv_next_panel_kick_pending_r;
     reg gemv_panel_advance_pending_r;
+    // A word-port bias read was accepted and its response (data or error)
+    // has not returned yet; error completion must wait for it.
+    reg bias_word_rd_pending_r;
     reg [A_TILE_CACHE_K_WORDS-1:0] gemv_a_stream_valid_r;
     reg [15:0] gemv_k_elements_r;
     reg [31:0] watchdog_limit_r;
@@ -2019,6 +2022,7 @@ module ai_tensor_matrix_core #(
             prefetch_consume <= 1'b0;
             prefetch_consume_buffer <= 1'b0;
             read_outstanding_count <= {READ_FIFO_COUNT_WIDTH{1'b0}};
+            bias_word_rd_pending_r <= 1'b0;
             read_fifo_wr_ptr <= {READ_FIFO_PTR_WIDTH{1'b0}};
             read_fifo_rd_ptr <= {READ_FIFO_PTR_WIDTH{1'b0}};
             perf_outstanding_highwater <= {READ_FIFO_COUNT_WIDTH{1'b0}};
@@ -2250,6 +2254,11 @@ module ai_tensor_matrix_core #(
                         perf_writeback_wait_cycles + 1'b1;
             end
 
+            if ((state_r == ST_BIAS_REQ) && !bias_line_mode && spad_ready)
+                bias_word_rd_pending_r <= 1'b1;
+            else if (spad_rsp_valid)
+                bias_word_rd_pending_r <= 1'b0;
+
             if (busy && abort && (state_r != ST_ERROR) &&
                 (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_ABORT;
@@ -2455,8 +2464,11 @@ module ai_tensor_matrix_core #(
                             end
                         end else if (spad_ready) begin
                             if (spad_protection_error) begin
+                                // the denied read still returns a response and
+                                // banked prefetch reads may be in flight:
+                                // drain both before completing
                                 error_code <= ERR_PROTECTION;
-                                state_r <= ST_ERROR;
+                                state_r <= ST_ERROR_DRAIN;
                             end else begin
                                 state_r <= ST_BIAS_WAIT;
                             end
@@ -2472,7 +2484,7 @@ module ai_tensor_matrix_core #(
                         end else if (spad_rsp_valid) begin
                             if (spad_parity_error) begin
                                 error_code <= ERR_PARITY;
-                                state_r <= ST_ERROR;
+                                state_r <= ST_ERROR_DRAIN;
                             end else begin
                                 bias_words_r[bias_index_r] <= spad_rdata;
                                 if (({27'd0,bias_index_r} + 32'd1) < valid_cols) begin
@@ -2850,7 +2862,17 @@ module ai_tensor_matrix_core #(
                         write_lane_r <= 2'd0;
                         fused_commit_pending_r <= 1'b0;
                         bias_loaded_r <= 1'b0;
-                        if (({16'd0,col_tile_r} + 32'd1) < n_tile_count) begin
+                        if ((({16'd0,col_tile_r} + 32'd1) < n_tile_count) &&
+                            gemv_b_bulk_fill_r && gemv_b_stream_enable_r) begin
+                            // Streamed B bulk fill: hand the panel advance
+                            // to ST_GEMV_B_FILL, as the cached last write
+                            // does, so the panel cache is invalidated and
+                            // the next panel's first B group is kicked
+                            // after every read has drained.
+                            gemv_panel_advance_pending_r <= 1'b1;
+                            gemv_next_panel_kick_pending_r <= 1'b0;
+                            state_r <= ST_GEMV_B_FILL;
+                        end else if (({16'd0,col_tile_r} + 32'd1) < n_tile_count) begin
                             col_tile_r <= col_tile_r + 1'b1;
                             valid_cols_r <= tile_valid_cols(n_r, col_tile_r + 1'b1);
                             if (!gemv_kfold_r)
@@ -2928,7 +2950,7 @@ module ai_tensor_matrix_core #(
                     end
 
                     ST_ERROR_DRAIN: begin
-                        if (read_outstanding_next == 0)
+                        if ((read_outstanding_next == 0) && !bias_word_rd_pending_r)
                             state_r <= ST_ERROR;
                     end
 
