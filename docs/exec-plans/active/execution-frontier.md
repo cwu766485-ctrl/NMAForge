@@ -23,6 +23,8 @@ Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
   answer denied reads. Matrix `fsm-guards` formal did not finish within
   360 s/1500 s while DC runs (the unmodified RTL does not finish either;
   host overloaded): rerun after r13.
+- **V1.8 LEC/power plan:** [v1.8-asic-lec-power.md](v1.8-asic-lec-power.md)
+  (branch `nmaforge-v1.8-asic-lec-power`, not created yet; nothing run).
 - **r13 does not contain F8/F9** (its tree is RTL `ab25e730`). Its timing
   result still stands for the closure decision; a later resynthesis must
   include the Matrix change (small: one flag, two transitions).
