@@ -1,5 +1,35 @@
 # Project update log
 
+## V1.9 timing: r14v19 meets 2.5 ns at SSM40 with 1.1 derate — 2026-12-10
+
+Branch `nmaforge-v1.9-timing` at 7bad77d1 (T1 divider-free descriptor
+validator, T2/T3 pipelined SFU stream output and split `sum_sq_r`, T7a 24-bit
+SiLU divider). Plan: `docs/exec-plans/active/v1.9-timing-margin.md`.
+Pre-layout, ideal clocks, same DC/PT versions, libraries and MVT setup as r13.
+
+- Synthesis: `NMA_COMPILE_OPTS="-no_autoungroup -retime" NMA_MARGIN_DERATE=1.1
+  bash queue_margin.sh <tree> r14_top_2p5ns_dc2p1_v19rt MVT 2.1 2.5`.
+  DC at 2.1 ns: no REG2REG violation (r13 at 2.2 ns: −0.300 ns, 9,325 paths).
+  Total cell area 1,758,843 (r13 1,766,580).
+- PrimeTime setup WNS at 2.5 ns, derate 1.1: SSM40 **+0.151 ns**, SS125
+  **+0.199 ns**, TT25 +0.560, FFM40 +0.625, FF125 +0.605; no violating
+  endpoint at any corner (r13: SSM40 −0.236 with 3,551 endpoints, SS125
+  −0.094 with 585). Hold at ideal clocks is the same order as r13 (left to
+  CTS/hold fixing).
+- Retiming moves registers: Formality LEC of this netlist needs the DC SVF
+  retiming guidance.
+
+| Gate | Command | Result |
+|---|---|---|
+| Top smoke, seeded, precheck | `make ai_smoke`; `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; `make ai_precheck` | `TEST PASS` |
+| CNM/Matrix focused | `make ai_cnm_signoff` | Pass |
+| Control / DMA UVM | `make -C dv/block/control/sim uvm_regress`; `make -C dv/block/dma/sim uvm_regress` | 9/9, 19/19 |
+| Stand-alone cluster UVM | `make -C dv/subsystem/compute_cluster/sim regress RUN_STAMP=v19g1` | 124/124 |
+| Top-level UVM coverage regression | `make -C dv/uvm/sim uvm_p2_dut_cov_regress` | `P2_DUT_ONLY_COV_REGRESS_PASS` |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` | Pass |
+| SpyGlass lint | `dv/spyglass/run_spyglass_a8.sh lint` | 0 fatal / 0 error / 0 warning; baseline gate pass (one new reviewed W287b waiver: the SFU core no longer uses the shared SiLU output) |
+| Formality RTL-to-RTL | validator (T1), SiLU (T7a) | 8/8, 32/32 equivalent |
+
 ## V1.7.2 pre-merge gates — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz` at fe81f159 (400 MHz ASIC configuration,
