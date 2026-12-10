@@ -2127,3 +2127,263 @@ class ccl_cov2_seq extends ccl_edge_seq;
         wait_all_idle();
     endtask
 endclass
+
+// TP40: Matrix condition closure (int7 cond review).
+//  - Contract checks one term at a time, issued right after a 16x16 capture
+//    so the forwarding tag is live: GEMV K-fold (0x52) with M > 16, K = 0,
+//    transpose A, instance_count 2, or any batch stride; 0x53 linearized
+//    output with transpose A/B, a batch stride, two instances, N=4 with
+//    M=68, N=16 with M=516; 0x53 capture with two instances or a batch
+//    stride; 0x53 consume with a source batch stride, two instances or
+//    transpose A; 0x53 tile output with a destination batch stride that is
+//    not a multiple of 16; 0x30 with M=0 or K=0 alone. All ERR_CONFIG.
+//  - Legal launches the regression never issued: instance_count 0 (treated
+//    as 1) on 0x30 and on a 0x53 capture/consume pair; 0x30 with a
+//    destination batch stride that is a word but not a line multiple.
+//  - Batched GEMM (0x31) over several row and column tiles, with transposes,
+//    accumulate and a destination batch stride off the 16-byte grid (no
+//    output overlap); 0x30/0x31 shapes for the GEMM B tile cache: M > 16
+//    with transposed B, and N = 80 (five column tiles, cache disabled).
+//  - One accumulate + bias GEMM (16x32, K=4) replayed with abort at every
+//    cycle, watchdog at every cycle, parity after every read count, and
+//    protection on the bias or the destination (accumulate read) window.
+//    Parity is swept again at SPAD read latency 10.
+//  - Write protection on one 16-byte output block during the output-overlap
+//    write-back (32x32 GEMM), a tile capture, and the 0x53 per-line fallback
+//    (M=20); 0x53 tile output with N=8 (valid_cols != 16, no ping-pong).
+class ccl_mx_cov_seq extends ccl_cov2_seq;
+    `uvm_object_utils(ccl_mx_cov_seq)
+    int unsigned base_seed;
+    function new(string name = "ccl_mx_cov_seq"); super.new(name); endfunction
+
+    // capture a 16x16 tile so tile_forward_valid_r is set; returns its dst
+    task capture16(output bit [31:0] tag);
+        ccl_launch_item c = new_item(8'h53, 3);
+        wait_engine_idle(3);
+        c.m = 16; c.n = 16; c.k = 4; c.length = 4;
+        c.aux0 = 32'h20;
+        fill_int8(c.src0, 256, -128, 127); fill_int8(c.src1, 256, -128, 127);
+        clear_dst(c.dst, 256);
+        finish_launch(c, 3);
+        wait_engine_idle(3);
+        tag = c.dst;
+    endtask
+
+    function ccl_launch_item mx(bit [7:0] op, bit [15:0] m, bit [15:0] n, bit [15:0] k, bit [31:0] aux0);
+        ccl_launch_item it = new_item(op, 3);
+        it.m = m; it.n = n; it.k = k; it.length = k; it.aux0 = aux0;
+        it.src1 = win(3, 1) + 32'h2000; it.dst = win(3, 3) + 32'h2000;
+        return it;
+    endfunction
+
+    task contract_sweep();
+        bit [31:0] tag;
+        ccl_launch_item it;
+        for (int i = 0; i < 29; i++) begin
+            capture16(tag);
+            case (i)
+                0:  begin it = mx(8'h52, 17, 16, 8, 0); end
+                1:  begin it = mx(8'h52, 4, 16, 0, 0); end
+                2:  begin it = mx(8'h52, 4, 16, 8, 0); it.flags = 8'h02; end
+                3:  begin it = mx(8'h52, 4, 16, 8, 0); it.instance_count = 2; end
+                4:  begin it = mx(8'h52, 4, 16, 8, 0); it.src0_stride = 32'h100; end
+                5:  begin it = mx(8'h52, 4, 16, 8, 0); it.src1_stride = 32'h100; end
+                6:  begin it = mx(8'h52, 4, 16, 8, 0); it.dst_stride = 32'h100; end
+                7:  begin it = mx(8'h53, 16, 16, 4, 32'h80); it.flags = 8'h02; end
+                8:  begin it = mx(8'h53, 16, 16, 4, 32'h80); it.flags = 8'h04; end
+                9:  begin it = mx(8'h53, 16, 16, 4, 32'h80); it.dst_stride = 32'h100; end
+                10: begin it = mx(8'h53, 16, 16, 4, 32'h80); it.instance_count = 2; end
+                11: begin it = mx(8'h53, 68, 4, 4, 32'h80); end
+                12: begin it = mx(8'h53, 516, 16, 4, 32'h80); end
+                13: begin it = mx(8'h53, 16, 16, 4, 32'h20); it.instance_count = 2; end
+                14: begin it = mx(8'h53, 16, 16, 4, 32'h20); it.dst_stride = 32'h100; end
+                15: begin it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag; it.src0_stride = 32'h100; end
+                16: begin it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag; it.instance_count = 2; end
+                17: begin it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag; it.flags = 8'h02; end
+                18: begin it = mx(8'h53, 16, 16, 4, 0); it.instance_count = 2; it.dst_stride = 32'h104; end
+                19: begin it = mx(8'h30, 0, 16, 4, 0); end
+                20: begin it = mx(8'h30, 16, 16, 0, 0); end
+                21: begin it = mx(8'h53, 16, 16, 4, 0); it.dst = it.dst + 4; end
+                22: begin it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag; it.k = 2; it.length = 2; end
+                23: begin it = mx(8'h53, 16, 16, 4, 32'h20); it.m = 32; end
+                25: begin it = mx(8'h52, 4, 16, 8, 0); it.flags = 8'h04; end
+                26: begin it = mx(8'h52, 4, 272, 8, 0); end
+                27: begin it = mx(8'h53, 16, 32, 4, 32'h20); end
+                28: begin it = mx(8'h53, 32, 16, 4, 32'h40); it.src0 = tag; end
+                default: begin it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag; it.src0_stride = 32'h100; it.instance_count = 2; end
+            endcase
+            fill_int8(it.src1, 'h800, -128, 127);
+            config_reject(it, 3);
+        end
+    endtask
+
+    task legal_odd();
+        bit [31:0] tag;
+        ccl_launch_item it;
+        // instance_count 0 on 0x30, and on a capture / consume pair
+        it = mx(8'h30, 16, 32, 4, 0); it.instance_count = 0;
+        prep_launch(it, 3, 'h800, 'h800, 0, 'h800, 0, -128, 127);
+        wait_engine_idle(3);
+        it = mx(8'h53, 16, 16, 4, 32'h20); it.instance_count = 0;
+        prep_launch(it, 3, 'h800, 'h800, 0, 256, 0, -128, 127);
+        wait_engine_idle(3); tag = it.dst;
+        it = mx(8'h53, 16, 16, 4, 32'h40); it.instance_count = 0; it.src0 = tag;
+        it.dst = win(3, 2);
+        fill_int8(it.src1, 256, -128, 127); clear_dst(it.dst, 256);
+        finish_launch(it, 3);
+        wait_engine_idle(3);
+        // single instance with a word-aligned, line-unaligned dst batch stride
+        it = mx(8'h30, 16, 16, 4, 0); it.instance_count = 1; it.dst_stride = 32'h104;
+        prep_launch(it, 3, 'h800, 'h800, 0, 'h800, 0, -128, 127);
+        wait_engine_idle(3);
+        // a plain 0x53 whose src0 is the live forwarding tag (no consume
+        // request: A is read from the SPAD)
+        capture16(tag);
+        it = mx(8'h53, 16, 16, 4, 0); it.src0 = tag;
+        fill_int8(it.src1, 256, -128, 127); clear_dst(it.dst, 256);
+        finish_launch(it, 3);
+        wait_engine_idle(3);
+        // a failed command clears the tag; the consume that follows misses
+        capture16(tag);
+        it = mx(8'h53, 16, 16, 4, 32'h20); it.m = 32;
+        config_reject(it, 3);
+        it = mx(8'h53, 16, 16, 4, 32'h40); it.src0 = tag;
+        fill_int8(it.src1, 256, -128, 127); clear_dst(it.dst, 256);
+        finish_launch(it, 3);
+        wait_engine_idle(3);
+    endtask
+
+    task batch_gemm(bit [7:0] op, bit [15:0] m, bit [15:0] n, bit [15:0] k, int unsigned inst,
+                    bit [7:0] flags, bit [31:0] dst_bs);
+        ccl_launch_item it = new_item(op, 3);
+        it.m = m; it.n = n; it.k = k; it.length = k; it.flags = flags; it.aux0 = 0;
+        it.instance_count = inst;
+        it.src0_stride = 4 * m * k; it.src1_stride = 4 * n * k; it.dst_stride = dst_bs;
+        if (flags[7]) acc_fill = 1;
+        prep_launch(it, 3, 4 * m * k * inst, 4 * n * k * inst, 0, dst_bs * inst + 4 * m * n, 0, -128, 127);
+        wait_engine_idle(3);
+    endtask
+
+    task batch_shapes();
+        batch_gemm(8'h31, 32, 32, 4, 2, 8'h00, 32'h1000);
+        batch_gemm(8'h31, 32, 16, 2, 3, 8'h02, 32'h800);
+        batch_gemm(8'h31, 16, 48, 2, 2, 8'h04, 32'h0c00);
+        batch_gemm(8'h31, 32, 32, 2, 2, 8'h06, 32'h1000);
+        batch_gemm(8'h31, 32, 32, 2, 2, 8'h80, 32'h1000);
+        batch_gemm(8'h31, 16, 16, 4, 3, 8'h00, 32'h404);
+        batch_gemm(8'h31, 32, 32, 2, 2, 8'h00, 32'h1004);
+        batch_gemm(8'h31, 32, 48, 2, 1, 8'h04, 32'h0);
+        batch_gemm(8'h30, 32, 80, 2, 1, 8'h00, 32'h0);
+        batch_gemm(8'h30, 48, 32, 3, 1, 8'h00, 32'h0);
+    endtask
+
+    // the accumulate + bias GEMM; kind 0 clean, 1 parity after arg reads,
+    // 2 slot arg protected, 3 abort after arg cycles, 4 watchdog arg
+    int unsigned L_mx;
+    task acc_cmd(int kind, int unsigned arg);
+        int e = 3;
+        ccl_launch_item it = new_item(8'h30, e);
+        wait_engine_idle(e);
+        process::self().srandom(base_seed + 77);
+        it.m = 16; it.n = 32; it.k = 4; it.length = 4; it.bias_enable = 1'b1;
+        it.flags = 8'h81; it.shift = 2; it.activation = 1;
+        fill_int8(it.src0, 256, -128, 127); fill_int8(it.src1, 512, -128, 127);
+        fill_word(it.bias_base, 32);
+        fill_word(it.dst, 512, -1000000, 1000000);
+        case (kind)
+            1: begin
+                ccl_mem_pkg::eparity_skip[e] = arg; ccl_mem_pkg::eparity_arm[e] = 1'b1;
+                expect_error[e] = ERR_PARITY; launch_fault_pending = F_PARITY;
+            end
+            2: begin
+                ccl_mem_pkg::eprot_lo[e] = win(e, arg); ccl_mem_pkg::eprot_hi[e] = win(e, arg) + 32'h4000;
+                ccl_mem_pkg::eprot_en[e] = 1'b1;
+                expect_error[e] = ERR_PROTECTION; launch_fault_pending = F_PROT_RD;
+            end
+            3: abort_after_next = arg;
+            4: begin
+                watchdog_next = arg; expect_error[e] = ERR_WATCHDOG; launch_fault_pending = F_WATCHDOG;
+            end
+            default: ;
+        endcase
+        if (kind == 0) begin
+            int n = 0;
+            concurrent = 1'b1;
+            launch(it);
+            while (vif.engine_done[e] !== 1'b1) begin @(posedge vif.aclk); n++; end
+            L_mx = n;
+            concurrent = 1'b0;
+        end else launch(it);
+        watchdog_next = 0;
+        wait_engine_idle(e);
+    endtask
+
+    task acc_fault_sweep();
+        int unsigned r;
+        acc_cmd(0, 0);
+        r = ccl_mem_pkg::rd_count[3];
+        `uvm_info("CCL_MX_COV", $sformatf("acc+bias GEMM: %0d cycles, %0d reads", L_mx, r), UVM_LOW)
+        for (int unsigned i = 0; i < r; i++) acc_cmd(1, i);
+        acc_cmd(2, 2); acc_cmd(2, 3);
+        for (int unsigned a = 1; a < L_mx; a++) acc_cmd(3, a);
+        for (int unsigned w = 1; w < L_mx; w++) acc_cmd(4, w);
+        // long read latency: up to MAX_OUTSTANDING_READS in flight while the
+        // accumulate / bias requests issue, and parity returning mid-issue
+        ccl_mem_pkg::lat_min = 10; ccl_mem_pkg::lat_max = 10;
+        for (int unsigned i = 0; i < r; i += 3) acc_cmd(1, i);
+        ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+    endtask
+
+    // write protection on one 16-byte output block at dst + off
+    task mx_prot(ccl_launch_item it, int unsigned off, int unsigned a_bytes, int unsigned b_bytes,
+                 int unsigned dst_bytes);
+        int e = 3;
+        wait_engine_idle(e);
+        fill_int8(it.src0, a_bytes, -128, 127); fill_int8(it.src1, b_bytes, -128, 127);
+        clear_dst(it.dst, dst_bytes);
+        ccl_mem_pkg::eprot_lo[e] = it.dst + off; ccl_mem_pkg::eprot_hi[e] = it.dst + off + 16;
+        ccl_mem_pkg::eprot_en[e] = 1'b1;
+        expect_error[e] = ERR_PROTECTION; launch_fault_pending = F_PROT_WR;
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    // output-overlap write-back (32x32 GEMM), tile capture and the 0x53
+    // per-line fallback (M=20), each with a protected block at several
+    // places in the output; 0x53 tile output with N=8 (no ping-pong)
+    task write_faults();
+        int unsigned offs[$] = '{0, 'h40, 'h400, 'h800, 'hc40, 'hfc0};
+        int unsigned c_offs[$] = '{0, 'h40, 'hf0};
+        int unsigned p_offs[$] = '{0, 'h100, 'h130};
+        ccl_launch_item it;
+        foreach (offs[i]) begin
+            it = mx(8'h30, 32, 32, 4, 0);
+            mx_prot(it, offs[i], 'h800, 'h800, 'h1000);
+        end
+        foreach (c_offs[i]) begin
+            it = mx(8'h53, 16, 16, 4, 32'h20);
+            mx_prot(it, c_offs[i], 256, 256, 256);
+        end
+        foreach (p_offs[i]) begin
+            it = mx(8'h53, 20, 16, 4, 0);
+            mx_prot(it, p_offs[i], 320, 256, 320);
+        end
+        it = mx(8'h53, 16, 8, 4, 0);
+        prep_launch(it, 3, 256, 128, 0, 128, 0, -128, 127);
+        wait_engine_idle(3);
+        it = mx(8'h53, 32, 8, 2, 0);
+        prep_launch(it, 3, 256, 64, 0, 256, 0, -128, 127);
+        wait_engine_idle(3);
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        base_seed = $urandom;
+        write_faults();
+        contract_sweep();
+        legal_odd();
+        batch_shapes();
+        acc_fault_sweep();
+        wait_all_idle();
+    endtask
+endclass

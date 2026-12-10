@@ -39,6 +39,7 @@ run ccl_prio2_test 1
 for s in $seeds; do run ccl_edge_test "$s"; done
 run ccl_sfu_phase_test 1
 for s in 1 2; do run ccl_cov2_test "$s"; done
+for s in 1 2; do run ccl_mx_cov_test "$s"; done
 run ccl_boundary_test 1
 run ccl_config_test 1
 urg -full64 -dir "$out/simv.vdb" "${dbs[@]}" -dbname "$out/merged.vdb" -report "$out/urg" -format text > "$out/urg.log" 2>&1 || echo "urg failed, see $out/urg.log"

@@ -453,3 +453,13 @@ class ccl_cov2_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP40: Matrix contract terms, batch shapes, accumulate/bias phase faults.
+class ccl_mx_cov_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_mx_cov_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_mx_cov_seq s = ccl_mx_cov_seq::type_id::create("mx_cov");
+        s.start(env.agent.sqr);
+    endtask
+endclass

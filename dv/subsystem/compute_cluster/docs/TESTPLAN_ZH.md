@@ -108,6 +108,7 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP37 | 完成计数精确值：干净完成时 `cycle_count` 必须等于 bench 测得的 launch→done 边沿数减 1（7 个引擎在 opcode、mixed（含反压）运行中实测都恒为 1，之后改为严格检查，替代 TP31 的上界检查）；scoreboard 输出各引擎差值直方图 `CCL_CYCLE_GAP` | 所有测试 | 完成 |
 | TP38 | SFU legacy 多 pass 算子后续 pass 的 SPAD 故障：softmax/causal softmax（长度 260/270，3 个 pass）、RMSNorm（1030 走第二遍读、40）、LayerNorm（1030 带 beta 5 个读阶段、40 带 beta、20 走 row cache）、residual（dst 与 src0 重叠）。每条命令先单独跑一次测出读数 R，再在每个 pass 边界（L−1、L、L+1、2L−1…、R−1）各注入一次 parity；在第 L、L+1、2L、2L+1、R−2 个读之后把源区（src0/gamma/beta）改成受保护，打到第二、三个 pass 的 protection；gamma（src1）、beta、residual 第二源静态保护 | `ccl_sfu_phase_test` | 完成；每 pass 的 protection/parity 分支全部覆盖 |
 | TP39 | 按 int6 缺口逐条复查后补的三类：(1) Mixed FP 深度抵消：乘积依次为 1、−2^−k、−1，累加值先是 1−2^−k，再加 −1 后剩 2^−k，FP32 加法器归一化左移 k 位（k=13..24；BF16 与 FP16 各一遍，正负号各一遍；FP16 在 k>14 时用 2^−12·2^−(k−12) 两个正规数相乘）。25、26 位的移位要求两个不同 FP32 值的相对差小于 2^−24，不存在；(2) 配置检查逐项单独成立：conv/depthwise conv 分别只让 height<3、width<3、width>128 之一成立，再跑合法边界 width=3 和 128；KV append 两种模式下 length=6/10/14 且 `src1_stride` 与 capacity 一致（只有“length 不是 4 的倍数”这一项成立）、src0 跨过 2^32（只有源地址溢出这一项成立），以及 0x44 带 append flag（append 只为 0x43 定义，必须报 `ERR_CONFIG`）；(3) 0x53 tile forwarding consume 在 SPAD 读延迟 1 和 2 下，N2=16/32/64、K1=4/2，另有一次不命中 | `ccl_cov2_test` | 完成；Matrix 非 stage 的 k+2 prefetch kick（1740 行）在延迟 1 下仍未触发，归为时序项 |
+| TP40 | Matrix cond 缺口（int7 复查）：(1) 合同检查逐项单独成立，都紧跟一次 16×16 capture（forwarding tag 有效）：0x52 的 M>16、N=272、K=0、transpose A/B、两个 instance、任一 batch stride；0x53 线性输出带 transpose A/B、batch stride、两个 instance、N=4 且 M=68、N=16 且 M=516；capture 带两个 instance、batch stride、N=32、M=32；consume 带 src0 batch stride、两个 instance、transpose A、K=2、M=32；0x53 tile 输出的 dst batch stride 不是 16 的倍数、dst 不对齐 16 字节；0x30 只有 M=0 或 K=0。全部 `ERR_CONFIG`；(2) 合法但以前没发过的：`instance_count=0`（按 1 处理）的 0x30 和 capture/consume；单 instance 的 0x30 带不对齐的 dst batch stride；src0 等于 tag 但不带 consume 的 0x53（从 SPAD 读 A）；出错命令清掉 tag 后的 consume（不命中）；0x53 tile 输出 N=8；(3) 0x31 batch GEMM 多行、多列 tile（M/N 到 48），带 transpose A/B、accumulate、不对齐 16 字节的 dst batch stride（不走 output overlap）；0x30 N=80（5 个列 tile，B tile cache 不启用）、M=48；(4) 一条 accumulate + bias 的 GEMM（16×32，K=4，1,328 拍，184 个读）：abort 放在每一拍、watchdog 设为每一拍、每个读位置注入 parity（SPAD 延迟 2 全扫，延迟 10 每 3 个读一次）、bias 或 dst（accumulate 读）窗口保护；(5) 写保护落在一个 16 字节输出块：32×32 GEMM 的 output-overlap 写回、tile capture、0x53 逐 line 写回（M=20），各取多个位置 | `ccl_mx_cov_test` | 完成 |
 
 ### Feature → 验证点矩阵
 
@@ -409,8 +410,31 @@ RTL：`nmaforge-v1.9-timing` 7bad77d1（V1.9 时序修改 T1/T2/T3/T7a），VCS 
   不能单独成立（capacity 只取 {0,4,8,12,16}，capacity 为 0 时 `aux0 >= capacity` 同时成立，length<4 时
   另有 length 对齐或 stride 项同时成立）。Conv 剩下的 cond 都是 IDLE 外的 start、if/else 遮蔽、非 busy 的
   spad_error 和非 conv opcode。
-- cond/toggle 的剩余缺口没有逐条分类：Matrix 266 条、SFU core 108 条、SFU stream 67 条 cond 是下一批；
+- cond/toggle 的剩余缺口没有逐条分类：Matrix 见下一节（int8）；SFU core 108 条、SFU stream 67 条 cond 是下一批；
   toggle 主要是宽数据/地址总线高位。
+
+### 2026-12-10 Matrix cond 缺口（TP40，int8）
+
+同一 RTL（7bad77d1），worktree `NMAForge-ccl`。
+
+- `make regress RUN_STAMP=int8`：`CCL_REGRESS_PASS runs=128 default_build=114 option_builds=14`（TP40 两个种子，各约 1,800 个 launch 按 golden 或预期错误码检查，0 mismatch）。
+- 合并覆盖率（`tb_ccl_top.dut`，instance 视图）：line 94.70、cond **91.13**（int7 89.93）、toggle 84.90、FSM 92.44、branch 94.31（int7 94.26），功能覆盖 100。
+- Matrix core（`ai_tensor_matrix_core` module 视图）cond：int7 1862/2128（87.50 %）→ int8 1927/2128（90.55 %）；排除下表审过的 58 条后 1927/2070（93.09 %），剩下 143 条是 timing 类。
+- TP40 关掉的项：0x52/0x53 合同检查各项单独成立（685、695、712、721、2302 行等全部覆盖）；0x31 多 tile
+  batch 的 tile/instance 推进（1670 行）；B tile cache 在 transpose B、N>64 时不启用（509 行）；capture 写保护
+  （928 行）；0x53 tile 输出 `valid_cols != 16`（652 行）。
+- 剩下的 Matrix cond 按行归类见 `sim/ccl_cond_gaps.py`（按源码行归类；没有列出的行记为 timing）：
+
+| 类别 | 内容与理由 |
+|---|---|
+| masked | 前一个分支已经包含这一行：1811（`overlap_abort_clear` 含 `matrix_overlap_write_fault`，overlap 写保护在上一分支处理，TP40 已测到它报 `ERR_PROTECTION`）；2382/1646（`invalid_dimensions` 含 `invalid_gemv_contract`，后者不能单独成立；`dst_batch_stride==0` 时低位不可能非 0）；1465（phase 1 只收 accumulate 响应）；852、2752（word 模式下 `scalar_output_valid` 为 0 时不写） |
+| dispatch | 非 IDLE 时 start：dispatcher 只启动空闲引擎 |
+| interface | parity/protection 只和 accept/response 同拍出现 |
+| dead | `!gemv_b_stream_enable_r` 且 panel 已缓存（bulk fill 与 stream 由同一条件置位），bulk fill 不配 K-fold、M=1 时行数检查恒成立；capture 时 `line_store_eligible` 恒为 1（合同要求 dst 16 字节对齐） |
+| param | `ENABLE_NEXT_K_PREFETCH=0` 的 k-group 推进和 `gemv_a_line_reuse`；`ARRAY_SIZE == 16` 常数 |
+| error_state | 已在 `ST_ERROR`/`ST_ERROR_DRAIN` 时再来一个故障（Matrix formal 已证明对应 FSM 弧不可达） |
+| **timing**（不排除） | prefetch 状态、A/B tile cache 命中、GEMV stream/panel、stage 预取与 SPAD 时序的组合。accumulate 每次只有一个读在途（phase 0 发、phase 1 收），所以 728 行“在途读满”和“发请求时有 parity 回来”只可能与下一 tile 的 prefetch 叠加；TP40 在延迟 10 下也没打到。这些没有逐条证明，计划用 VC Formal cover 判定 |
+
 
 ## 7. 发现的 RTL 问题
 
