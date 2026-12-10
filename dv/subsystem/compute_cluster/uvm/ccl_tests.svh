@@ -443,3 +443,13 @@ class ccl_sfu_phase_test extends ccl_fault_test_base;
         s.start(env.agent.sqr);
     endtask
 endclass
+
+// TP39: FP32 adder deep cancellation and tile-forward consume prefetch.
+class ccl_cov2_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_cov2_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_cov2_seq s = ccl_cov2_seq::type_id::create("cov2");
+        s.start(env.agent.sqr);
+    endtask
+endclass

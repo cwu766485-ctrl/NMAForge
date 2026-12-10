@@ -107,6 +107,7 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP36 | 数据/形状边界：Matrix GEMM bias 接近 ±(2^31−1)（post-process 饱和，含 shift、ReLU）及 accumulate 旧值接近同侧极值（epilogue `sat_add_i32` 饱和）；FP BF16 乘积接近 2^127 时和上溢为 ±Inf、Inf 加有限值、x·y + x·(−y) 精确抵消为 +0、大项抵消后剩小项、尾数 24 个 1 舍入进位上溢为 +Inf、1−2^−24+1 舍入进位为 2.0、和落入 FP32 subnormal；SFU legacy REQUANT_I8 tile 打包（`flags=0x30`，dst 在 src0 下方一个字）4×4..16×16；0x53 线性输出（`aux0[7]`）N=4（M=4、64）和 N=16（M=16、32、128）；0x53 tile forwarding：16×16 capture（`aux0[5]`）后接 consume（`aux0[6]`，src0 = 上一条的 dst，K=4），K1=1/2/4、N2=16/32，另有一次 src0 不等于 tag（不命中）。forwarding 不得改变结果。2026-12-09 补：0x53 M 不是 16 的倍数（线性 N=16/N=4 和 tile 输出，走非 ping-pong 的逐 line 写回）；60 个随机 Matrix 形状（0x30 M/N=4..64、K=1..16、bias/shift/激活随机；0x52 M=1..16、N≤16 或 32..128、K=1..80、bias 随机，1/8 用非法 N 预期 `ERR_CONFIG`），一半在 SPAD 反压下 | `ccl_edge_test` | 完成；修正 golden model M4、M5 |
 | TP37 | 完成计数精确值：干净完成时 `cycle_count` 必须等于 bench 测得的 launch→done 边沿数减 1（7 个引擎在 opcode、mixed（含反压）运行中实测都恒为 1，之后改为严格检查，替代 TP31 的上界检查）；scoreboard 输出各引擎差值直方图 `CCL_CYCLE_GAP` | 所有测试 | 完成 |
 | TP38 | SFU legacy 多 pass 算子后续 pass 的 SPAD 故障：softmax/causal softmax（长度 260/270，3 个 pass）、RMSNorm（1030 走第二遍读、40）、LayerNorm（1030 带 beta 5 个读阶段、40 带 beta、20 走 row cache）、residual（dst 与 src0 重叠）。每条命令先单独跑一次测出读数 R，再在每个 pass 边界（L−1、L、L+1、2L−1…、R−1）各注入一次 parity；在第 L、L+1、2L、2L+1、R−2 个读之后把源区（src0/gamma/beta）改成受保护，打到第二、三个 pass 的 protection；gamma（src1）、beta、residual 第二源静态保护 | `ccl_sfu_phase_test` | 完成；每 pass 的 protection/parity 分支全部覆盖 |
+| TP39 | 按 int6 缺口逐条复查后补的三类：(1) Mixed FP 深度抵消：乘积依次为 1、−2^−k、−1，累加值先是 1−2^−k，再加 −1 后剩 2^−k，FP32 加法器归一化左移 k 位（k=13..24；BF16 与 FP16 各一遍，正负号各一遍；FP16 在 k>14 时用 2^−12·2^−(k−12) 两个正规数相乘）。25、26 位的移位要求两个不同 FP32 值的相对差小于 2^−24，不存在；(2) 配置检查逐项单独成立：conv/depthwise conv 分别只让 height<3、width<3、width>128 之一成立，再跑合法边界 width=3 和 128；KV append 两种模式下 length=6/10/14 且 `src1_stride` 与 capacity 一致（只有“length 不是 4 的倍数”这一项成立）、src0 跨过 2^32（只有源地址溢出这一项成立），以及 0x44 带 append flag（append 只为 0x43 定义，必须报 `ERR_CONFIG`）；(3) 0x53 tile forwarding consume 在 SPAD 读延迟 1 和 2 下，N2=16/32/64、K1=4/2，另有一次不命中 | `ccl_cov2_test` | 完成；Matrix 非 stage 的 k+2 prefetch kick（1740 行）在延迟 1 下仍未触发，归为时序项 |
 
 ### Feature → 验证点矩阵
 
@@ -363,6 +364,53 @@ TP36 补 0x53 非 16 倍数 M 和 60 个随机 Matrix 形状；golden model 补 
 - SFU legacy core 剩下的未覆盖行：research opcode 0x3a/0x3b（repack、residual requant）和除法/开方
   NUMERIC 分支（数值上不可达）。Matrix 剩下的主要是 `ENABLE_NEXT_K_PREFETCH=0` 分支、tile forwarding
   在 buffer 1 上的 copy、少数 prefetch 时序组合，下一步逐条分类。
+
+### 2026-12-10 缺口逐条分类与 TP39（int7）
+
+RTL：`nmaforge-v1.9-timing` 7bad77d1（V1.9 时序修改 T1/T2/T3/T7a），VCS V-2023.12-SP1，在单独 worktree
+`NMAForge-ccl`（分支 `nmaforge-v1.9-ccl-cov`）上。先在 v19 RTL 上用 int6 的测试集跑了一次
+（`RUN_STAMP=v19g1`，124/124），逐条看了所有未覆盖的行、branch，以及 KV/Conv 的条件，再加 TP39。
+
+- `make regress RUN_STAMP=int7`：`CCL_REGRESS_PASS runs=126 default_build=112 option_builds=14`（TP39 两个种子，各 96 个 launch 按 golden 或预期错误码检查，0 mismatch）。
+- 合并覆盖率（`tb_ccl_top.dut`，instance 视图）：
+
+| 指标 | int6（v1.7.2 RTL） | v19g1（v19 RTL，int6 测试集） | int7 |
+|---|---:|---:|---:|
+| line | 94.63 | 94.70 | 94.70 |
+| cond | 89.52 | 89.54 | **89.93** |
+| toggle | 85.11 | 84.87 | 84.87 |
+| FSM | 92.68 | 92.44 | 92.44 |
+| branch | 93.75 | 93.77 | **94.26** |
+| 功能覆盖 | 100 | 100 | 100 |
+
+  v19g1 与 int6 用同一测试集，toggle/FSM 的小幅下降来自 RTL 变化（T2/T3 改了 SFU stream 的寄存器和状态推进），未逐项核对。
+
+- TP39 打到的项：`ai_fp32_add` 归一化移位 branch 从 41/54 到 52/54（剩下的 2 个是移位 25/26，不可达）；
+  KV `scatter/qk_append_geometry_error` 的“length 不是 4 的倍数”“源地址溢出”两项（0x44 带 append flag
+  在 v19g1 里已经覆盖，TP39 里保留为功能检查）；Conv/DWCONV 的 height<3、width<3、width>128 单独成立，以及 DWCONV 的合法边界。
+- 未覆盖行逐条分类见 `sim/ccl_line_gaps.py`（对合并后的 URG text 报告逐行归类；有任何一行没有分类就以
+  exit 1 退出，所以新增的缺口不会被调整后的数字掩盖）：
+
+| 类别 | 语句数 | 内容与理由 |
+|---|---:|---|
+| research | 64 | SFU legacy core 0x3a RESIDUAL_REQUANT_I8 打包、0x3b TENSOR_REPACK 全部状态。只在研究分支实现，不属于产品 ABI，产品 bench 不发 |
+| numeric | 22 | SFU legacy/stream 的 `ERR_NUMERIC` 分支和除法器除零、开方 `mid==0`：epsilon 在 launch 时被强制 ≥1（causal softmax 除外，它不开方），开方结果 ≥1；除数只有 length（≠0）、开方结果、`sum_exp`（最大值项 exp=1，和 ≥1）；LayerNorm 均值的幅值 ≤ 2^31（int32 输入），`> 2^31` 不可能。BF16 乘法器的“subnormal 舍入进到最小正规数”：两个 8 bit 尾数的乘积只有 16 bit，右移后不可能舍入到 2^23 |
+| dead | 28 | Matrix：只在 `!gemv_b_stream_enable_r && gemv_b_panel_cached_r` 时成立的面板缓存分支（`gemv_b_bulk_fill_request` 与 `gemv_b_stream_enable_r` 由同一条件置位，panel cache 只由 bulk fill 建立）；buffer 1 的 initial copy（进入 `ST_A_REQ`/`ST_B_REQ` 的所有路径都把 `compute_buffer_r` 清零）；2755 行（`!scalar_output_valid` 要求 `write_col_r + lane ≥ valid_cols`，与 `write_col_r + 4 < valid_cols` 矛盾）。SFU core `ST_RMS_WRITE` 的 residual 分支（已在 int4 列出）；SFU stream 721 行（写口反压时整条流水线停住，`out_advance` 在一行中途不会断，写回级不会遇到气泡）。FP 317 行（`write_protection_failure` 要求 `ST_WRITE`，该行在 `ST_RUN`） |
+| param | 14 | Matrix `ENABLE_NEXT_K_PREFETCH=0` 的 k-group 推进和 `gemv_a_line_reuse`（产品为 1；Matrix block 的 `core-no-prefetch-*` 覆盖） |
+| dispatch / upstream | 15 | 各引擎自己的 `ERR_OP`（Matrix、SFU、CNM、Conv、KV）：dispatcher 只把本引擎的 opcode 发给它；CNM lane controller 的 length==0：CNM core 在 launch 时已经拒绝 |
+| default | 10 | 各 FSM 的 `default:` 分支 |
+| defensive | 6 | FP 2 bit 在途读计数饱和的 else；Matrix 响应地址/ k-group 不符（SPAD 按序返回）；tile forwarding capture 撞上已置位的 mask 位 |
+| tieoff | 6 | `ai_tensor_matrix_array` 的 bias/shift/激活/饱和：core 把这些输入接成常数，后处理在 core 里做 |
+| **timing**（不排除） | 19 | Matrix 的 k+2 prefetch kick（kfold 与非 stage 两处）、kfold 中 MAC 结束时 prefetch 已到或 stream 下一组已就绪、stream bulk fill 的 next-panel kick。原则上可达，取决于 prefetch 是否在 4 拍 MAC 之内回来；TP39 在 SPAD 延迟 1 下也没打到。计划用 VC Formal cover 判定可达性 |
+
+- 按 module 定义统计（`modinfo.txt`）：line 原始 3132/3316 = 94.45 %；排除上表中审过的 165 条不可达语句
+  （timing 除外）后 3132/3151 = **99.40 %**，剩下的 19 条都是 timing 类。
+- KV 剩下的 cond：`*_geometry_error` 中 capacity <4、>16、不是 4 的倍数、`src1_stride==0`、length<4 五项
+  不能单独成立（capacity 只取 {0,4,8,12,16}，capacity 为 0 时 `aux0 >= capacity` 同时成立，length<4 时
+  另有 length 对齐或 stride 项同时成立）。Conv 剩下的 cond 都是 IDLE 外的 start、if/else 遮蔽、非 busy 的
+  spad_error 和非 conv opcode。
+- cond/toggle 的剩余缺口没有逐条分类：Matrix 266 条、SFU core 108 条、SFU stream 67 条 cond 是下一批；
+  toggle 主要是宽数据/地址总线高位。
 
 ## 7. 发现的 RTL 问题
 

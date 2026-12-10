@@ -2015,3 +2015,115 @@ class ccl_sfu_phase_seq extends ccl_base_seq;
         sweep(8'h34, 32, 0);
     endtask
 endclass
+
+// TP39: line/branch closure after the int6 gap review.
+//  - Mixed FP deep cancellation: products 1, -2^-k, -1 accumulate to
+//    1 - 2^-k and then 2^-k, so the FP32 adder normalizes the difference by
+//    norm_shift = k (k = 13..24; 25/26 need a gap below 2^-24 relative,
+//    which no two distinct FP32 values have). BF16 and FP16, both signs.
+//  - 0x53 tile forwarding consume (K = 4 words) at SPAD read latency 1 and
+//    2: with A taken from the forwarded lines, the B prefetch of the next
+//    k group may land before lane 3 of the current one (the non-stage
+//    k+2 prefetch kick).
+//  - Configuration checks one term at a time: conv / depthwise conv height
+//    < 3, width < 3, width > 128 (and the legal limits 3 and 128); KV append
+//    (both modes) with a length that is not a multiple of four but a
+//    capacity-consistent stride, and with a source span past 2^32.
+class ccl_cov2_seq extends ccl_edge_seq;
+    `uvm_object_utils(ccl_cov2_seq)
+    function new(string name = "ccl_cov2_seq"); super.new(name); endfunction
+
+    function bit [15:0] pow2_neg(bit fp16, int k);
+        // 2^-k as BF16 (k <= 126) or FP16 (k <= 14 normal, 15..24 subnormal)
+        if (!fp16) return {1'b0, 8'(127 - k), 7'd0};
+        if (k <= 14) return {1'b0, 5'(15 - k), 10'd0};
+        return 16'(1 << (24 - k));
+    endfunction
+
+    task fp_deep_cancel(bit fp16, int k, bit neg);
+        ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, 1);
+        bit [15:0] one = fp16 ? 16'h3c00 : 16'h3f80;
+        bit [15:0] s = neg ? 16'h8000 : 16'h0000;
+        bit [15:0] a[3], b[3];
+        // FP16 2^-k for k > 14 is a product of two normals: 2^-12 * 2^-(k-12)
+        bit [15:0] pa = (fp16 && k > 14) ? pow2_neg(1, 12) : pow2_neg(fp16, k);
+        bit [15:0] pb = (fp16 && k > 14) ? pow2_neg(1, k - 12) : one;
+        wait_engine_idle(1);
+        a = '{one ^ s, pa ^ s, one ^ s};
+        b = '{one, pb ^ 16'h8000, one ^ 16'h8000};
+        it.length = 3; it.k = 3; it.m = 1; it.n = 1;
+        ccl_mem_pkg::write_word(it.src0, {a[1], a[0]});
+        ccl_mem_pkg::write_word(it.src0 + 4, {16'h0000, a[2]});
+        ccl_mem_pkg::write_word(it.src1, {b[1], b[0]});
+        ccl_mem_pkg::write_word(it.src1 + 4, {16'h0000, b[2]});
+        clear_dst(it.dst, 64);
+        finish_launch(it, 1);
+    endtask
+
+    // Launch that must fail with ERR_CONFIG before any SPAD access.
+    task config_reject(ccl_launch_item it, int e);
+        expect_error[e] = ERR_CONFIG;
+        launch_fault_pending = F_CONFIG;
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    // Conv/depthwise conv geometry: each illegal term alone (height < 3,
+    // width < 3, width > MAX_WIDTH=128), then the legal width limits 3 and 128.
+    task conv_geometry(bit [7:0] op);
+        int e = 5;
+        bit [15:0] hw[3][2] = '{'{2, 8}, '{8, 2}, '{4, 129}};
+        for (int i = 0; i < 3; i++) begin
+            ccl_launch_item it = new_item(op, e);
+            wait_engine_idle(e);
+            it.m = hw[i][0]; it.n = hw[i][1]; it.length = 9; it.k = 9;
+            fill_int8(it.src0, 'h400); fill_int8(it.src1, 64); clear_dst(it.dst, 'h400);
+            config_reject(it, e);
+        end
+        for (int i = 0; i < 2; i++) begin
+            ccl_launch_item it = new_item(op, e);
+            it.m = 3; it.n = i ? 128 : 3; it.length = 9; it.k = 9;
+            prep_launch(it, e, 4 * it.m * it.n, 64, 0, 4 * it.m * it.n, 0, -128, 127);
+        end
+    endtask
+
+    // KV append geometry terms the int6 regression never isolated: a length
+    // that is not a multiple of four with a capacity-consistent src1_stride
+    // (capacity check passes), and a source span that wraps the 32-bit
+    // address space; and a KV_READ (0x44) carrying an append flag, which is
+    // defined only for 0x43. Both append modes; the illegal launch must not
+    // touch the SPAD.
+    task kv_geometry(bit [7:0] flags);
+        int e = 6;
+        for (int kind = 0; kind < 5; kind++) begin
+            ccl_launch_item it = new_item((kind == 4) ? 8'h44 : 8'h43, e);
+            int unsigned len = (kind < 3) ? 4 * kind + 6 : 16;   // 6, 10, 14, then 16 x2
+            int unsigned cap = 4 * $urandom_range(4, 1);
+            wait_engine_idle(e);
+            it.flags = flags; it.length = len; it.k = len;
+            it.src0_stride = 32'd16; it.src1_stride = cap * len;
+            it.aux0 = {16'($urandom_range(3, 0)), 16'($urandom_range(cap - 1, 0))};
+            if (kind == 3) it.src0 = 32'hffff_fff0;
+            fill_word(it.dst, (4 * cap * 16) / 4 + 64, -2147483647, 2147483647);
+            config_reject(it, e);
+        end
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        conv_geometry(8'h16); conv_geometry(8'h17);
+        kv_geometry(8'h01); kv_geometry(8'h02);
+        for (int k = 13; k <= 24; k++) begin
+            fp_deep_cancel(1'b0, k, 1'b0); fp_deep_cancel(1'b0, k, 1'b1);
+            fp_deep_cancel(1'b1, k, 1'b0); fp_deep_cancel(1'b1, k, 1'b1);
+        end
+        for (int lat = 1; lat <= 2; lat++) begin
+            wait_engine_idle(3);
+            ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = lat; ccl_mem_pkg::lat_max = lat;
+            tile_forward(1'b1, 4, 16); tile_forward(1'b1, 4, 32); tile_forward(1'b1, 4, 64);
+            tile_forward(1'b1, 2, 16); tile_forward(1'b0, 4, 32);
+        end
+        ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        wait_all_idle();
+    endtask
+endclass
