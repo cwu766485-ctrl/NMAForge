@@ -20,7 +20,10 @@ Version 3 (`Program(overlap=True)`) moves every DMA into the CMDQ as an
 opcode-0x60 DMA_COPY descriptor and replaces the serial event chain with
 dependencies derived from SPAD/DDR footprints (RAW, WAR, WAW; implied orders
 through same-engine issue are dropped).  DMA loads are hoisted ahead of
-independent compute so they overlap it, and the program sets CMD_CTRL[1]
+independent compute so they overlap it; with `reorder=W` a list scheduler
+then moves any descriptor up to W places ahead of descriptors it has no
+footprint conflict with, choosing by an estimated in-order issue time so that
+different engines alternate.  The program sets CMD_CTRL[1]
 (event-on-complete) with the CMDQ ring in DDR (CMD_CTRL[0]; `desc_base` is
 then the DDR byte address of the ring, placed after the image).  Header:
 magic, 3, queue_size, desc_base, cpl_base, cmd_ctrl, n_segments; segment entries are as in version 2, but the testbench
@@ -131,6 +134,20 @@ def footprint(d) -> tuple[list, list]:
     return rd, wr
 
 
+def est_cycles(d) -> int:
+    """Rough engine occupancy of one descriptor, used only to rank reorder
+    choices (not a performance model)."""
+    e = engine_for_op(d.op)
+    if d.op in (0x30, 0x31):
+        tiles = max(1, -(-d.m // 16)) * max(1, -(-d.n // 16)) * max(d.batch_count, 1)
+        return tiles * 4 * d.k_or_length + 40
+    if e == 7:
+        return max(d.m, 1) * d.k_or_length // 4 + 160
+    if e == 4:
+        return d.k_or_length + 40
+    return 40
+
+
 def _overlap(a: list, b: list) -> bool:
     return any(lo < bhi and blo < hi for lo, hi in a for blo, bhi in b)
 
@@ -189,9 +206,10 @@ class Segment:
 
 class Program:
     def __init__(self, spad_bytes: int = SPAD_TOP, queue_size: int = 256, overlap: bool = False,
-                 hoist: int = 48):
+                 hoist: int = 48, reorder: int = 0):
         self.overlap = overlap
         self.hoist = hoist
+        self.reorder = reorder
         self.ops: list[Op] = []
         self.spad_bytes = spad_bytes
         self.queue = queue_size
@@ -355,6 +373,39 @@ class Program:
                 ops.insert(k, ops.pop(j))
         return ops, barrier
 
+    def _reorder(self, ops: list, barrier: set, window: int) -> list:
+        """Static list scheduling for the in-order dispatcher.  A descriptor may
+        move ahead of up to `window - 1` pending descriptors if it has no
+        footprint conflict with any of them and none is a checkpoint barrier
+        (barriers never move).  Among legal candidates the one with the
+        earliest estimated issue time is taken: max(previous issue + decode,
+        engine free, estimated finish of conflicting recent descriptors);
+        ties keep program order."""
+        DECODE, LOOKBACK = 6, 32
+        pending, out, recent = list(ops), [], []
+        eng_free, fin, t = [0] * 8, {}, 0
+        while pending:
+            best, best_start = 0, None
+            for ci in range(min(window, len(pending))):
+                c = pending[ci]
+                if ci and (c.ident in barrier or pending[ci - 1].ident in barrier):
+                    break
+                if ci and any(_overlap(c.writes, p.reads + p.writes) or _overlap(c.reads, p.writes)
+                              for p in pending[:ci]):
+                    continue
+                dep = max((fin[r.ident] for r in recent
+                           if _overlap(c.writes, r.reads + r.writes) or _overlap(c.reads, r.writes)),
+                          default=0)
+                start = max(t + DECODE, eng_free[c.engine], dep)
+                if best_start is None or start < best_start:
+                    best, best_start = ci, start
+            c = pending.pop(best)
+            t = best_start
+            fin[c.ident] = eng_free[c.engine] = best_start + est_cycles(c.desc)
+            out.append(c)
+            recent = (recent + [c])[-LOOKBACK:]
+        return out
+
     def _dependencies(self, ops: list) -> list[list[int]]:
         """Per op (schedule position), the earlier positions it must wait for,
         with orders implied by same-engine issue or other waits removed."""
@@ -431,8 +482,22 @@ class Program:
 
     def _write_overlap(self, out: Path, meta: dict) -> dict:
         ops, barrier = self._schedule()
-        waits_all = self._dependencies(ops)
-        peak = self._assign_events(ops, waits_all)
+        window = self.reorder
+        hoisted_ops = ops
+        while True:
+            if window > 1:
+                ops = self._reorder(hoisted_ops, barrier, window)
+            waits_all = self._dependencies(ops)
+            try:
+                peak = self._assign_events(ops, waits_all)
+                break
+            except RuntimeError:
+                if window <= 1:
+                    raise
+                window //= 2                       # too many live events: narrower window
+                ops = hoisted_ops
+        self.stats["reorder_window"] = window if window > 1 else 0
+        self.stats["reordered"] = sum(a.ident != b.ident for a, b in zip(ops, hoisted_ops))
         pos_of = {op.ident: j for j, op in enumerate(ops)}
         segs, cur = [], []
         for op in ops:

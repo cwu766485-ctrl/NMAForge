@@ -108,7 +108,9 @@ class ai_accel_reference_model extends uvm_object;
         s = h[15]; e = h[14:10]; f = h[9:0];
         if (e == 5'd0) begin
             if (f == 10'd0) return {s, 31'd0};
-            exp32 = 127 - 14;
+            // f * 2^-24: with the leading one at mant[9] the value is
+            // 1.mant[8:0] * 2^-15, so the biased exponent starts at 127 - 15.
+            exp32 = 127 - 15;
             mant  = f;
             while (!mant[9]) begin
                 mant  = mant << 1;

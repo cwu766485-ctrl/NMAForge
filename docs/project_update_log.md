@@ -1,5 +1,938 @@
 # Project update log
 
+## V1.7.2 pre-merge gates — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz` at fe81f159 (400 MHz ASIC configuration,
+RTL frozen) before merging to `main`. VCS V-2023.12-SP1, SpyGlass
+V-2023.12-SP1, VC Formal V-2023.12-SP2, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Top-level UVM coverage regression | `make -C dv/uvm/sim uvm_p2_dut_cov_regress` | `P2_DUT_ONLY_COV_REGRESS_PASS` |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` | Pass |
+| Control UVM | `make -C dv/block/control/sim uvm_regress` | 9/9, UVM error/fatal 0 |
+| DMA UVM | `make -C dv/block/dma/sim uvm_regress` | 19/19, UVM error/fatal 0 |
+| Top smoke, seeded, precheck | `make ai_smoke`; `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; `make ai_precheck` | `TEST PASS` |
+| CNM/Matrix focused | `make ai_cnm_signoff` | Pass |
+| CNM-free build | `make ai_no_cnm_check` | `AI_NO_CNM_PASS` |
+| ASIC SRAM wrapper | `bash asic/syn/tb/run_spad_checks.sh` | `SPAD_ASIC_CHECKS_PASS` (behavioural macro model) |
+| FP block suite | `make -C dv/block/compute/fp/sim run dot-core-test dot-core-random-test dot-core-parity-max-test dot-uvm-regress` | Pass; 220/220 bit-exact |
+| Stand-alone cluster UVM | `make -C dv/subsystem/compute_cluster/sim regress RUN_STAMP=int6` | 124/124 |
+| Matrix block | `make -C dv/block/compute/matrix/sim core-random-regress` (3 seeds) | Pass |
+| Matrix FSM formal | `make -C dv/block/compute/matrix/formal fsm-guards` | 5/5 proven, 2/2 covered |
+| SpyGlass lint | `dv/spyglass/run_spyglass_a8.sh lint` | 0 fatal / 0 error / 0 warning; baseline gate pass |
+| Real compute-cluster UVM | `make -C dv/uvm/sim uvm_compute_cluster_regress` | **Fail (existing)**: coverage 80 % |
+
+- The real compute-cluster UVM coverage gap is the one recorded for V1.7.1:
+  `matrix_banked_fault_cancel=0`, `cplq_full=0`; all functional markers
+  (`CLUSTER_STAGED_BENCH_PASS`, `COMPUTE_CLUSTER_REAL_UVM_PASS`) pass. The
+  check was not relaxed.
+- Timing evidence is r13 (pre-layout, RTL ab25e730): see the synthesis
+  report. r13 predates CCL-BUG-F8/F9/F10; the V1.8 r14 run on this RTL
+  confirms timing.
+- `make ai_precheck` regenerates `sw/workloads/transformer_micro/manifest.json`
+  with `spad_capacity_bytes=524288` (the tracked file says 131072); the
+  regenerated file was not committed.
+- Vivado is not installed here, so no FPGA build was run.
+
+## Matrix first-error fix (O2), SFU per-pass faults, Matrix shape sweep — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`.
+
+- RTL: `rtl/compute/matrix/ai_tensor_matrix_core.v` keeps the first sampled
+  error as the final cause: in `ST_ERROR`/`ST_ERROR_DRAIN` a protection or
+  parity response of a read still in flight is only drained (and the
+  `main_fault_trap` mirror matches). Before, a software abort could complete
+  with PARITY. `COMPUTE_CLUSTER_SPEC_ZH.md` 4.2.2 updated; Scalar/CNM/SFU
+  cross-cycle cause documented as implementation-defined.
+- DV: TP38 `ccl_sfu_phase_test` (parity at every pass boundary and protection
+  turned on mid-command for the SFU legacy multi-pass ops); TP36 adds 0x53
+  with M not a multiple of 16 and 60 random Matrix shapes under
+  back-pressure; tb monitor checks Matrix cross-cycle strictly. Golden model
+  M5: 0x52 shape contract (M<=16, N<=16 or 32..256 step 16) -> ERR_CONFIG.
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int6`:
+  `CCL_REGRESS_PASS runs=124 default_build=110 option_builds=14`; 20,793
+  launches, 0 ledger/prefix/counter/priority errors. Coverage on
+  `tb_ccl_top.dut`: line 94.63, cond 89.52, toggle 85.11, FSM 92.68, branch
+  93.75, functional 100.
+- `cd dv/subsystem/top_smoke/sim && make ai_smoke`, `make ai_cnm_signoff`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: PASS.
+- `make -C dv/block/compute/matrix/sim core-random-regress SEEDS='20261021 20261022 20261023'`: PASS.
+- Matrix `fsm-guards` formal (VC Formal V-2023.12-SP2): 5/5 proven, 2/2
+  covered, no setup issues; four proofs take about 37.6 min since F9, so the
+  Makefile limit was raised from 360 s to 3000 s.
+
+## Compute cluster priority, data-edge and counter test points (TP35–TP37) — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`, DV only (no RTL change). New in
+`dv/subsystem/compute_cluster/`:
+
+- TP35 `ccl_prio2_test`: SPAD fault (read/write protection, parity) swept
+  against abort and the watchdog per engine; the tb priority monitor now
+  checks SPEC 4.2.2 for every same-cycle pair (all engines) and the
+  first-sampled rule across cycles for Mixed FP. 0 priority errors.
+  Observation O2 (needs a SPEC decision): across cycles, Scalar/CNM/SFU let a
+  later abort/watchdog replace an earlier SPAD error, and Matrix lets a later
+  in-flight parity response replace an earlier abort/watchdog; FP, Conv, KV
+  keep the first. Data is unaffected (0 late writes, 0 prefix errors).
+- TP36 `ccl_edge_test`: Matrix bias/accumulate saturation, FP32 adder
+  overflow / rounding carry / exact cancellation, SFU legacy tile pack, 0x53
+  linearized output and tile-forward capture->consume. Found M4, a shared
+  golden-model bug (`dv/uvm/env/model/ai_golden_model_registry.svh`): 0x53
+  `aux0[7]` with N=4 must write one 16-byte line per row (NPU v2 SPEC 3.2);
+  the RTL was right. N=16 (used by the top e2e) is unchanged.
+- TP37: clean completions must have `cycle_count == launch-to-done - 1` on
+  every engine (strict; was an upper bound).
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int5`:
+  `CCL_REGRESS_PASS runs=123 default_build=109 option_builds=14`; 20,306
+  launches, 14,453 checked, 0 ledger/prefix/counter/priority errors. Coverage
+  on `tb_ccl_top.dut`: line 93.41, cond 89.35, toggle 85.00, FSM 92.68,
+  branch 92.76, functional 100 (int4: 91.87 / 87.47 / 84.77 / 92.68 / 91.01).
+- Details: `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md` (TP35–TP37,
+  section "2026-12-09 优先级、数据边界和计数精确值（int5）", O2, M4).
+
+## Compute cluster FSM-arc closure, CCL-BUG-F8/F9 — 2026-12-09
+
+Branch `nmaforge-v1.7.2-400mhz`. New TP34 `ccl_fsm_close_test` and TP32
+variant 2 (`dv/subsystem/compute_cluster/`) target the FSM arcs left open by
+int2. TP34 found two Matrix bugs, fixed in
+`rtl/compute/matrix/ai_tensor_matrix_core.v`:
+
+- CCL-BUG-F8: 0x52 B bulk fill (M=1, N>16, no bias) with a word- but not
+  16-byte-aligned `dst` computed every panel after the first from the
+  previous panel's B. `ST_NEXT` now hands the panel advance to
+  `ST_GEMV_B_FILL`.
+- CCL-BUG-F9: a word-mode bias protection/parity fault completed with reads
+  in flight. Both now enter `ST_ERROR_DRAIN`, which also waits for an
+  outstanding word-port bias read.
+
+Evidence (VCS V-2023.12-SP1, local WSL):
+
+- `cd dv/subsystem/compute_cluster/sim && make regress RUN_STAMP=int4`:
+  `CCL_REGRESS_PASS runs=117 default_build=103 option_builds=14`; 19,467
+  launches, 0 ledger/prefix/counter errors. Coverage on `tb_ccl_top.dut`:
+  line 91.87, cond 87.47, toggle 84.77, FSM 92.68 (int2: 87.62), branch
+  91.01, functional 100. Remaining FSM items classified in the cluster test
+  plan (research opcodes, dead code, `ENABLE_NEXT_K_PREFETCH=0` only,
+  condition-excluded).
+- `cd dv/subsystem/top_smoke/sim && make ai_smoke`, `make ai_cnm_signoff`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: PASS.
+- `make -C dv/block/compute/matrix/sim core-random-regress SEEDS='20261021 20261022 20261023'`:
+  PASS after the block TB's SPAD model was changed to answer denied reads,
+  as `ai_compute_spad_mux` does (it hung in `ST_ERROR_DRAIN` before).
+- `make -C dv/block/compute/matrix/formal fsm-guards`: not concluded; timed
+  out at 360 s (and at 1500 s for the unmodified RTL) with the host
+  overloaded by the r13 DC run. Rerun pending.
+- The r13 synthesis tree predates these fixes.
+
+## V1.7.2 branch and documentation refresh — 2026-12-09
+
+New branch `nmaforge-v1.7.2-400mhz` (pushed) = `research/nmaforge-v1.7.1-400mhz`
+(a4957d47) + `integration/merge-20261209` + `feature/compute-cluster-uvm`
+(3c91214f), on top of `main` 9c9c322d. Its RTL/DV equal the int2 regression
+build (b28cab91); later merges changed docs only.
+
+Docs updated to the V1.7.2 state: README and README_ZH (evidence: stand-alone
+cluster UVM, 250/400 MHz pre-layout synthesis; layout adds `asic/`,
+`filelists/`), `PRODUCT_BASELINE.md` (V1.7.2 source, 400 MHz timing target,
+V1.7.2 DV rows, which rows were not rerun, ASIC table for both frequencies),
+`VPLAN.md`, `dv/VERIFICATION_MATRIX.md`, `A10_BUG_REGISTER.md`
+(CCL-BUG-F1…F5, F7), `COMPUTE_ENGINE_STATUS.md`, the synthesis report (r13
+row pending), pointers in the PPA report and the old cluster test plan, and the
+cluster test plan (F2 root cause, F6 text).
+
+Branch cleanup (owner-approved): local branches merged or superseded were
+deleted; unmerged ones were tagged `archive/<branch>` and pushed; remote
+branches `integration/nmaforge-v1.3`, `v1.4_gpt2_deit`, `v1.6_uvm_platform`,
+`v1.7`, `v1.7.1`, `integration/port-missing-fixes-20261121`,
+`research/bank-parallel-fault-precise-v1` and
+`research/harish-tiny-npu-fair-comparison-20261121` were deleted (each either in
+`main` or covered by its archive tag).
+
+## Compute cluster fixes F1–F5, F7 ported; F6/O1 in the SPEC; r13 started — 2026-12-09
+
+Owner decision: port the compute cluster RTL fixes from
+`fix/cluster-fault-drain-gemv-wide` (cherry-picked as db46a43f, c8338ac4,
+d6ac2125, ab25e730; the first was the "wip" commit, reworded). One conflict
+in `ai_tensor_sfu_core.v`: the 400 MHz post-processing registers and the F1
+legacy read-drain tracker are independent additions; both kept.
+
+- F1: accepted SPAD reads drain before a faulted command completes (scalar,
+  CNM, Conv, KV, SFU legacy). F2: Matrix GEMV M>4 B-panel cache only for
+  N<=16 (wide N read a stale panel). F3/F4: SFU stream fault on the final
+  write; KV latches the QK append mode. F5: SFU legacy waits for the shared
+  divider/sqrt before an error completes. F7: SFU stream consumes a div/sqrt
+  done on the cycle it enters drain (hang).
+- SPEC (590967bd): F6 accumulate result word = R before the epilogue (RTL
+  unchanged); REQ-CL-029 watchdog boundary. On this RTL the FP final write-back
+  is 3 cycles (registered product, 11c80ece), 2 on main.
+
+Verification (VCS V-2023.12-SP1), all PASS on research ab25e730:
+`make ai_smoke`, `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`,
+`make ai_cnm_signoff` (top_smoke); SFU `random-latency-regress`,
+`stream-equiv-regress`, `act-modes-regress`; CNN/KV `random-latency-regress`;
+Matrix `datapath-random-regress`, `core-random-regress`.
+Compute cluster UVM on `integration/merge-20261209` (this branch + the
+cluster DV): first pass 105/107, the two failures were the FP 3-cycle tail
+against the bench's main-RTL rule (fixed in the DV); results of the rerun in
+the cluster test plan.
+
+r13 (`bash asic/out/start_r13.sh`, started 05:05): r11 settings on 590967bd
+(RTL = r11 + the fixes). Expected DC about 3 h, PT and ×1.1 probe about
+25 min. Results: `grep -h ^NMA_STA asic/out/r13_top_2p5ns_dc2p2_final/pt_*.log`.
+
+## Revert a9bd9c8b RTL; r11 is the final 400 MHz netlist — 2026-12-09
+
+Owner decision after r12: revert the RTL of a9bd9c8b (validator `PIPE`,
+dispatcher DECODE settle, SFU softmax output stage 0) and its validator
+testbench port tie-off. `git diff 8d315f3c -- rtl/` is now empty, so the RTL
+is exactly the r11 netlist source. Docs of a9bd9c8b and r12 are kept.
+
+Kept from a9bd9c8b: the parallel-UVM overlap check over the launch window
+(it already failed on r11 RTL with a one-cycle check, see the a9bd9c8b
+entry). New: the parallel UVM's SPAD model holds the first request after
+each reset for one cycle. On r11 RTL seeds 20261024, 5, 13 and 17 failed
+"SPAD owner/stall traffic too small ... stalls=0": the check needs at least
+one grant stall but the 7/8-ready LFSR produced none for about half the
+seeds. The check is unchanged; the stimulus now guarantees the scenario.
+
+Verification (VCS V-2023.12-SP1), all PASS:
+- `dv/subsystem/tensor_datapath/sim`: `make parallel-uvm-regress` (seeds
+  20261024–26, 21/21 pairs, coverage 100 %, 0 UVM error/fatal), plus seeds
+  1 2 3 5 7 9 11 13 17 23 20261208 on the same simv.
+- `dv/block/control/sim`: `make descriptor-validator-regress`,
+  `make uvm_regress`.
+- `dv/block/compute/sfu/sim`: `make random-latency-regress`,
+  `make stream-equiv-regress`, `make act-modes-regress`.
+- `dv/subsystem/top_smoke/sim`: `make ai_smoke`,
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`: TEST PASS.
+
+The 2026-12-09 model performance table was measured on 377c3dc5 RTL (three
+extra DECODE settle cycles per descriptor), so it is slightly conservative
+for r11 RTL.
+
+## r12 synthesis (validator/SFU pipelining): rejected — 2026-12-09
+
+`NMA_PERIOD_NS=2.2 asic/run.sh compile r12_top_2p5ns_dc2p2_final`, then
+`sta` and the ×1.1 derate probe, on 377c3dc5 (includes a9bd9c8b), same
+settings as r11 (SSM40 compile, MVT, `-no_autoungroup`, 32-beat burst).
+Pre-layout, ideal clock.
+
+| Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C | ssg −40C ×1.1 |
+|---|---:|---:|---:|---:|---:|---:|
+| r11 setup WNS (ns) | +0.146 | +0.264 | +0.567 | +0.632 | +0.614 | −0.075 |
+| r12 setup WNS (ns) | −0.558 | −0.396 | +0.292 | +0.637 | +0.618 | −0.847 |
+
+r12: 8,675 setup-violating endpoints at ssg −40C, area 1,766,443 µm²,
+vectorless 111.4 mW. Worst paths: `parallel_compute_dispatcher_u/v_length`
+→ `descriptor_validator_u/g_pipe_kv_flag02_capacity_r` and
+`g_pipe_kv_stride_mod_zero_r` (−0.558 ns, divide/modulo now registered as
+full 32-bit results; validator area 6,464 → 13,267 µm²), then SFU stream
+`inv_r` → `wr_data_r` (−0.530 ns). DC's own REG2REG TNS goes from −220 to
+−4,552 at 2.2 ns. The DECODE settle cycles have no multicycle constraint.
+Decision: r11 remains accepted; a9bd9c8b RTL reverted (entry above).
+
+## Compiler static reorder; 250 vs 400 MHz model performance — 2026-12-09
+
+`sw/compiler/nmaf/program.py`: `Program(reorder=W)` (format v3 only) adds a
+list scheduler after DMA hoisting. A descriptor may move ahead of up to W−1
+pending descriptors when it has no SPAD/DDR footprint conflict with any of
+them; checkpoint barriers never move. Candidates are ranked by an estimated
+in-order issue time (decode spacing, engine busy, conflicting recent
+descriptors) so that engines alternate in the in-order dispatcher. If the
+reordered program needs more live events than the hardware has, the window
+is halved. `--reorder W` is added to `gpt2_compile.py`, `gpt2_batch.py`,
+`deit_compile.py` and `decode_stream_bench.py` (default 0 = unchanged).
+
+Model runs: `asic/out/perf/model_sim.sh <name> <tree> <prog>` →
+`make ai_compiled_program` in the ASIC configuration (`AI_NO_CNM`,
+`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`, 32-beat DMA burst,
+`AI_COMPILED_AXI_WORDS=25165824`). base250 = main 9c9c322d with DDR read
+latency 100 cycles (400 ns at 250 MHz); r400 = this branch 377c3dc5 with
+latency 160 cycles (400 ns at 400 MHz). Every run ends in
+`COMPILED_PROGRAM_PASS` (all checkpoints match the integer golden).
+Time = end-to-end cycles / clock; RTL simulation, not silicon.
+
+| Program | base250 | r400 | r400 + reorder 16 | reorder gain (cycles) |
+|---|---:|---:|---:|---:|
+| DeiT-tiny, 1 image | 31,926,679 cyc, 127.7 ms | 32,512,837 cyc, 81.3 ms (1.57×) | 31,695,011 cyc, 79.2 ms (1.61×) | −2.5% |
+| GPT-2 batch 4 (16 decode tokens) | 73,217,349 cyc, 292.9 ms | 75,851,737 cyc, 189.6 ms (1.54×) | 70,553,566 cyc, 176.4 ms (1.66×) | −7.0% |
+| GPT-2 batch 1 (4 decode tokens) | 68,220,611 cyc, 272.9 ms | 69,933,529 cyc, 174.8 ms (1.56×) | 66,083,172 cyc, 165.2 ms (1.65×) | −5.5% |
+
+The 400 MHz cycle counts are 2–4% higher than at 250 MHz because the same
+400 ns DDR latency costs 160 instead of 100 cycles. Speed-ups are against
+base250 time. Programs are whole runs (prefill + decode for GPT-2), so
+tokens per second over the run (54.6 → 84.4 → 90.7 for batch 4) include the
+prefill.
+
+## 400 MHz re-simulation item 3: external read bandwidth cap; doc audit — 2026-12-08
+
+`dv/block/dma/env/axi_memory_model.sv` gains
+`+AXI_MEM_READ_BYTES_PER_KCYCLE=<n>`: a token bucket (four-beat depth) that
+presents a 16-byte read beat only when the credit after that cycle's refill
+covers it; 0 (default) keeps the previous timing exactly. Checks after the
+change: `make ai_smoke SEED=20261208` TEST PASS; `dv/block/dma/sim make
+uvm_regress` PASS (0 UVM error/fatal). A first version presented beats one
+cycle late and quantized every cap above 8 B/cycle to 8 B/cycle; it was fixed
+before the runs below, and the measured average DMA rate stays under each cap.
+
+Sweep (`asic/out/perf/dma_bw_sweep.sh`, private): the decode-shaped layer of
+`sw/compiler/decode_stream_bench.py`, ASIC configuration with 32-beat bursts,
+DDR latency 400 ns (100 cycles at 250 MHz, 160 at 400 MHz), read cap
+unlimited / 3.2 / 2.0 GB/s converted at each clock. 250 MHz tree: main
+9c9c322d with this memory model copied in; 400 MHz tree: a9bd9c8b plus this
+model. All 12 runs `COMPILED_PROGRAM_PASS`, bit-exact.
+
+| Weights | Read cap | Tree | Cycles | µs | DMA busy | DMA only | Avg DMA rate while busy | vs 250 MHz same cap |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| INT4 | unlimited | 250 MHz | 1,142,470 | 4,569.9 | 889,596 | 43,692 | 1.07 GB/s | 1.00× |
+| INT4 | unlimited | 400 MHz | 1,155,837 | 2,889.6 | 909,152 | 54,420 | 1.67 GB/s | 1.58× |
+| INT4 | 3.2 GB/s | 250 MHz | 1,142,819 | 4,571.3 | 890,382 | 43,865 | 1.07 GB/s | 1.00× |
+| INT4 | 3.2 GB/s | 400 MHz | 1,157,781 | 2,894.5 | 942,900 | 57,007 | 1.61 GB/s | 1.58× |
+| INT4 | 2.0 GB/s | 250 MHz | 1,144,101 | 4,576.4 | 894,520 | 44,629 | 1.06 GB/s | 1.00× |
+| INT4 | 2.0 GB/s | 400 MHz | 1,171,904 | 2,929.8 | 959,167 | 70,207 | 1.58 GB/s | 1.56× |
+| INT8 | unlimited | 250 MHz | 1,145,956 | 4,583.8 | 909,022 | 49,979 | 1.95 GB/s | 1.00× |
+| INT8 | unlimited | 400 MHz | 1,169,023 | 2,922.6 | 951,822 | 71,191 | 2.98 GB/s | 1.57× |
+| INT8 | 3.2 GB/s | 250 MHz | 1,147,812 | 4,591.2 | 902,494 | 51,167 | 1.96 GB/s | 1.00× |
+| INT8 | 3.2 GB/s | 400 MHz | 1,184,438 | 2,961.1 | 1,044,550 | 98,173 | 2.71 GB/s | 1.55× |
+| INT8 | 2.0 GB/s | 250 MHz | 1,165,569 | 4,662.3 | 938,172 | 67,046 | 1.89 GB/s | 1.00× |
+| INT8 | 2.0 GB/s | 400 MHz | 1,530,460 | 3,826.2 | 1,488,321 | 565,473 | 1.90 GB/s | 1.22× |
+
+Findings: the 400 MHz INT8 decode stream needs about 3 GB/s of sustained read
+bandwidth; with 3.2 GB/s it keeps 1.55×, with 2.0 GB/s it drops to 1.22×
+(DMA-only cycles 71 k → 565 k). INT4 weights need about 1.6 GB/s and keep
+1.56× even at 2.0 GB/s. 250 MHz is unaffected by these caps (it needs
+about 2 GB/s for INT8).
+
+Other items of the 400 MHz re-simulation plan: item 6 (cycle-based software
+constants) — the only software use is `sw/baremetal/cimforge_bringup.c`,
+`WATCHDOG=1000000` for FPGA bring-up at the FPGA clock; an ASIC driver must
+scale cycle counts by 1.6× at 400 MHz (no code change). Item 7 (interface
+clock) is documentation only (`docs/architecture/CDC_DUAL_CLOCK_INTEGRATION_ZH.md`).
+Item 4 waits for owner approval (torch and checkpoints); item 5 (SAIF energy)
+is the first step of the low-power plan.
+
+Documentation audit (stale current-state statements):
+- `docs/verification/TSMC28_SYNTHESIS_REPORT.md` rewritten as the current
+  report: flow, V1.7.1 250 MHz margin run, 400 MHz r9/r10/r11 table, open
+  items. The pre-V1.7 study is reduced to a historical note.
+- Moved to `docs/archive/verification_history/` (repository rule: history is
+  archived, not deleted) and indexed there:
+  `OLD_VS_NEW_SYNTHESIS_AUDIT.md` → `OLD_VS_NEW_SYNTHESIS_AUDIT_2026-11-07.md`;
+  `docs/verification/frontend_closeout/` → `frontend_closeout_2026-11-12/`
+  (its 128 KiB `ASIC_MAPPING_BLOCKED` readiness and `BLOCKED` PPA rows).
+  Inbound links updated.
+- `ARCHITECTURE.md` §4: ASIC SRAM mapping (38 macros through `ai_sram_1rw`)
+  and the DMA burst parameter (default 16, ASIC 32) replace the retired
+  32-macro adapter text.
+- `SYSTEM_LOW_POWER_PLAN_ZH.md`: current status and next steps at the top; P3
+  gains the local TSMC28 library inventory (ICG, SRAM SLP/SD, power switch,
+  always-on, retention, level shifter present; isolation cells and
+  low-voltage LVT/HVT/SRAM corners missing). The 2026-09 records stay as
+  history.
+- `COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md`: the "no synthesis runner,
+  libraries unset" PPA status is replaced by the current state.
+- `asic/power/README.md`: file status (normalize script current,
+  `report_saif_power.tcl` legacy, UPF draft only).
+
+## r11 accepted; RTL fixes for the two worst ×1.1-derate paths — 2026-12-08
+
+Owner decision: r11 is the accepted 400 MHz netlist (real 2.5 ns setup closes
+in all corners; the ×1.1 margin probe misses by 75 ps at ssg −40C). The two
+worst paths of that probe are fixed in RTL now; no new synthesis was run, so
+their timing effect is not yet measured (next run: r12).
+
+1. **Dispatcher `v_length` → `descriptor_invalid`** (−0.075 ns). The path runs
+   through the descriptor validator's divide (`src1_stride / length`,
+   `% length`, `n_size / 3`, `% 48`), multiplies and span-end adds.
+   `ai_descriptor_validator` gains `PIPE` (default 0) and `clk`/`resetn`; with
+   `PIPE=1` those results are registered once. The dispatcher uses `PIPE=1`
+   and DECODE waits three settle cycles instead of two (one more cycle per
+   compute descriptor). The command processor keeps `PIPE=0` (unchanged,
+   combinational; its `clk`/`resetn` connections are unused — a lint
+   disposition item).
+2. **SFU x-cache SRAM → `sa_qest_r`** (−0.071 ns): SRAM read, exp and the 64×64
+   reciprocal multiply were one path. `ai_tensor_sfu_stream` adds output
+   stage 0 (operands and exp term); the quotient estimate is formed from
+   stage 0 into stage A. One more cycle of output latency per row, same
+   throughput.
+
+Testbench changes (no check removed or relaxed):
+- `tb_ai_descriptor_validator.sv`: ties the new `clk`/`resetn` ports.
+- `ai_parallel_compute_if.sv`: the parallel UVM was already failing on the
+  research branch before this change (clean 02caade1, seed 20261024: "did not
+  observe cross-engine overlap"), because its overlap checks assumed a
+  one-cycle decode. The first overlap check now takes the maximum busy count
+  over the launch window instead of the busy count in one cycle; the
+  seven-engine scenario uses 80-cycle service latency (was 30) so that all
+  engines stay busy across seven fetch+decode intervals, as its comment
+  intends.
+
+Verification (VCS V-2023.12-SP1):
+- `dv/block/compute/sfu/sim`: `make random-latency-regress`,
+  `make stream-equiv-regress` (3 seeds, 491 cases each),
+  `make act-modes-regress`: PASS.
+- `dv/block/control/sim`: `make descriptor-validator-regress`
+  (`DESCRIPTOR_VALIDATOR_PASS`, 60 invalid rules), `make uvm_regress`: PASS.
+- `dv/subsystem/tensor_datapath/sim`: `make parallel-uvm-regress` (3 seeds,
+  21/21 engine pairs, coverage 100 %, 0 UVM warning/error/fatal): PASS.
+- `dv/subsystem/top_smoke/sim`: `make ai_smoke SEED=20261208` and
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 SEED=20261208`: TEST PASS.
+- `make cluster_regress` (tensor_datapath) fails to compile on this branch
+  independent of this change: `tb_ai_banked_cnm_random.sv` references
+  `dut.local_busy`, which no CNM RTL defines. Open item.
+- Not run: SpyGlass lint, formal (`run_parallel_dispatcher.tcl`), synthesis.
+
+## r11 synthesis (32-beat DMA burst) — 2026-12-08
+
+`bash asic/out/start_r11.sh` on 8d315f3c: DC V-2023.12-SP1 at 2.2 ns
+(SSM40, MVT) with `NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32`
+(manifest confirms), then PT V-2023.12-SP2 at 2.5 ns in five corners and
+with `NMA_PT_DERATE=1.1`. DC took 4 h 08 min (r10 3 h 57 min). Pre-layout,
+ideal clock; not signoff.
+
+| Corner | r11 ×1.0 (ns) | r11 ×1.1 (ns) | r10 ×1.0 (ns) | r10 ×1.1 (ns) |
+|---|---:|---:|---:|---:|
+| ssg −40C | +0.146 | **−0.075** | +0.211 | +0.030 |
+| ssg 125C | +0.264 | +0.057 | +0.278 | +0.148 |
+| tt 25C | +0.567 | +0.527 | +0.575 | +0.532 |
+| ffg −40C | +0.632 | +0.611 | +0.638 | +0.617 |
+| ffg 125C | +0.614 | +0.590 | +0.621 | +0.598 |
+
+The real 2.5 ns setup closes in all corners (TNS 0). The ×1.1 margin probe
+fails at ssg −40C: −0.075 ns, TNS −32.2 ns, 1,180 endpoints (SFU 473, KV 201,
+command processor 133, Matrix 132, SPAD 128, dispatcher 44; DMA only 6).
+Worst path: dispatcher `v_length` → `descriptor_invalid` (−0.075), then SFU
+x-cache SRAM → `sa_qest_r` (−0.071). These paths have the same RTL as r10, so
+the loss comes from DC run-to-run QoR on a larger netlist, not from the DMA
+buffer itself.
+
+Area 1,764,466 µm² (+25,079, +1.44 % against r10); `dma_u` 59,888 µm²
+(r10 31,865: +88 %, read buffer doubled). 638,035 leaf cells. Vectorless power
+110.9 mW (r10 98.8). 8 max_fanout violations (total −59).
+
+## ASIC configuration: 32-beat DMA burst; r11 started — 2026-12-08
+
+Following the 2026-12-08 sweep (INT8 weight streaming at 400 MHz with 400 ns
+DDR latency: 1.26× at 16 beats, 1.57× at 32), `asic/run.sh` now defaults to
+`NMA_PARAMS=ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32` for
+`ai_accel_top`. The RTL default stays 16 (FPGA and simulation unchanged).
+ARCHITECTURE already lists 32-beat burst as a legal parameter; SPEC_ZH §DMA
+and `asic/README.md` now name the ASIC value. Cost: the DMA read buffer
+(`4 × MAX_BURST_BEATS` × 128 bit) doubles; DMA was 31,865 µm² in r10.
+
+Three directed smoke checks assumed 16 beats (first ARLEN = 15, two ARs for an
+80-word load, four ARs for a 256-word load). They now derive the expected ARLEN
+and the transfer lengths from `dut.DMA_MAX_BURST_BEATS` (5 and 16 bursts'
+worth of words); at 16 beats the stimulus and checks are unchanged.
+
+Verification (VCS V-2023.12-SP1, `dv/subsystem/top_smoke/sim`):
+- RTL default 16: `make ai_smoke SEED=20261208` and
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345 SEED=20261208`: TEST PASS.
+- Burst 32 (scratch worktree with the top default set to 32): same two
+  commands TEST PASS (`DMA issued 32-beat burst`, outstanding 2, A4 saturated
+  at 4); `make ai_no_cnm_check`: `AI_NO_CNM_PASS`.
+- ASIC configuration at burst 32 through `ai_compiled_program`: the six
+  burst-32 points of the sweep above, bit-exact.
+- DMA block UVM not rerun: no DMA RTL changed, and its bench fixes
+  `MAX_BURST_BEATS=2`.
+
+r11 = r10 settings with the new default (DC 2.2 ns SSM40 MVT, PT 2.5 ns five
+corners, ×1.1 derate): `bash asic/out/start_r11.sh`, run
+`r11_top_2p5ns_dc2p2_b32`.
+
+## 400 MHz r10 synthesis and DDR-latency/DMA-burst re-simulation — 2026-12-08
+
+**r10** (research branch e73bbc24, RTL hash equal to r9; ASIC configuration
+`ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0`, 512 KiB SPAD; TSMC 28nm HPC+ 7-track
+SVT+LVT): DC V-2023.12-SP1 compile at 2.2 ns (SSM40), then PT V-2023.12-SP2 at
+2.5 ns in five corners, then PT with `NMA_PT_DERATE=1.1`. Commands:
+`bash asic/out/start_r10.sh` (wraps `NMA_PERIOD_NS=2.2 asic/run.sh compile`,
+`asic/run.sh sta` at 2.5 ns, and the derate rerun). Pre-layout, ideal clock,
+no wire parasitics; not signoff.
+
+| Corner | Setup WNS ×1.0 (ns) | ×1.1 derate (ns) | r9 ×1.0 (ns) |
+|---|---:|---:|---:|
+| ssg −40C | +0.211 | +0.030 | +0.163 |
+| ssg 125C | +0.278 | +0.148 | +0.234 |
+| tt 25C | +0.575 | +0.532 | +0.506 |
+| ffg −40C | +0.638 | +0.617 | +0.586 |
+| ffg 125C | +0.621 | +0.598 | +0.559 |
+
+Setup TNS is 0 in every corner and both derates; r9 failed the ×1.1 derate at
+ssg −40C (−0.016 ns, 2,945 endpoints), r10 passes it. Area 1,739,387 µm²
+(+0.37 % against r9), 612,646 leaf cells, vectorless power 98.8 mW (r9 94.4).
+13 max_fanout violations, worst −4, all in `tensor_sfu_u` (r9: 4, worst −14).
+At its own 2.2 ns target DC misses by −0.061 ns on 1,902 reg2reg endpoints
+(SFU 521, KV 239, Matrix 223); this is the intended over-constraint. Hold is
+negative in every corner (ideal clock).
+
+**Re-simulation items 1 and 2** (DDR latency fixed in ns; DMA burst length).
+Workload: `python3 sw/compiler/decode_stream_bench.py --layers 1 [--int8]`,
+one GPT-2-small-shaped decode layer (144 GEMMs, 290 descriptors, 3.80 MB INT4
+or 7.08 MB INT8 weights streamed by queued DMA). 250 MHz tree: main 9c9c322d;
+400 MHz tree: this branch. Both with the ASIC parameters through
+`-pvalue` and `+define+AI_NO_CNM`, `make ai_compiled_program
+AI_COMPILED_AXI_WORDS=4194304 AI_COMPILED_SIM_ARGS="+AXI_MEM_READ_LATENCY=<L> +AXI_MEM_STREAM=1"`,
+VCS V-2023.12-SP1, driver `asic/out/perf/dma_sweep.sh` (private). All 12 runs
+passed (`COMPILED_PROGRAM_PASS`, layer checkpoint and final ACC bit-exact).
+Latency 100 cycles at 400 MHz is the optimistic clock-scaled case; 160 cycles
+keeps the 400 ns of the 250 MHz baseline.
+
+| Weights | Burst | Tree | DDR latency | Cycles | µs | Matrix busy | DMA busy | DMA only | vs 250 MHz same burst |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|
+| i4 | 16 | base250 | 100 cyc (400 ns) | 1,145,841 | 4,583.4 | 1,096,604 | 936,869 | 48,622 | 1.00× |
+| i4 | 16 | r400 | 100 cyc (250 ns) | 1,148,223 | 2,870.6 | 1,098,849 | 931,276 | 48,758 | 1.60× |
+| i4 | 16 | r400 | 160 cyc (400 ns) | 1,178,721 | 2,946.8 | 1,090,980 | 1,022,484 | 87,068 | 1.56× |
+| i4 | 32 | base250 | 100 cyc (400 ns) | 1,142,470 | 4,569.9 | 1,098,163 | 889,596 | 43,692 | 1.00× |
+| i4 | 32 | r400 | 100 cyc (250 ns) | 1,144,063 | 2,860.2 | 1,099,619 | 886,503 | 43,828 | 1.60× |
+| i4 | 32 | r400 | 160 cyc (400 ns) | 1,155,657 | 2,889.1 | 1,100,697 | 908,994 | 54,284 | 1.58× |
+| i8 | 16 | base250 | 100 cyc (400 ns) | 1,189,571 | 4,758.3 | 1,073,658 | 1,065,416 | 115,301 | 1.00× |
+| i8 | 16 | r400 | 100 cyc (250 ns) | 1,192,090 | 2,980.2 | 1,076,387 | 1,062,513 | 115,090 | 1.60× |
+| i8 | 16 | r400 | 160 cyc (400 ns) | 1,511,085 | 3,777.7 | 984,088 | 1,468,866 | 526,324 | 1.26× |
+| i8 | 32 | base250 | 100 cyc (400 ns) | 1,145,956 | 4,583.8 | 1,095,362 | 909,022 | 49,979 | 1.00× |
+| i8 | 32 | r400 | 100 cyc (250 ns) | 1,147,612 | 2,869.0 | 1,096,881 | 912,392 | 50,115 | 1.60× |
+| i8 | 32 | r400 | 160 cyc (400 ns) | 1,168,667 | 2,921.7 | 1,096,936 | 951,932 | 71,055 | 1.57× |
+
+Findings. With latency held at 400 ns, INT4 weights keep 1.56× (burst 16)
+and 1.58× (burst 32) of the ideal 1.60×. INT8 weights at the RTL default
+burst of 16 beats drop to 1.26×: DMA-only cycles rise from 115 k to 526 k,
+because four outstanding 256-byte reads cover only 1 KiB per 400 ns. Burst 32
+restores 1.57× (DMA-only 71 k). At 250 MHz burst 32 is also slightly faster
+(INT8 −3.7 % cycles). The decode layer is otherwise Matrix-bound (Matrix busy
+about 93 % of cycles).
+
+## 400 MHz work unified on the research branch; r10 precheck — 2026-12-08
+
+- `chore/asic-layout` is merged into `research/nmaforge-v1.7.1-400mhz`
+  (5744ca98). The main worktree `NMAForge` now has this branch checked out;
+  run results and private bindings moved from `syn/out/`, `syn/private/` to
+  `asic/out/`, `asic/private/` (ignored). `NMAForge-400m` is left detached at
+  0fbfc425.
+- r10 precheck (DC not compiled): `NMA_OUT_ROOT=asic/out NMA_VT=MVT
+  NMA_DC_CORNER=SSM40 NMA_PERIOD_NS=2.2 asic/run.sh elab r10_precheck_elab`
+  on 5744ca98, DC V-2023.12-SP1: elaboration PASS, 0 errors, audit identical
+  to r9 (38 SRAM macros, 0 latches, 112,600 flops, 27,374 unresolved/empty).
+  `rtl_sha256` differs from r9 only because of one comment line in
+  `rtl/memory/ai_sram_1rw.v` (the path of the ASIC wrapper); with that line
+  restored the hash equals r9's 90edb5dd…, and the three `asic/syn/rtl/`
+  wrappers are byte-identical to the r9 versions.
+- Environment: license server UP (DC-Ultra, PrimeTime available, none in
+  use); 572 GB disk free; 14 GB memory available (DC used about 10 GB with
+  children in r9); 18 cores; no other DC/PT/VCS job running. PT derate
+  support is in `asic/sta/pt.tcl` (`NMA_PT_DERATE`).
+
+## 400 MHz batch 2: synthesis (r9), probes and 250/400 MHz performance — 2026-12-07
+
+Pre-layout, ideal clock, TSMC 28nm HPC+ (7-track SVT+LVT), DC V-2023.12-SP1,
+PT V-2023.12-SP2. Netlist from 0fbfc425 (`rtl_dirty=0`).
+
+- **r9 (`r9_top_2p5ns_margin`).** DC at 2.3 ns (SSM40, `-no_autoungroup`),
+  18:39–21:35 (2.92 h, unmapped=0); five-corner PT at 2.5 ns.
+
+  | Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+  |---|---:|---:|---:|---:|---:|
+  | r8 setup WNS (ns) | +0.045 | +0.173 | +0.505 | +0.585 | +0.558 |
+  | r9 setup WNS (ns) | +0.163 | +0.234 | +0.506 | +0.586 | +0.559 |
+  | r9 reg2reg WNS (ns) | +0.200 | +0.302 | +0.836 | +1.205 | +1.100 |
+
+  Area 1,732,935 µm² (r8 1,724,157, +0.5 %). max_transition 0, max_capacitance
+  0, max_fanout 4 (`command_processor_u/n3916` 46/32; three nets at 33/32).
+  Hold negative at all corners (ideal clock, no hold fixing).
+- **2.3 ns probe (`r9_probe_2p3`, PT SSM40 only).** Setup WNS +0.000001 ns, 0
+  violating endpoints (r8 probe: 12,502 endpoints, WNS −0.155 ns per
+  `r8_probe_2p3.log`).
+- **Derate probe (`r9_derate110_2p5`, PT 2.5 ns, `NMA_PT_DERATE=1.1`).** ssg
+  −40C −0.016 ns (TNS −21.8 ns, 2,945 endpoints: DMA 877, Matrix 867, SFU 501,
+  KV 265, command processor 197, scratchpad 112); ssg 125C +0.096, tt +0.471,
+  ffg −40C +0.559, ffg 125C +0.529 ns. Next: DC at 2.2 ns (r10), then the same
+  derate probe.
+- **Performance, 250 MHz base (main 9c9c322d) against this branch (0fbfc425).**
+  VCS V-2023.12-SP1, RTL. Times are cycles × 4.0 ns or × 2.5 ns, with the DDR
+  model in cycles (memory-bound work gains less than 1.6× with real DDR).
+  [`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv)
+  is regenerated from this run.
+
+  | Workload | 250 MHz cycles | 400 MHz cycles | Δ | 250 MHz | 400 MHz |
+  |---|---:|---:|---:|---:|---:|
+  | A2 GEMV L=256 | 2,073 | 2,073 | +0 | 8.29 µs | 5.18 µs |
+  | A3 GEMM L=256 | 1,035 | 1,036 | +1 | 4.14 µs | 2.59 µs |
+  | BF16 dot, 1 tile × 1024 | 2,100 | 2,101 | +1 | 8.40 µs | 5.25 µs |
+  | H16 Transformer block, end to end | 50,329 | 50,428 | +99 | 201.3 µs | 126.1 µs |
+  | H64 decoder block, end to end | 235,887 | 236,044 | +157 | 943.6 µs | 590.1 µs |
+  | H64 four layers, end to end | 202,670 | 202,839 | +169 | 810.7 µs | 507.1 µs |
+  | Representative CNN, end to end | 163,280 | 163,283 | +3 | 653.1 µs | 408.2 µs |
+  | Digits, 360 samples | 21,898 | 22,014 | +116 | 87.6 µs | 55.0 µs |
+  | Compute cluster, 4 tasks in parallel | 767 | 768 | +1 | 3.07 µs | 1.92 µs |
+
+  - End-to-end cycle cost of batches 1+2 is at most +0.53 % (digits); H16
+    command cycles +0.81 %. Short kernels pay a fixed 1–5 cycles (BF16 dot
+    n=1: 38 → 39, +2.6 %). Wall-clock speedup is 1.56–1.60× over all rows of
+    the CSV.
+  - Matrix size/config sweep (seeds 20261025–27, 165 rows, golden 165/165
+    PASS on both):
+    [`benchmark/v171_400mhz_matrix_sweep_comparison.csv`](../benchmark/v171_400mhz_matrix_sweep_comparison.csv).
+    Cycle delta median +0.52 %, range −1.43 % to +5.56 %; the largest costs
+    are on 4×4 and 8×8 arrays with many output tiles (one `ST_MAC` drain
+    cycle per tile). The 16×16 array runs 32×32×64 in 577 cycles (base 565):
+    113.6 MAC/cycle, 90.9 GOPS at 400 MHz against 58.0 GOPS at 250 MHz.
+  - Commands: `asic/out/perf/bench2.sh <tag> <tree>` (was `syn/out/perf/` when run) (top-smoke targets
+    `ai_comp`, `ai_cnm_compare`, `ai_fp_dot_dma_benchmark`, `ai_transformer`,
+    `ai_h16_transformer_top`, `ai_representative_cnn`, `ai_digits_inference`;
+    `uvm_compute_cluster_regress` seed 20261025; H64 targets with
+    `AI_H64_*_PYTHON=python3.12`; `benchmark/run_compute_performance.sh`),
+    then `compare.py base250 r400c`. The H16, CNN and digits targets were
+    rerun with `RUN_STAMP=r400c2_*` because stale `/tmp` run directories
+    from an earlier session blocked the first attempt.
+  - Existing gate failures, the same on both trees and unrelated to the
+    clock work: `ai_sfu_residual_requant_ab` (expects an `R9_SFU_COMMAND`
+    line the bench no longer prints; the cycle data is produced) and
+    `uvm_compute_cluster_regress` (80 % coverage gate; the bench results
+    pass).
+
+## 400 MHz margin work, batch 2: MAC product register, registered tile geometry, protection compare — 2026-12-07
+
+Targets the paths left after batch 1 in the 2.3 ns PrimeTime probe of the
+previous netlist (pre-layout, ssg −40C, 12,502 violating endpoints, WNS
+−0.141 ns). RTL changes (not synthesized yet):
+
+- `ai_tensor_matrix_array`: new parameter `PRODUCT_PIPELINE` (default 0).
+  With 1 the INT8 products are registered and accumulated one cycle after
+  `mac_enable`. `ai_tensor_matrix_core` sets it to 1. This takes the operand
+  select (`lane_r`) off the multiply/accumulate path (916 endpoints,
+  −0.141 ns). It adds 16 × 16 × 16 product flops.
+- `ai_tensor_matrix_core`:
+  - Each exit from `ST_MAC` waits one drain cycle (`mac_drain_r`) so the last
+    product is accumulated before the result is read or cleared. That is
+    about one cycle per output tile. `st_mac_live` replaces `state_r == ST_MAC`
+    in the controls that must not see the drain cycle.
+  - `matrix_overlap_output_r` is written from its own block, on
+    `matrix_overlap_launch` only. The request-time fault and abort clear
+    (`overlap_abort_clear`) no longer gate its 8,192 enables (7,030 endpoints).
+    A fault still cancels the overlap through its control flags, so a stale
+    buffer is never committed.
+  - `valid_rows` / `valid_cols` are registers (`valid_rows_r`, `valid_cols_r`).
+    They are updated at every write of `m_r`, `n_r`, `row_tile_r`, `col_tile_r`
+    and `gemv_kfold_r` through `tile_valid_rows` / `tile_valid_cols`, the old
+    arithmetic. The SPAD request path (`a_group_count`, `read_request_pending`)
+    now starts at a register instead of `m_r` (the `m_r` → `bias_words_r`
+    group, 257 endpoints, shares this path). `+define+NMA_MATRIX_GEOMETRY_CHECK`
+    turns on a simulation check that compares the registers with the
+    combinational values every cycle.
+- `ai_tensor_sfu_core`: the repack geometry (`n_size / 3`, the head column
+  offset and the V panel stride) is registered. A new `ST_RP_SETUP` state
+  gives it one cycle after the command snapshot, so each repack command takes
+  one extra cycle. This targets SFU `n_size_r` → DMA `wr_data_r` (633 endpoints).
+- `ai_spad_protection`: `addr + bytes <= limit` is written as
+  `limit >= bytes && addr <= limit - bytes`. The result is the same, including
+  when `bytes > limit`. Every instance ties `bytes` to a constant, so the
+  subtraction depends only on the region registers, and the request address
+  meets one comparator instead of an adder and a comparator. This shortens
+  the compute and completion checks on the SFU → DMA and
+  `cpl_size_r` → `pending_elements_r` paths (362 endpoints, −0.130 ns).
+
+Verification on the final RTL (VCS V-2023.12-SP1):
+- Matrix block: `datapath-random`, `core-random`, `product-gemv`,
+  `product-opcode-fault`, `product-opcode-handshake`, `core-tile-forward`,
+  `core-no-prefetch-fallback`, `core-no-prefetch-gemv` and `array-random`
+  regressions pass. They ran with the geometry check on and reported 0
+  mismatches (the final run used
+  `make <target> VCS="vcs -licwait 1 +define+NMA_MATRIX_GEOMETRY_CHECK"`).
+  `product-opcode-mutation-regress` and `core-prefetch-handoff-regress` fail
+  the same way on `main`. The mutation script looks for a `line_wdata` source
+  line that no longer exists, and the handoff grep expects `array=4`.
+- SFU `random-latency-regress`, `stream-equiv-regress` and `act-modes-regress`
+  pass. `ai_deit_round29_top_repack_256k` and `ai_deit_round30_top_repack_256k`
+  pass (run with `AI_DEIT_R29_PYTHON=python3.12 AI_DEIT_R30_PYTHON=python3.12`).
+  `ai_deit_round30_qkv_repack_256k` was not run because it needs the round-26
+  workload in `/tmp`.
+- `dv/block/spad_protection` `make verify`: `SPAD_PROTECTION_TEST_PASS`
+  (25 directed, 512 random).
+- Control UVM and DMA UVM pass. `ai_smoke`, the seeded 20-case regression,
+  `ai_precheck`, `ai_no_cnm_check` and `ai_cnm_signoff` pass.
+- `uvm_p2_dut_cov_regress` and `uvm_xprop` pass.
+- `uvm_compute_cluster_regress` passes every functional check. It still fails
+  only the existing 80 % coverage gate, as on `main`.
+- SpyGlass lint: 0 reported warnings, baseline gate passes.
+
+## 400 MHz margin work: SFU and dispatcher pipelining, FP16 golden fix — 2026-12-07
+
+Over-constrained full-top runs (pre-layout; DC V-2023.12-SP1 at the ssg 0.81 V −40 °C corner,
+PT V-2023.12-SP2 at five corners, derate 1.0, ideal clock):
+
+| Run | DC period | PT period | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 250 MHz, SVT (`main` RTL) | 3.6 ns | 4.0 ns | +0.280 | +0.526 | +1.093 | +1.179 | +1.160 |
+| 400 MHz, SVT+LVT (this branch before this entry) | 2.3 ns | 2.5 ns | +0.045 | +0.173 | +0.505 | +0.585 | +0.558 |
+
+- 250 MHz: register-to-register WNS +0.400 ns at ssg −40C. The I/O groups
+  (30 % I/O delay) limit the total. Area 1,712,043 µm²; design-rule violations 0.
+- 400 MHz: DC itself missed 2.3 ns (REG2REG −0.155 ns). The worst paths at
+  2.3 ns are:
+  - the SFU core normalization (`x_r` to `norm_post_r`);
+  - the SFU stream LayerNorm accumulators (scratchpad or cache SRAM output to
+    `sum_x_r` / `sum_sq_r`);
+  - the dispatcher descriptor check (top-level descriptor source select →
+    `ai_descriptor_validator` → `descriptor_invalid`).
+
+  DC also reported 1 max-transition and 2 max-capacitance violations inside
+  the SFU stream.
+- Commands: `syn/out/queue_margin.sh` (private helper). It sets
+  `NMA_PERIOD_NS=3.6` / `2.3` for `syn/asic/run.sh compile` and `4.0` / `2.5`
+  for `run.sh sta`.
+
+RTL changes on this branch (not synthesized yet):
+
+- `ai_tensor_sfu_core`: normalization in two registered stages. The first
+  registers `x * inv_rms`; the second does the shift, adds beta and saturates.
+  The arithmetic is the same as `ai_tensor_sfu_math`. Each normalization
+  output word waits two cycles instead of one.
+- `ai_tensor_sfu_stream`: the LayerNorm `x` response is registered before
+  `sum_x_r`. The variance term is centered, then squared, in two registers
+  before `sum_sq_r`. `P_LN_MEAN` and `P_LN_MSQ` start their divide only after
+  this pipeline has drained. Iteration order and cache reads are unchanged.
+- `ai_parallel_compute_dispatcher`: the validator sees a registered copy of
+  the fetched descriptor, so the top-level source select is not on its path.
+  DECODE waits two settle cycles instead of one. The shared validator and the
+  command processor are unchanged.
+- SpyGlass waiver for the SFU core's unconnected `normalization_value` port
+  on the shared math block.
+
+DV fix: `ai_accel_reference_model::fp16_to_fp32_exact` converted FP16
+subnormals with exponent 127 − 14 instead of 127 − 15, doubling every
+subnormal operand. The dispatcher timing change altered the CRV stimulus.
+`crv_s1` then drew an FP16 dot of (0x03ff, 0xbe00), (0x0000, 0x8000),
+(0x3800, 0x03ff). The RTL result 0xb87fc000 matches the IEEE value,
+−1023 × 2⁻²⁴. The old golden gave 0xb8ffc000. The bug is also on `main`.
+
+Verification on the final RTL (VCS V-2023.12-SP1):
+- SFU `random-latency-regress`, `stream-equiv-regress` and `act-modes-regress` pass.
+- Control UVM and DMA UVM pass.
+- `ai_smoke`, the seeded 20-case regression, `ai_precheck`,
+  `ai_no_cnm_check` and `ai_cnm_signoff` pass.
+- `uvm_p2_dut_cov_regress` (`P2_DUT_ONLY_COV_REGRESS_PASS`) and `uvm_xprop` pass.
+- `uvm_compute_cluster_regress` passes every functional check, with UVM
+  error/fatal/warning 0. It still fails only the existing 80 % coverage gate.
+- SpyGlass lint: 0 warnings, baseline gate passes.
+
+Cycle cost against the 250 MHz base, from
+[`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv),
+now regenerated:
+
+| Workload | Change in cycles |
+|---|---|
+| H16 Transformer | +77 (+0.15 %) |
+| H64 decoder block | +97 (+0.04 %) |
+| H64 four layers | +113 (+0.06 %) |
+| Representative CNN, digits | +1 each |
+| Compute cluster, parallel | +1 |
+| Matrix GEMM/GEMV | unchanged |
+
+## 400 MHz branch performance against the 250 MHz base — 2026-12-06
+
+The same targets were run on `main` (9c9c322d, V1.7.1, 250 MHz base) and on this
+branch (two RTL files differ: the FP dot core and the SFU core). VCS
+V-2023.12-SP1, pre-layout RTL. Times are cycles × 4.0 ns or × 2.5 ns. The
+behavioural DDR model counts latency in cycles, so the conversion assumes
+memory scales with the clock. Real DDR latency is fixed in nanoseconds, so
+workloads limited by memory gain less than 1.6×. Full table:
+[`benchmark/v171_400mhz_perf_comparison.csv`](../benchmark/v171_400mhz_perf_comparison.csv).
+
+| Workload | 250 MHz cycles | 400 MHz cycles | 250 MHz | 400 MHz |
+|---|---:|---:|---:|---:|
+| A2 GEMV L=256 | 2,073 | 2,073 | 8.29 µs | 5.18 µs |
+| A3 GEMM L=256 | 1,035 | 1,035 | 4.14 µs | 2.59 µs |
+| FP16 dot, 3 tiles × 1024, ping-pong | 5,374 | 5,375 | 21.50 µs | 13.44 µs |
+| BF16 dot, 1 tile × 1024 | 2,100 | 2,101 | 8.40 µs | 5.25 µs |
+| H16 Transformer block, end to end | 50,329 | 50,329 | 201.3 µs | 125.8 µs |
+| H64 decoder block, end to end | 235,887 | 235,887 | 943.6 µs | 589.7 µs |
+| H64 four layers, end to end | 202,670 | 202,670 | 810.7 µs | 506.7 µs |
+| Representative CNN, end to end | 163,280 | 163,280 | 653.1 µs | 408.2 µs |
+| Digits, 360 samples | 21,898 | 21,898 | 87.6 µs | 54.7 µs |
+| Compute cluster, 4 tasks in parallel | 767 | 767 | 3.07 µs | 1.92 µs |
+
+- Cycle counts are identical except for the FP dot core, which takes 0 to 5
+  more cycles per job because of the product register. The SFU output
+  register costs no cycles in these workloads.
+- Matrix size and configuration sweep
+  (`COMPUTE_PERF_OUT=... bash benchmark/run_compute_performance.sh`, seeds
+  20261025–27): 165/165 golden PASS. Matrix RTL is identical on both branches.
+  The 16×16 array runs 32×32×64 in 565 cycles (116 MAC/cycle), about
+  58 GOPS at 250 MHz and 93 GOPS at 400 MHz.
+- Commands, in `dv/subsystem/top_smoke/sim`: `make ai_cnm_compare`,
+  `ai_fp_dot_dma_benchmark`, `ai_h16_transformer_top`,
+  `ai_representative_cnn`, `ai_digits_inference`, and
+  `ai_h64_decoder_block_top` / `ai_h64_four_layer_top` with the
+  `AI_H64_*_PYTHON` variables set to `python3.12`, because the old
+  `/tmp` virtualenv was gone. Cluster:
+  `make -C dv/uvm/sim uvm_compute_cluster_regress COMPUTE_CLUSTER_UVM_SEEDS=20261025`.
+- Not run:
+  - `ai_tiny_gpt2_top` needs torch, which is not installed.
+  - `ai_deit_round30_full_attention_256k` needs a round-26 workload under
+    `/tmp` that no longer exists.
+  - `ai_sfu_residual_requant_ab` simulates on both branches, but its
+    Makefile expects an `R9_SFU_COMMAND` line that the bench no longer prints.
+    This existing gate failure is unrelated to the clock work.
+
+## 400 MHz (2.5 ns) pre-layout setup closure, research branch — 2026-12-06
+
+Branch `research/nmaforge-v1.7.1-400mhz` (not merged). ASIC configuration
+(`ENABLE_CNM=0`), TSMC28 HPC+ 7T, DC V-2023.12-SP1 compiled at the
+ssg 0.81 V −40 °C corner with SVT plus LVT libraries (`NMA_VT=MVT`); PT
+V-2023.12-SP2 at five corners. Ideal clock, zero wire load, 0.15 ns setup
+uncertainty, I/O delay 30 % of the period. No false paths, multicycle paths
+or disabled timing were added. Pre-layout evidence only, not signoff.
+
+RTL changes:
+
+- `ai_mixed_precision_dot_fp32_core`: product register before the FP32
+  accumulator; the result write waits until the last product has been accumulated.
+- `ai_tensor_sfu_core`: GELU, SiLU and normalization results are registered
+  for one cycle before they are written back.
+- `syn/asic`: optional multi-Vt target library and leakage constraint.
+
+| Corner | ssg −40C | ssg 125C | tt 25C | ffg −40C | ffg 125C |
+|---|---:|---:|---:|---:|---:|
+| Setup WNS (ns) | +0.000 | +0.076 | +0.480 | +0.595 | +0.569 |
+| Setup violations | 0 | 0 | 0 | 0 | 0 |
+
+- Area 1,717,093 µm² (standard cells 396,016; +1.2 % compared with the 4 ns run).
+  About 26 % of the leaf cells are LVT. Design-rule (DRC) violations: 0.
+- Vectorless power 81.8 mW at the DC corner (4 ns run: 51.1 mW). Leakage
+  at a hot corner has not been analysed.
+- Hold: register-to-register hold fails at 2 endpoints, worst −0.06 ns. The large hold totals
+  come from asynchronous-reset removal checks with an ideal clock and an
+  ideal reset (the 4 ns run fails the same check). They are left for
+  clock-tree synthesis and the reset tree.
+- Untested setup endpoints: 3,554, the same as the 4 ns run.
+
+Verification after the RTL changes, all PASS: FP `make run`, dot-core,
+dot-core-random, dot-core-parity-max and dot-uvm-regress tests (220/220);
+SFU random-latency, stream-equiv and act-modes regressions; `make ai_smoke`;
+`make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`. SpyGlass lint
+(`dv/spyglass/run_spyglass_a8.sh lint`, lint/lint_rtl): 0 fatals, 0 errors,
+0 warnings reported (40 waived warnings, 3 infos); the baseline gate passes with 0 increases.
+
+Commands, from the worktree:
+`NMA_VT=MVT NMA_PERIOD_NS=2.5 NMA_DC_CORNER=SSM40 bash syn/asic/run.sh compile r7_top_2p5ns_mvt`,
+then `... run.sh sta r7_top_2p5ns_mvt` and
+`python3 syn/asic/scripts/summarize.py syn/out/r7_top_2p5ns_mvt`.
+## Implementation files moved under `asic/` — 2026-12-07
+
+The DC/PrimeTime flow and the implementation placeholders now share one
+directory. Moves (history kept with `git mv`):
+
+| Before | After |
+|---|---|
+| `syn/asic/run.sh`, `syn/asic/README.md` | `asic/run.sh`, `asic/README.md` |
+| `syn/asic/scripts/dc.tcl`, `sram_lib2db.tcl`; `syn/asic/sdc/`, `rtl/`, `tb/` | `asic/syn/scripts/`, `asic/syn/sdc/`, `asic/syn/rtl/`, `asic/syn/tb/` |
+| `syn/asic/scripts/pt.tcl`, `summarize.py`; `sta/README.md` | `asic/sta/` |
+| `power/`, `lec/`, `dft/` | `asic/power/`, `asic/lec/`, `asic/dft/` |
+| `syn/README.md`, `syn/run_compute_cluster_round5.tcl`, `syn/run_round7_matrix_synth.*` | `asic/legacy/` |
+| `syn/out/`, `syn/private/` (ignored) | `asic/out/`, `asic/private/` (ignored) |
+
+- `asic/run.sh` and `asic/syn/tb/run_spad_checks.sh` default to `asic/private/env.sh`
+  and `asic/out/`. `NMA_PRIVATE_ENV` and `NMA_OUT_ROOT` still override them.
+- The live references are updated in AGENTS.md, `eda.yaml`, `.gitignore`,
+  the product baseline, the SAIF target in the top-smoke Makefile, and the
+  scratchpad SRAM comment in `rtl/memory/ai_sram_1rw.v`. Dated records (this log,
+  `docs/archive/`, round decisions and audits) keep the paths of their time.
+- Check: `bash asic/syn/tb/run_spad_checks.sh` with the private overlay prints
+  `SPAD_ASIC_SHADOW_PASS` (0 mismatches) and `SPAD_ASIC_CHECKS_PASS`, including
+  the real macro model.
+
+## Compute cluster UVM: TP09–TP15, two RTL findings — 2026-12-07
+
+`dv/subsystem/compute_cluster/` and SPEC. No RTL change. VCS V-2023.12-SP1,
+UVM 1.2, pre-layout RTL.
+
+- SPEC (owner decision): SPEC_ZH and SPEC.md now state that a compute engine
+  that detected a SPAD fault may drop a request not yet accepted, may not
+  change it, must drain accepted reads, and starts no new result writes. The
+  Matrix banked parity rule is a special case.
+- New tests: `ccl_watchdog_test` (TP09), `ccl_reset_test` (TP10),
+  `ccl_opcode_test` (TP11–TP13: 18 remaining opcodes, boundary values, launch
+  fields scrambled after launch), `ccl_directed_test`. The regression adds the
+  `ENABLE_CNM=0` and `ENABLE_MATRIX_B_CACHE=0` builds (TP14).
+- New checks in all tests: write ledger (TP15), no completion with accepted
+  reads in flight, reset SVA.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_FAIL failed=17 runs=48` (42 default-build runs + 6 option-build runs), all 17 from F1/F2 below |
+
+- Pass: smoke, selfcheck, random, stress, reset (5 seeds each), opcode 4/5
+  seeds, both option builds (3 runs each, rerun after the bench fix).
+- Write ledger: 420,396 written bytes checked, 0 unexpected writes.
+- F1 (RTL): on watchdog, protection, parity and some aborts, scalar, CNM,
+  Conv, KV and SFU report done while accepted reads are still in flight. CNM
+  keeps its lane controllers running after done, and the next CNM command
+  computes a wrong result without an error. Fails prot 5/5, parity 3/5, abort
+  3/5, watchdog 5/5 seeds.
+- F2 (RTL): `0x52` with M>4 and N>16 writes wrong values in every column tile
+  after the first. M<=4 or N<=16 is correct; the GEMM B cache is not involved.
+- Merged coverage (42 default-build runs, failing runs included): line 80.79%, cond 78.05%, toggle
+  82.18%, FSM 50.86%, branch 81.32%, assert 77.27%, functional groups 88.65%.
+
+## Compute cluster UVM: fault injection and abort (TP06–TP08) — 2026-12-07
+
+`dv/subsystem/compute_cluster/`. No RTL change. VCS V-2023.12-SP1, UVM 1.2,
+pre-layout RTL.
+
+- New tests `ccl_prot_test`, `ccl_parity_test`, `ccl_abort_test`, all under
+  random back-pressure and followed by a smoke pass.
+- The SPAD responder keeps a per-engine fault ledger. A write request first
+  presented more than 2 cycles after the engine could observe the fault is a
+  late write, and the scoreboard reports it. The scoreboard also fails a
+  launch if the injected fault never reached the engine.
+- SVA failures now fail the UVM test (before, they only printed `$error`).
+- Open SPEC item: after a fault, Matrix (banked prefetch after a line write
+  fault), SFU and FP drop a SPAD request that was not yet accepted. SPEC allows
+  this only for the Matrix banked parity case. The SVA accepts such a drop
+  only after a recorded fault, and covers count it. Details are in
+  `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+| Gate | Command | Result |
+|---|---|---|
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=27` |
+
+- Protection: 29 injected faults per run; parity: 28 per run. All error codes
+  correct, 0 late writes.
+- Abort: 112 aborted launches over 5 seeds, all `ERR_ABORT`, 0 late writes.
+- Merged coverage (`tb_ccl_top`): line 66.93%, cond 56.97%, toggle 67.02%,
+  FSM 33.59%, branch 55.39%, functional groups 86.73% (were 63.26 / 52.49 /
+  66.74 / 20.15 / 52.33 / 58.26).
+
+## Stand-alone compute cluster UVM environment — 2026-12-07
+
+New block-level environment in `dv/subsystem/compute_cluster/` with
+`ai_accel_compute_cluster` as the only DUT. A reactive SPAD responder replaces
+the compute SPAD mux, arbiter and scratchpad, and controls ready, read latency,
+grant mode and error injection. The scoreboard reuses
+`ai_golden_model_registry::predict` on a SPAD snapshot taken at launch. No RTL
+change. Test plan: `dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md`.
+
+VCS V-2023.12-SP1, UVM 1.2, pre-layout RTL.
+
+| Gate | Command | Result |
+|---|---|---|
+| Smoke | `make -C dv/subsystem/compute_cluster/sim smoke` | `CCL_TEST_PASS`, 8 launches, 660 words, 0 mismatches |
+| Regression | `make -C dv/subsystem/compute_cluster/sim regress` | `CCL_REGRESS_PASS runs=12` (smoke, selfcheck, random and stress seeds 1–5) |
+
+- Random and stress runs: 40 launches each, 2,682–5,538 checked words per run,
+  0 mismatches. Stress seeds used ready 40–62%, latency 1–8, both grant modes.
+- `ccl_selfcheck_test` flips one bit of one result write; the scoreboard
+  reports exactly that mismatch.
+- Merged coverage (`tb_ccl_top.dut`): line 63.26%, cond 52.49%, toggle 66.74%,
+  FSM 20.15%, branch 52.33%, assert 75%, functional groups 58.26%. Error,
+  abort, reset and remaining-opcode testpoints (TP06–TP15) are still planned.
+
 ## V1.7.1 pre-merge gates — 2026-12-06
 
 Branch `integration/nmaforge-v1.7.1` (250 MHz ASIC configuration) before merging

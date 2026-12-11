@@ -124,11 +124,26 @@ module ai_mixed_precision_dot_fp32_core (
     ai_fp16_mul_fp32 u_fp16_mul (
         .a_bits(elem_a), .b_bits(elem_b), .result_bits(fp16_product_bits)
     );
+    // The product is registered before the FP32 add so that operand select,
+    // multiply and accumulate are not one cycle (400 MHz). ST_WRITE waits for
+    // the last registered product to reach the accumulator.
+    reg [31:0] product_r;
+    reg product_valid_r;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            product_r <= 32'd0;
+            product_valid_r <= 1'b0;
+        end else begin
+            product_valid_r <= compute_fire;
+            if (compute_fire) product_r <= product_bits;
+        end
+    end
+
     ai_fp32_accumulator u_acc (
         .clk(clk), .rst_n(resetn), .clear(state_r == ST_IDLE && start &&
                     (length != 16'd0) && (src0_base[1:0] == 2'b00) &&
                     (src1_base[1:0] == 2'b00) && (dst_base[1:0] == 2'b00)),
-        .accumulate(compute_fire), .product_bits(product_bits),
+        .accumulate(product_valid_r), .product_bits(product_r),
         .accumulator_bits(accumulator_bits)
     );
 
@@ -145,7 +160,7 @@ module ai_mixed_precision_dot_fp32_core (
                 spad_addr = src1_r + {request_word_index_r, 2'b00};
             else
                 spad_addr = src0_r + {request_word_index_r, 2'b00};
-        end else if (state_r == ST_WRITE) begin
+        end else if ((state_r == ST_WRITE) && !product_valid_r) begin
             spad_valid = 1'b1;
             spad_write = 1'b1;
             spad_addr = dst_r;
@@ -322,7 +337,7 @@ module ai_mixed_precision_dot_fp32_core (
                 end
                 ST_WRITE: begin
                     done <= 1'b0;
-                    if (spad_ready) begin
+                    if (spad_ready && !product_valid_r) begin
                         if (spad_protection_error) begin
                             pending_error_r <= ERR_PROTECTION;
                             state_r <= ST_ERROR;

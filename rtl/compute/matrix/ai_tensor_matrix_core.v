@@ -135,6 +135,7 @@ module ai_tensor_matrix_core #(
         MAX_OUTSTANDING_READS - 1;
 
     reg [3:0] state_r;
+    wire st_mac_live;
     reg        acc_mode_r;
     reg [1:0]  acc_phase_r;
     reg [127:0] acc_old_r;
@@ -181,6 +182,12 @@ module ai_tensor_matrix_core #(
     reg [31:0] instance_count_r, instance_r;
     reg [15:0] row_tile_r, col_tile_r, k_group_r;
     reg [1:0] lane_r;
+    // The MAC array registers its products (PRODUCT_PIPELINE=1), so the last
+    // MAC of a tile is accumulated one cycle later. Before ST_WRITE/ST_NEXT
+    // read or clear the accumulators, ST_MAC spends one drain cycle in which
+    // it behaves as if it were not in ST_MAC (st_mac_live=0).
+    reg mac_drain_r;
+    reg [3:0] mac_drain_target_r;
     reg [2:0] read_group_r;
     reg [TILE_INDEX_WIDTH-1:0] write_row_r, write_col_r;
     reg [1:0] write_lane_r;
@@ -199,6 +206,9 @@ module ai_tensor_matrix_core #(
     reg gemv_b_stream_enable_r;
     reg gemv_next_panel_kick_pending_r;
     reg gemv_panel_advance_pending_r;
+    // A word-port bias read was accepted and its response (data or error)
+    // has not returned yet; error completion must wait for it.
+    reg bias_word_rd_pending_r;
     reg [A_TILE_CACHE_K_WORDS-1:0] gemv_a_stream_valid_r;
     reg [15:0] gemv_k_elements_r;
     reg [31:0] watchdog_limit_r;
@@ -292,20 +302,43 @@ module ai_tensor_matrix_core #(
     integer cache_slot_i;
     integer matrix_col_i;
 
-    wire [31:0] row_tile_span = gemv_kfold_r ? 32'd4 : ARRAY_SIZE;
-    // row_tile_span is one of two constants; selecting between constant
-    // products and quotients keeps a variable multiplier/divider out of the
-    // tile-control logic.
-    wire [31:0] row_tile_origin = gemv_kfold_r ?
-        ({16'd0,row_tile_r} * 32'd4) : ({16'd0,row_tile_r} * ARRAY_SIZE);
-    wire [31:0] col_tile_origin =
-        {16'd0,col_tile_r} * ARRAY_SIZE;
-    wire [31:0] rows_remaining = {16'd0,m_r} - row_tile_origin;
-    wire [31:0] cols_remaining = {16'd0,n_r} - col_tile_origin;
-    wire [31:0] valid_rows =
-        rows_remaining > row_tile_span ? row_tile_span : rows_remaining;
-    wire [31:0] valid_cols =
-        cols_remaining > ARRAY_SIZE ? ARRAY_SIZE : cols_remaining;
+    // The tile's valid row and column counts are registered (400 MHz): the
+    // controller updates them at every write of m_r, n_r, row_tile_r,
+    // col_tile_r or gemv_kfold_r with the arithmetic of tile_valid_rows/cols below, so the
+    // SPAD request path starts at a register rather than at m_r.
+    reg  [31:0] valid_rows_r;
+    reg  [31:0] valid_cols_r;
+    wire [31:0] valid_rows = valid_rows_r;
+    wire [31:0] valid_cols = valid_cols_r;
+    function [31:0] tile_valid_rows;
+        input [15:0] m;
+        input [15:0] row_tile;
+        input        kfold;
+        reg   [31:0] span;
+        reg   [31:0] remaining;
+        begin
+            span = kfold ? 32'd4 : ARRAY_SIZE;
+            remaining = {16'd0,m} - (kfold ? ({16'd0,row_tile} * 32'd4) :
+                                             ({16'd0,row_tile} * ARRAY_SIZE));
+            tile_valid_rows = remaining > span ? span : remaining;
+        end
+    endfunction
+    function [31:0] tile_valid_cols;
+        input [15:0] n;
+        input [15:0] col_tile;
+        reg   [31:0] remaining;
+        begin
+            remaining = {16'd0,n} - ({16'd0,col_tile} * ARRAY_SIZE);
+            tile_valid_cols = remaining > ARRAY_SIZE ? ARRAY_SIZE : remaining;
+        end
+    endfunction
+`ifdef NMA_MATRIX_GEOMETRY_CHECK
+    always @(posedge clk)
+        if (resetn &&
+            ((valid_rows_r != tile_valid_rows(m_r, row_tile_r, gemv_kfold_r)) ||
+             (valid_cols_r != tile_valid_cols(n_r, col_tile_r))))
+            $display("NMA_GEOMETRY_MISMATCH t=%0t state=%0d", $time, state_r);
+`endif
     wire [31:0] a_group_count = gemv_kfold_r ? valid_rows : (valid_rows >> 2);
     wire [31:0] gemv_k_remaining = {16'd0,gemv_k_elements_r} -
                                     ({16'd0,k_group_r} << 2);
@@ -449,8 +482,12 @@ module ai_tensor_matrix_core #(
         (n_size > 16'd16) && !bias_enable &&
         ((({16'd0,k_words} + 32'd3) >> 2) <= A_TILE_CACHE_K_WORDS) &&
         !gemv_b_request_dst_overlap;
+    // The M>4 mode keeps one B panel across row tiles. Its entries carry no
+    // column-tile tag and are not invalidated when the column tile advances,
+    // so it is valid only with a single panel (N<=16); wide N with M>4 reads
+    // B per tile. (The M=1 bulk-fill/panel modes invalidate per panel.)
     wire gemv_b_cache_allowed = ENABLE_GEMV_B_TILE_CACHE && gemv_kfold_r &&
-                                ((m_r > 16'd4) || gemv_b_bulk_fill_r ||
+                                (((m_r > 16'd4) && (n_r <= 16'd16)) || gemv_b_bulk_fill_r ||
                                  gemv_b_panel_cached_r) &&
                                 !gemv_b_dst_overlap;
     wire gemv_b_cache_hit = gemv_b_cache_allowed &&
@@ -718,7 +755,7 @@ module ai_tensor_matrix_core #(
     wire gemv_bulk_next_operand_load = gemv_b_panel_cached_r &&
         !last_k_group &&
         (!gemv_b_stream_enable_r || gemv_bulk_stream_next_ready) &&
-        ((state_r == ST_MAC) ||
+        (st_mac_live ||
          (gemv_b_stream_enable_r && (state_r == ST_PREFETCH_WAIT)));
     wire gemv_bulk_operand_load = gemv_bulk_initial_operand_load ||
                                   gemv_bulk_next_operand_load;
@@ -727,7 +764,7 @@ module ai_tensor_matrix_core #(
     // edge, or on the last prefetch-wait edge, to remove a standalone PREP.
     wire matrix_next_operand_preload = !gemv_kfold_r &&
         prefetch_valid_r[~compute_buffer_r] &&
-        (((state_r == ST_MAC) && (lane_r == 2'd3) && !last_k_group) ||
+        ((st_mac_live && (lane_r == 2'd3) && !last_k_group) ||
          (state_r == ST_PREFETCH_WAIT));
     wire matrix_operand_source_buffer = matrix_next_operand_preload ?
         ~compute_buffer_r : compute_buffer_r;
@@ -741,7 +778,7 @@ module ai_tensor_matrix_core #(
                       !tile_forward_consume_active_r;
     wire stage_capture = stage_mode &&
         ((state_r == ST_PREP_MAC) || matrix_next_operand_preload);
-    wire stage_load_from_stage = stage_mode && (state_r == ST_MAC) &&
+    wire stage_load_from_stage = stage_mode && st_mac_live &&
                                  !matrix_next_operand_preload;
     wire stage_push_operand = read_fifo_push && !acc_read_issue &&
                               !bias_line_issue;
@@ -765,7 +802,7 @@ module ai_tensor_matrix_core #(
     wire [1:0] stage_hold_next = stage_hold_r &
         ~(stage_capture ? (2'b01 << matrix_operand_source_buffer) : 2'b00);
     wire stage_auto_kick = stage_mode &&
-        ((state_r == ST_MAC) || (state_r == ST_PREFETCH_WAIT)) &&
+        (st_mac_live || (state_r == ST_PREFETCH_WAIT)) &&
         !prefetch_kick && stage_pf_idle_next &&
         (stage_next_k_r != 16'd0) && (stage_next_k_r < k_words_r) &&
         !stage_hold_next[stage_next_k_r[0]] &&
@@ -776,7 +813,7 @@ module ai_tensor_matrix_core #(
     wire gemv_stream_next_operand_preload = gemv_kfold_r &&
         !gemv_b_bulk_fill_r && !gemv_b_panel_cached_r &&
         prefetch_valid_r[~compute_buffer_r] &&
-        (((state_r == ST_MAC) && !last_k_group) ||
+        ((st_mac_live && !last_k_group) ||
          (state_r == ST_PREFETCH_WAIT));
     wire [15:0] gemv_operand_load_k_group =
         gemv_stream_next_operand_preload ? (k_group_r + 1'b1) : k_group_r;
@@ -892,7 +929,7 @@ module ai_tensor_matrix_core #(
         tile_forward_capture_ready && line_ready &&
         !output_write_has_protection_error;
 
-    assign perf_mac_active = (state_r == ST_MAC);
+    assign perf_mac_active = st_mac_live;
     assign perf_banked_wait =
         (((state_r == ST_A_WAIT) || (state_r == ST_B_WAIT) ||
           (state_r == ST_PREFETCH_WAIT)) &&
@@ -1096,7 +1133,7 @@ module ai_tensor_matrix_core #(
 
         if (matrix_next_operand_preload || (state_r == ST_PREP_MAC))
             array_load_lane = 2'd0;
-        else if ((state_r == ST_MAC) && (lane_r != 2'd3))
+        else if (st_mac_live && (lane_r != 2'd3))
             array_load_lane = lane_r + 1'b1;
         else
             array_load_lane = lane_r;
@@ -1202,7 +1239,7 @@ module ai_tensor_matrix_core #(
                                       gemv_stream_next_operand_preload ||
                                       gemv_bulk_initial_operand_load ||
                                       gemv_bulk_next_operand_load ||
-                                      ((state_r == ST_MAC) && !gemv_kfold_r &&
+                                      (st_mac_live && !gemv_kfold_r &&
                                        (lane_r != 2'd3));
     assign array_buffer_write_bank = (matrix_next_operand_preload ||
                                       gemv_stream_next_operand_preload) ?
@@ -1212,7 +1249,8 @@ module ai_tensor_matrix_core #(
                                      ((state_r == ST_PREP_MAC) ||
                                       gemv_bulk_initial_operand_load) ?
                                      1'b0 : ~lane_r[0];
-    assign array_mac_enable = (state_r == ST_MAC) && !abort &&
+    assign st_mac_live = (state_r == ST_MAC) && !mac_drain_r;
+    assign array_mac_enable = st_mac_live && !abort &&
                               !watchdog_expired;
     assign array_clear_accumulators = ((state_r == ST_IDLE) && start) ||
                                       ((state_r == ST_NEXT) &&
@@ -1222,6 +1260,7 @@ module ai_tensor_matrix_core #(
 
     ai_tensor_matrix_array #(
         .ARRAY_SIZE(ARRAY_SIZE),
+        .PRODUCT_PIPELINE(1),
         .RESULT_INDEX_WIDTH(ARRAY_INDEX_WIDTH)
     ) mac_array_u (
         .clk(clk),
@@ -1601,7 +1640,8 @@ module ai_tensor_matrix_core #(
     wire main_fault_trap =
         (busy && abort && (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
         (watchdog_expired && (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
-        banked_request_fault || banked_response_fault ||
+        ((banked_request_fault || banked_response_fault) &&
+         (state_r != ST_ERROR) && (state_r != ST_ERROR_DRAIN)) ||
         banked_response_context_fault || matrix_overlap_write_fault;
     wire start_config_invalid =
         !valid_operation || invalid_dimensions || invalid_alignment ||
@@ -1631,7 +1671,7 @@ module ai_tensor_matrix_core #(
         !(({16'd0,col_tile_r} + 32'd1) < n_tile_count) &&
         !(({16'd0,row_tile_r} + 32'd1) < m_tile_count) &&
         ((instance_r + 1'b1) < instance_count_r);
-    wire st_mac_gemv_panel_reset = !main_fault_trap && (state_r == ST_MAC) &&
+    wire st_mac_gemv_panel_reset = !main_fault_trap && st_mac_live &&
         gemv_kfold_r && last_k_group && !gemv_b_stream_enable_r &&
         gemv_b_panel_cached_r && (({16'd0,col_tile_r} + 32'd1) < n_tile_count);
     wire st_gemv_fill_panel_adv = !main_fault_trap && (state_r == ST_GEMV_B_FILL) &&
@@ -1686,14 +1726,14 @@ module ai_tensor_matrix_core #(
             prefetch_kick <= 1'b1;
             prefetch_kick_k_group <= 16'd0;
             prefetch_kick_buffer <= 1'b1;
-        end else if ((state_r == ST_MAC) && gemv_kfold_r && !last_k_group &&
+        end else if (st_mac_live && gemv_kfold_r && !last_k_group &&
                      !gemv_b_panel_cached_r && ENABLE_NEXT_K_PREFETCH &&
                      prefetch_valid_r[~compute_buffer_r] &&
                      (({16'd0,k_group_r} + 32'd2) < {16'd0,k_words_r})) begin
             prefetch_kick <= 1'b1;
             prefetch_kick_k_group <= k_group_r + 2'd2;
             prefetch_kick_buffer <= compute_buffer_r;
-        end else if ((state_r == ST_MAC) && !gemv_kfold_r && (lane_r == 2'd3) &&
+        end else if (st_mac_live && !gemv_kfold_r && (lane_r == 2'd3) &&
                      !last_k_group && ENABLE_NEXT_K_PREFETCH &&
                      prefetch_valid_r[~compute_buffer_r] && !stage_mode &&
                      (({16'd0,k_group_r} + 32'd2) < {16'd0,k_words_r})) begin
@@ -1726,8 +1766,25 @@ module ai_tensor_matrix_core #(
         end
     end
 
-    // Overlap writeback state (single sequential owner).
+    // Overlap output words. They are written on every launch and read only
+    // while matrix_overlap_wb_active_r is set, so they need no abort/fault
+    // gating; keeping the fault terms out of their enable takes the protection
+    // check off 8,192 flop enables (400 MHz). A launch in an abort cycle
+    // writes words that are never read, because write-back does not start.
     integer ovl_i;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
+                matrix_overlap_output_r[ovl_i] <= 32'd0;
+        end else if (matrix_overlap_launch) begin
+            for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
+                matrix_overlap_output_r[ovl_i] <= post_process_matrix(
+                    $signed(array_accumulator_vector[ovl_i*64 +: 64]),
+                    32'sd0,scale_shift_r,activation_r);
+        end
+    end
+
+    // Overlap writeback state (single sequential owner).
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             matrix_overlap_capture_pending_r <= 1'b0;
@@ -1736,8 +1793,6 @@ module ai_tensor_matrix_core #(
             matrix_overlap_row_stride_r <= 32'd0;
             matrix_overlap_write_row_r <= 4'd0;
             matrix_overlap_write_col_r <= 4'd0;
-            for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
-                matrix_overlap_output_r[ovl_i] <= 32'd0;
         end else begin
             if (overlap_abort_clear || main_idle_start) begin
                 matrix_overlap_wb_active_r <= 1'b0;
@@ -1748,10 +1803,6 @@ module ai_tensor_matrix_core #(
                 end
             end else begin
                 if (matrix_overlap_launch) begin
-                    for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
-                        matrix_overlap_output_r[ovl_i] <= post_process_matrix(
-                            $signed(array_accumulator_vector[ovl_i*64 +: 64]),
-                            32'sd0,scale_shift_r,activation_r);
                     matrix_overlap_dst_base_r <= dst_tile_base_r;
                     matrix_overlap_row_stride_r <= dst_row_stride_r;
                     matrix_overlap_write_row_r <= 4'd0;
@@ -1769,7 +1820,7 @@ module ai_tensor_matrix_core #(
                     end
                 end
 
-                if (!main_fault_trap && (state_r == ST_MAC) && !gemv_kfold_r &&
+                if (!main_fault_trap && st_mac_live && !gemv_kfold_r &&
                     (lane_r == 2'd3) && last_k_group && matrix_overlap_tile_eligible)
                     matrix_overlap_capture_pending_r <= 1'b1;
                 else if (st_next_active && matrix_overlap_capture_pending_r)
@@ -1972,6 +2023,7 @@ module ai_tensor_matrix_core #(
             prefetch_consume <= 1'b0;
             prefetch_consume_buffer <= 1'b0;
             read_outstanding_count <= {READ_FIFO_COUNT_WIDTH{1'b0}};
+            bias_word_rd_pending_r <= 1'b0;
             read_fifo_wr_ptr <= {READ_FIFO_PTR_WIDTH{1'b0}};
             read_fifo_rd_ptr <= {READ_FIFO_PTR_WIDTH{1'b0}};
             perf_outstanding_highwater <= {READ_FIFO_COUNT_WIDTH{1'b0}};
@@ -1985,8 +2037,12 @@ module ai_tensor_matrix_core #(
             instance_r <= 32'd0;
             row_tile_r <= 16'd0;
             col_tile_r <= 16'd0;
+            valid_rows_r <= 32'd0;
+            valid_cols_r <= 32'd0;
             k_group_r <= 16'd0;
             lane_r <= 2'd0;
+            mac_drain_r <= 1'b0;
+            mac_drain_target_r <= 4'd0;
             read_group_r <= 3'd0;
             write_row_r <= {TILE_INDEX_WIDTH{1'b0}};
             write_col_r <= {TILE_INDEX_WIDTH{1'b0}};
@@ -2139,7 +2195,7 @@ module ai_tensor_matrix_core #(
                 if (prefetch_state_r == PF_B_DRAIN)
                     perf_prefetch_b_drain_cycles <=
                         perf_prefetch_b_drain_cycles + 1'b1;
-                if ((state_r == ST_MAC) && prefetch_issue_active)
+                if (st_mac_live && prefetch_issue_active)
                     perf_prefetch_overlap_cycles <=
                         perf_prefetch_overlap_cycles + 1'b1;
                 if (state_r == ST_PREFETCH_WAIT)
@@ -2199,6 +2255,11 @@ module ai_tensor_matrix_core #(
                         perf_writeback_wait_cycles + 1'b1;
             end
 
+            if ((state_r == ST_BIAS_REQ) && !bias_line_mode && spad_ready)
+                bias_word_rd_pending_r <= 1'b1;
+            else if (spad_rsp_valid)
+                bias_word_rd_pending_r <= 1'b0;
+
             if (busy && abort && (state_r != ST_ERROR) &&
                 (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_ABORT;
@@ -2207,10 +2268,15 @@ module ai_tensor_matrix_core #(
                          (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_WATCHDOG;
                 state_r <= ST_ERROR_DRAIN;
-            end else if (banked_request_fault) begin
+            // The first sampled error stays the final cause (SPEC 4.2.2,
+            // O2): once in ST_ERROR/ST_ERROR_DRAIN, a protection or parity
+            // response of a read still in flight is only drained.
+            end else if (banked_request_fault && (state_r != ST_ERROR) &&
+                         (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_PROTECTION;
                 state_r <= ST_ERROR_DRAIN;
-            end else if (banked_response_fault) begin
+            end else if (banked_response_fault && (state_r != ST_ERROR) &&
+                         (state_r != ST_ERROR_DRAIN)) begin
                 error_code <= ERR_PARITY;
                 state_r <= ST_ERROR_DRAIN;
             end else if (banked_response_context_fault) begin
@@ -2223,6 +2289,7 @@ module ai_tensor_matrix_core #(
                 case (state_r)
                     ST_IDLE: begin
                         busy <= 1'b0;
+                        mac_drain_r <= 1'b0;
                         error <= 1'b0;
                         error_code <= 4'd0;
                         if (start) begin
@@ -2292,6 +2359,9 @@ module ai_tensor_matrix_core #(
                             instance_r <= 32'd0;
                             row_tile_r <= 16'd0;
                             col_tile_r <= 16'd0;
+                            valid_rows_r <= tile_valid_rows(m_size, 16'd0,
+                                (op_mode == OP_TENSOR_GEMV_KFOLD));
+                            valid_cols_r <= tile_valid_cols(n_size, 16'd0);
                             k_group_r <= 16'd0;
                             read_group_r <= 3'd0;
                             compute_buffer_r <= 1'b0;
@@ -2400,8 +2470,11 @@ module ai_tensor_matrix_core #(
                             end
                         end else if (spad_ready) begin
                             if (spad_protection_error) begin
+                                // the denied read still returns a response and
+                                // banked prefetch reads may be in flight:
+                                // drain both before completing
                                 error_code <= ERR_PROTECTION;
-                                state_r <= ST_ERROR;
+                                state_r <= ST_ERROR_DRAIN;
                             end else begin
                                 state_r <= ST_BIAS_WAIT;
                             end
@@ -2417,7 +2490,7 @@ module ai_tensor_matrix_core #(
                         end else if (spad_rsp_valid) begin
                             if (spad_parity_error) begin
                                 error_code <= ERR_PARITY;
-                                state_r <= ST_ERROR;
+                                state_r <= ST_ERROR_DRAIN;
                             end else begin
                                 bias_words_r[bias_index_r] <= spad_rdata;
                                 if (({27'd0,bias_index_r} + 32'd1) < valid_cols) begin
@@ -2437,78 +2510,84 @@ module ai_tensor_matrix_core #(
                     end
 
                     ST_MAC: begin
-                        if (gemv_kfold_r) begin
-                            if (last_k_group) begin
-                                write_row_r <= {TILE_INDEX_WIDTH{1'b0}};
-                                write_col_r <= {TILE_INDEX_WIDTH{1'b0}};
-                                write_lane_r <= 2'd0;
-                                dst_row_addr_r <= dst_tile_base_r;
-                                if (!gemv_b_stream_enable_r &&
-                                    gemv_b_panel_cached_r &&
-                                    (({16'd0,col_tile_r} + 32'd1) <
-                                     n_tile_count)) begin
-                                    gemv_b_bulk_fill_r <= 1'b1;
-                                    gemv_b_panel_cached_r <= 1'b0;
-                                    gemv_b_fill_next_panel_r <= 1'b1;
-                                end
-                                state_r <= ST_WRITE;
-                            end else if (gemv_b_panel_cached_r) begin
-                                if (!gemv_b_stream_enable_r ||
-                                    gemv_bulk_stream_next_ready) begin
+                        if (mac_drain_r) begin
+                            // last products are accumulated this cycle
+                            mac_drain_r <= 1'b0;
+                            state_r <= mac_drain_target_r;
+                        end else begin
+                            if (gemv_kfold_r) begin
+                                if (last_k_group) begin
+                                    write_row_r <= {TILE_INDEX_WIDTH{1'b0}};
+                                    write_col_r <= {TILE_INDEX_WIDTH{1'b0}};
+                                    write_lane_r <= 2'd0;
+                                    dst_row_addr_r <= dst_tile_base_r;
+                                    if (!gemv_b_stream_enable_r &&
+                                        gemv_b_panel_cached_r &&
+                                        (({16'd0,col_tile_r} + 32'd1) <
+                                         n_tile_count)) begin
+                                        gemv_b_bulk_fill_r <= 1'b1;
+                                        gemv_b_panel_cached_r <= 1'b0;
+                                        gemv_b_fill_next_panel_r <= 1'b1;
+                                    end
+                                    mac_drain_r <= 1'b1; mac_drain_target_r <= ST_WRITE;
+                                end else if (gemv_b_panel_cached_r) begin
+                                    if (!gemv_b_stream_enable_r ||
+                                        gemv_bulk_stream_next_ready) begin
+                                        k_group_r <= k_group_r + 1'b1;
+                                        compute_buffer_r <= ~compute_buffer_r;
+                                        read_group_r <= 3'd0;
+                                        state_r <= ST_MAC;
+                                    end else begin
+                                        read_group_r <= 3'd0;
+                                        state_r <= ST_PREFETCH_WAIT;
+                                    end
+                                end else if (!ENABLE_NEXT_K_PREFETCH) begin
+                                    k_group_r <= k_group_r + 1'b1;
+                                    compute_buffer_r <= 1'b0;
+                                    read_group_r <= 3'd0;
+                                    state_r <= ST_A_REQ;
+                                end else if (prefetch_valid_r[~compute_buffer_r]) begin
                                     k_group_r <= k_group_r + 1'b1;
                                     compute_buffer_r <= ~compute_buffer_r;
+                                    prefetch_consume <= 1'b1;
+                                    prefetch_consume_buffer <= ~compute_buffer_r;
                                     read_group_r <= 3'd0;
                                     state_r <= ST_MAC;
                                 end else begin
                                     read_group_r <= 3'd0;
                                     state_r <= ST_PREFETCH_WAIT;
                                 end
-                            end else if (!ENABLE_NEXT_K_PREFETCH) begin
-                                k_group_r <= k_group_r + 1'b1;
-                                compute_buffer_r <= 1'b0;
-                                read_group_r <= 3'd0;
-                                state_r <= ST_A_REQ;
-                            end else if (prefetch_valid_r[~compute_buffer_r]) begin
-                                k_group_r <= k_group_r + 1'b1;
-                                compute_buffer_r <= ~compute_buffer_r;
-                                prefetch_consume <= 1'b1;
-                                prefetch_consume_buffer <= ~compute_buffer_r;
-                                read_group_r <= 3'd0;
-                                state_r <= ST_MAC;
-                            end else begin
-                                read_group_r <= 3'd0;
-                                state_r <= ST_PREFETCH_WAIT;
-                            end
-                        end else if (lane_r == 2'd3) begin
-                            lane_r <= 2'd0;
-                            if (last_k_group) begin
-                                write_row_r <= {TILE_INDEX_WIDTH{1'b0}};
-                                write_col_r <= {TILE_INDEX_WIDTH{1'b0}};
-                                write_lane_r <= 2'd0;
-                                dst_row_addr_r <= dst_tile_base_r;
-                                if (matrix_overlap_tile_eligible) begin
-                                    state_r <= ST_NEXT;
+                            end else if (lane_r == 2'd3) begin
+                                lane_r <= 2'd0;
+                                if (last_k_group) begin
+                                    write_row_r <= {TILE_INDEX_WIDTH{1'b0}};
+                                    write_col_r <= {TILE_INDEX_WIDTH{1'b0}};
+                                    write_lane_r <= 2'd0;
+                                    dst_row_addr_r <= dst_tile_base_r;
+                                    if (matrix_overlap_tile_eligible) begin
+                                        mac_drain_r <= 1'b1; mac_drain_target_r <= ST_NEXT;
+                                    end else begin
+                                        mac_drain_r <= 1'b1; mac_drain_target_r <= ST_WRITE;
+                                    end
+                                end else if (!ENABLE_NEXT_K_PREFETCH) begin
+                                    k_group_r <= k_group_r + 1'b1;
+                                    compute_buffer_r <= 1'b0;
+                                    read_group_r <= 3'd0;
+                                    state_r <= ST_A_REQ;
+                                end else if (prefetch_valid_r[~compute_buffer_r]) begin
+                                    k_group_r <= k_group_r + 1'b1;
+                                    compute_buffer_r <= ~compute_buffer_r;
+                                    prefetch_consume <= 1'b1;
+                                    prefetch_consume_buffer <= ~compute_buffer_r;
+                                    read_group_r <= 3'd0;
+                                    state_r <= ST_MAC;
                                 end else begin
-                                    state_r <= ST_WRITE;
+                                    read_group_r <= 3'd0;
+                                    state_r <= ST_PREFETCH_WAIT;
                                 end
-                            end else if (!ENABLE_NEXT_K_PREFETCH) begin
-                                k_group_r <= k_group_r + 1'b1;
-                                compute_buffer_r <= 1'b0;
-                                read_group_r <= 3'd0;
-                                state_r <= ST_A_REQ;
-                            end else if (prefetch_valid_r[~compute_buffer_r]) begin
-                                k_group_r <= k_group_r + 1'b1;
-                                compute_buffer_r <= ~compute_buffer_r;
-                                prefetch_consume <= 1'b1;
-                                prefetch_consume_buffer <= ~compute_buffer_r;
-                                read_group_r <= 3'd0;
-                                state_r <= ST_MAC;
                             end else begin
-                                read_group_r <= 3'd0;
-                                state_r <= ST_PREFETCH_WAIT;
+                                lane_r <= lane_r + 1'b1;
                             end
-                        end else begin
-                            lane_r <= lane_r + 1'b1;
                         end
                     end
 
@@ -2545,6 +2624,7 @@ module ai_tensor_matrix_core #(
                                 // Then advance the context before issuing the
                                 // next panel's first request.
                                 col_tile_r <= col_tile_r + 1'b1;
+                                valid_cols_r <= tile_valid_cols(n_r, col_tile_r + 1'b1);
                                 dst_tile_base_r <= dst_tile_base_r +
                                     (ARRAY_SIZE * 4);
                                 dst_row_addr_r <= dst_row_tile_base_r +
@@ -2788,8 +2868,19 @@ module ai_tensor_matrix_core #(
                         write_lane_r <= 2'd0;
                         fused_commit_pending_r <= 1'b0;
                         bias_loaded_r <= 1'b0;
-                        if (({16'd0,col_tile_r} + 32'd1) < n_tile_count) begin
+                        if ((({16'd0,col_tile_r} + 32'd1) < n_tile_count) &&
+                            gemv_b_bulk_fill_r && gemv_b_stream_enable_r) begin
+                            // Streamed B bulk fill: hand the panel advance
+                            // to ST_GEMV_B_FILL, as the cached last write
+                            // does, so the panel cache is invalidated and
+                            // the next panel's first B group is kicked
+                            // after every read has drained.
+                            gemv_panel_advance_pending_r <= 1'b1;
+                            gemv_next_panel_kick_pending_r <= 1'b0;
+                            state_r <= ST_GEMV_B_FILL;
+                        end else if (({16'd0,col_tile_r} + 32'd1) < n_tile_count) begin
                             col_tile_r <= col_tile_r + 1'b1;
+                            valid_cols_r <= tile_valid_cols(n_r, col_tile_r + 1'b1);
                             if (!gemv_kfold_r)
                                 b_tile_base_r <=
                                     b_tile_base_r + matrix_tile_span_bytes;
@@ -2805,6 +2896,9 @@ module ai_tensor_matrix_core #(
                         end else if (({16'd0,row_tile_r} + 32'd1) < m_tile_count) begin
                             row_tile_r <= row_tile_r + 1'b1;
                             col_tile_r <= 16'd0;
+                            valid_rows_r <= tile_valid_rows(m_r, row_tile_r + 1'b1,
+                                                            gemv_kfold_r);
+                            valid_cols_r <= tile_valid_cols(n_r, 16'd0);
                             a_tile_base_r <= a_tile_base_r +
                                 (gemv_kfold_r ? (gemv_a_row_stride << 2) :
                                                 matrix_tile_span_bytes);
@@ -2824,6 +2918,8 @@ module ai_tensor_matrix_core #(
                             instance_r <= instance_r + 1'b1;
                             row_tile_r <= 16'd0;
                             col_tile_r <= 16'd0;
+                            valid_rows_r <= tile_valid_rows(m_r, 16'd0, gemv_kfold_r);
+                            valid_cols_r <= tile_valid_cols(n_r, 16'd0);
                             a_batch_base_r <= a_batch_base_r + src0_batch_stride_r;
                             b_batch_base_r <= b_batch_base_r + src1_batch_stride_r;
                             dst_batch_base_r <= dst_batch_base_r + dst_batch_stride_r;
@@ -2860,7 +2956,7 @@ module ai_tensor_matrix_core #(
                     end
 
                     ST_ERROR_DRAIN: begin
-                        if (read_outstanding_next == 0)
+                        if ((read_outstanding_next == 0) && !bias_word_rd_pending_r)
                             state_r <= ST_ERROR;
                     end
 

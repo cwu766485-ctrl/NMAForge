@@ -373,6 +373,8 @@ def main():
     ap.add_argument("--calib-windows", type=int, default=8)
     ap.add_argument("--quant-cache", type=Path, help="pickle cache of the integer layers")
     ap.add_argument("--hoist", type=int, default=48)
+    ap.add_argument("--reorder", type=int, default=0,
+                    help="static reorder window for the in-order dispatcher (0 = off; --overlap)")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     Lp, S, kmax = a.prompt_len, a.decode_steps, a.kmax
@@ -400,7 +402,7 @@ def main():
                 c["v"][Lp:] = 0
         seqs.append(list(prompts[s]) + [int(G.head_logits(fm, x)[Lp - 1].argmax())])
 
-    P = Program(overlap=True, hoist=a.hoist)
+    P = Program(overlap=True, hoist=a.hoist, reorder=a.reorder)
     P.weight_i4 = i4_kinds
     R = allocate_batch(P, fm.D, fm.HD, kmax)
     for li in range(a.layers):

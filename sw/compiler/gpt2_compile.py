@@ -673,6 +673,8 @@ def main():
                     help="program format v3: CMDQ DMA (0x60) overlapped with compute")
     ap.add_argument("--hoist", type=int, default=48,
                     help="max descriptors a DMA load may be moved ahead (--overlap)")
+    ap.add_argument("--reorder", type=int, default=0,
+                    help="static reorder window for the in-order dispatcher (0 = off; --overlap)")
     ap.add_argument("--int4-weights", choices=("none", "ffn", "all"), default="none",
                     help="stream these Linear weights as INT4 block-exponent super-blocks "
                          "(0x60 flags[1]): ffn = MLP only, all = MLP + attention")
@@ -742,7 +744,7 @@ def main():
     Lp, S, kmax, L = len(prompt), a.decode_steps, a.kmax, fm.L
     T = (Lp + 3) // 4 * 4                              # prefill rows (padding rows are zero)
     assert Lp + S <= kmax and kmax % 4 == 0
-    P = Program(overlap=a.overlap, hoist=a.hoist)
+    P = Program(overlap=a.overlap, hoist=a.hoist, reorder=a.reorder)
     if i4_kinds and not a.overlap and not a.no_program:
         raise SystemExit("--int4-weights needs --overlap (queued DMA)")
     P.weight_i4 = i4_kinds

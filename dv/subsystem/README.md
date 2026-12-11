@@ -6,6 +6,7 @@ They must not bypass the ownership rules in `ai_accel_top`.
 
 | Scope | Integrated path | Key checks |
 |---|---|---|
+| `compute_cluster/` | `ai_accel_compute_cluster` alone, behind a reactive SPAD responder | stand-alone UVM: seven engines against the shared golden models, back-pressure, latency, concurrency |
 | `dma_spad/` | DMA + protection + arbiter + scratchpad | line/word traffic, back-pressure, protection and data integrity |
 | `queue_completion/` | command processor + descriptor fetch + completion writer | CMDQ/CPLQ ownership, dependency events and four-word atomic completion |
 | `tensor_datapath/` | matrix/SFU/CNM + scratchpad | data-layout, tile flow, numerical checker and performance counters |

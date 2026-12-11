@@ -1,5 +1,17 @@
 # Compute-engine verification status
 
+## V1.7.2 update (2026-12-09)
+
+All seven engines are now also verified in the stand-alone compute cluster UVM
+(`dv/subsystem/compute_cluster/`): 112/112 runs pass on the V1.7.2 RTL, the
+functional covergroups are at 100%, DUT line/FSM coverage is 90.47/87.62%. It
+found six RTL defects (CCL-BUG-F1…F5, F7 in the
+[bug register](A10_BUG_REGISTER.md)), fixed in `db46a43f`…`ab25e730`: fault
+drain in scalar/CNM/Conv/KV/SFU legacy, Matrix `0x52` wide-N GEMV, SFU stream
+final-write error and drain hang, KV append-mode latching, SFU legacy divider
+wait. The V1.7 table below is unchanged otherwise. Details:
+[cluster test plan](../../dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md).
+
 ## V1.7 status (2026-12-04)
 
 Product configuration and dated results: [product baseline](../PRODUCT_BASELINE.md).

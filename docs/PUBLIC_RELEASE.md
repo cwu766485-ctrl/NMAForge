@@ -33,7 +33,7 @@ before the first public commit.
 2. Create a **new empty GitHub repository** named
    `nmaforge-axi-tensor-accelerator` with no README, license or `.gitignore`.
 3. Export the reviewed working tree into a new directory outside this checkout;
-   do not copy `.git`, `syn/out`, `fpga/**/build`, VCS artefacts or any ignored
+   do not copy `.git`, `asic/out`, `asic/private`, `fpga/**/build`, VCS artefacts or any ignored
    private overlay.
 4. In the new directory, run `git init`, `git add -A`, inspect
    `git status --short`, `git diff --cached --check`, then make the first

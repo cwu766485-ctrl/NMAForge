@@ -182,15 +182,47 @@ module ai_parallel_compute_dispatcher #(
     wire validator_alignment_error;
     wire macro_op_comb;
     wire descriptor_invalid_comb, validator_descriptor_invalid;
+    // The validator sees a registered copy of the fetched descriptor, so the
+    // descriptor source select in the top level is not part of its path
+    // (400 MHz). DECODE waits two settle cycles: one for this copy and one for
+    // the registered validator result.
+    reg [7:0]  v_op, v_version, v_flags;
+    reg [31:0] v_src0, v_src1, v_dst, v_bias_base, v_aux0;
+    reg [31:0] v_src0_stride, v_src1_stride, v_dst_stride;
+    reg [15:0] v_length, v_m, v_n, v_k, v_batch_count, v_head_count;
+    reg [4:0]  v_shift;
+    reg [1:0]  v_activation;
+    reg        v_bias_enable;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            v_op <= 8'd0; v_version <= 8'd0; v_flags <= 8'd0;
+            v_src0 <= 32'd0; v_src1 <= 32'd0; v_dst <= 32'd0;
+            v_bias_base <= 32'd0; v_aux0 <= 32'd0;
+            v_src0_stride <= 32'd0; v_src1_stride <= 32'd0; v_dst_stride <= 32'd0;
+            v_length <= 16'd0; v_m <= 16'd0; v_n <= 16'd0; v_k <= 16'd0;
+            v_batch_count <= 16'd0; v_head_count <= 16'd0;
+            v_shift <= 5'd0; v_activation <= 2'd0; v_bias_enable <= 1'b0;
+        end else begin
+            v_op <= desc_op; v_version <= desc_version; v_flags <= desc_flags;
+            v_src0 <= desc_src0; v_src1 <= desc_src1; v_dst <= desc_dst;
+            v_bias_base <= desc_bias_base; v_aux0 <= desc_aux0;
+            v_src0_stride <= desc_src0_stride; v_src1_stride <= desc_src1_stride;
+            v_dst_stride <= desc_dst_stride;
+            v_length <= desc_length; v_m <= desc_m; v_n <= desc_n; v_k <= desc_k;
+            v_batch_count <= desc_batch_count; v_head_count <= desc_head_count;
+            v_shift <= desc_shift; v_activation <= desc_activation;
+            v_bias_enable <= desc_bias_enable;
+        end
+    end
     ai_descriptor_validator descriptor_validator_u(
-        .op(desc_op), .version(desc_version), .src0(desc_src0), .src1(desc_src1),
-        .dst(desc_dst), .bias_base(desc_bias_base), .length(desc_length),
-        .m_size(desc_m), .n_size(desc_n), .k_words(desc_k),
-        .bias_enable(desc_bias_enable), .flags(desc_flags), .scale_shift(desc_shift),
-        .activation(desc_activation), .aux0(desc_aux0),
-        .src0_stride(desc_src0_stride), .src1_stride(desc_src1_stride),
-        .dst_stride(desc_dst_stride), .batch_count(desc_batch_count),
-        .head_count(desc_head_count), .macro_child_fetch(1'b0),
+        .op(v_op), .version(v_version), .src0(v_src0), .src1(v_src1),
+        .dst(v_dst), .bias_base(v_bias_base), .length(v_length),
+        .m_size(v_m), .n_size(v_n), .k_words(v_k),
+        .bias_enable(v_bias_enable), .flags(v_flags), .scale_shift(v_shift),
+        .activation(v_activation), .aux0(v_aux0),
+        .src0_stride(v_src0_stride), .src1_stride(v_src1_stride),
+        .dst_stride(v_dst_stride), .batch_count(v_batch_count),
+        .head_count(v_head_count), .macro_child_fetch(1'b0),
         .queued_dma_allowed(1'b1),
         .op_valid(validator_op_valid), .is_macro(validator_is_macro),
         .is_tensor_matrix(validator_is_tensor_matrix),
@@ -225,15 +257,15 @@ module ai_parallel_compute_dispatcher #(
 
     wire [2:0] desc_engine_comb = validator_is_tensor_matrix ? 3'd3 :
                              validator_is_tensor_sfu ? 3'd4 :
-                             engine_for_op(desc_op);
-    // The validator's size arithmetic is registered: DECODE spends one settle
-    // cycle (decode_settle_r) while the fetched descriptor, which the fetch
-    // unit holds until the next fetch, is checked; decisions use the
-    // registered result in the following cycles.
-    reg decode_settle_r;
+                             engine_for_op(v_op);
+    // The validator's size arithmetic is registered: DECODE spends two settle
+    // cycles (decode_settle_r) while the fetched descriptor, which the fetch
+    // unit holds until the next fetch, is copied and checked; decisions use
+    // the registered result in the following cycles.
+    reg [1:0] decode_settle_r;
     reg macro_op, descriptor_invalid;
     reg [2:0] desc_engine;
-    wire decode_now = (issue_state_r == ISSUE_DECODE) && !decode_settle_r;
+    wire decode_now = (issue_state_r == ISSUE_DECODE) && (decode_settle_r == 2'd0);
     wire desc_engine_ready = !engine_active_r[desc_engine] && !engine_busy[desc_engine];
     wire can_enqueue = {1'b0, fifo_count_r} < FIFO_DEPTH_LIMIT;
     wire enqueue_from_fetch = issue_state_r == ISSUE_FETCH && fetch_done &&
@@ -381,7 +413,7 @@ module ai_parallel_compute_dispatcher #(
             aborting_r <= 1'b0;
             retire_wait_r <= 1'b0;
             dependency_wait_cycles_r <= 16'd0;
-            decode_settle_r <= 1'b0;
+            decode_settle_r <= 2'd0;
             macro_op <= 1'b0;
             descriptor_invalid <= 1'b0;
             desc_engine <= 3'd0;
@@ -603,7 +635,6 @@ module ai_parallel_compute_dispatcher #(
             macro_op <= macro_op_comb;
             descriptor_invalid <= descriptor_invalid_comb;
             desc_engine <= desc_engine_comb;
-            decode_settle_r <= 1'b0;
             case (issue_state_r)
                 ISSUE_IDLE: begin
                     if (idle_submit_fetch_fire) begin
@@ -639,15 +670,16 @@ module ai_parallel_compute_dispatcher #(
                                                  ISSUE_FETCH : ISSUE_IDLE;
                         end else begin
                             issue_state_r <= ISSUE_DECODE;
-                            decode_settle_r <= 1'b1;
+                            decode_settle_r <= 2'd2;
                             dependency_wait_cycles_r <= 16'd0;
                         end
                     end
                 end
 
                 ISSUE_DECODE: begin
-                    if (decode_settle_r) begin
-                        // the validator result is registered this cycle
+                    if (decode_settle_r != 2'd0) begin
+                        // descriptor copy, then the validator result, are registered
+                        decode_settle_r <= decode_settle_r - 2'd1;
                     end else if (abort || aborting_r) begin
                         if (can_enqueue)
                             issue_state_r <= next_fetch_after_enqueue ?

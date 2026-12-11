@@ -111,6 +111,10 @@ interface ai_parallel_compute_if(input logic clk);
     logic accepted_read_error_d, accepted_read_d;
     logic [31:0] accepted_read_data_q;
     logic spad_ready_rand;
+    // The first SPAD request after each reset is always held for one cycle,
+    // so every campaign phase sees at least one grant stall whatever the
+    // LFSR alignment (about half the seeds otherwise saw none).
+    logic spad_first_stall_done;
     logic [31:0] spad_lfsr;
     logic [31:0] fetch_lfsr;
     integer fetch_pending, fetch_index, fetch_delay;
@@ -185,7 +189,7 @@ interface ai_parallel_compute_if(input logic clk);
                 req_wdata[e*32 +: 32]=model_write_data[e];
             end
         end
-        spad_ready=spad_ready_rand &&
+        spad_ready=spad_ready_rand && spad_first_stall_done &&
                    !(spad_write_stall_enable && spad_valid && spad_write);
     end
 
@@ -196,6 +200,7 @@ interface ai_parallel_compute_if(input logic clk);
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             spad_ready_rand<=1'b0;
+            spad_first_stall_done<=1'b0;
             rsp_valid<=1'b0;
             rsp_error<=1'b0;
             rsp_parity_error<=1'b0;
@@ -216,6 +221,8 @@ interface ai_parallel_compute_if(input logic clk);
             accepted_read_d<=spad_valid && spad_ready && !spad_write;
             accepted_read_data_d<=spad_addr ^ 32'h5a5a_0000;
             accepted_read_error_d<=1'b0;
+            if (spad_valid)
+                spad_first_stall_done<=1'b1;
             if (spad_valid && !spad_ready)
                 request_stall_count<=request_stall_count+1;
             if (spad_valid && spad_ready && !spad_write) begin
@@ -490,6 +497,7 @@ interface ai_parallel_compute_if(input logic clk);
         logic [15:0] expected_id;
         logic [7:0] expected_engine;
         logic [31:0] expected_tail,expected_result;
+        integer max_busy_engines;
         begin
             // Cross-engine overlap, opposite completion order, simultaneous
             // Done, same-engine queueing, randomized SPAD grant stalls and
@@ -504,9 +512,23 @@ interface ai_parallel_compute_if(input logic clk);
             simultaneous_done_enable=1;
             simultaneous_done_engine0=1;simultaneous_done_engine1=2;
             pulse_submit(5);
-            wait_launch_count(4,2000);
-            if ($countones(engine_busy)<2)
-                $fatal(1,"parallel UVM did not observe cross-engine overlap");
+            // Overlap is sampled over the whole launch window: with the
+            // registered descriptor validator (400 MHz) a short engine can
+            // finish before the fourth launch, so the busy count at that one
+            // cycle is not the property under test.
+            max_busy_engines=0;
+            fork
+                wait_launch_count(4,2000);
+                begin
+                    while (launch_count<4) begin
+                        @(negedge clk);
+                        if ($countones(engine_busy)>max_busy_engines)
+                            max_busy_engines=$countones(engine_busy);
+                    end
+                end
+            join
+            if (max_busy_engines<2)
+                $fatal(1,"parallel UVM did not observe cross-engine overlap (max busy=%0d)",max_busy_engines);
             cycles=0;
             while ((!simultaneous_done_seen || !out_of_order_seen ||
                     engine_busy!=0 || cplq_tail!=1 || debug_fifo_count<4) && cycles<50000) begin
@@ -559,15 +581,18 @@ interface ai_parallel_compute_if(input logic clk);
             scenario_coverage_seen[0]=1'b1;
 
             // Keep every engine occupied together long enough to measure all
-            // unordered pairs through the actual dispatcher launch path.
+            // unordered pairs through the actual dispatcher launch path. The
+            // service latency must exceed seven fetch+decode intervals; the
+            // registered validator (400 MHz) makes each decode three cycles,
+            // so 30 cycles no longer covered the launch window.
             reset_and_clear();cplq_size=8;
-            configure_descriptor(0,8'h10,16'h0110,30,0,0);
-            configure_descriptor(1,8'h51,16'h0111,30,0,1);
-            configure_descriptor(2,8'h20,16'h0112,30,0,0);
-            configure_descriptor(3,8'h30,16'h0113,30,0,1);
-            configure_descriptor(4,8'h35,16'h0114,30,0,0);
-            configure_descriptor(5,8'h16,16'h0115,30,0,2);
-            configure_descriptor(6,8'h43,16'h0116,30,0,1);
+            configure_descriptor(0,8'h10,16'h0110,80,0,0);
+            configure_descriptor(1,8'h51,16'h0111,80,0,1);
+            configure_descriptor(2,8'h20,16'h0112,80,0,0);
+            configure_descriptor(3,8'h30,16'h0113,80,0,1);
+            configure_descriptor(4,8'h35,16'h0114,80,0,0);
+            configure_descriptor(5,8'h16,16'h0115,80,0,2);
+            configure_descriptor(6,8'h43,16'h0116,80,0,1);
             pulse_submit(7);
             cycles=0;
             while(engine_busy!=7'h7f && cycles<10000) begin @(negedge clk);cycles=cycles+1;end

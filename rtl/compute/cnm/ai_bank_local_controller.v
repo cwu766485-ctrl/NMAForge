@@ -20,6 +20,9 @@ module ai_bank_local_controller #(
     output reg req_valid, output reg [31:0] req_addr, input wire req_ready,
     input wire rsp_valid, input wire [31:0] rsp_data, input wire rsp_parity_error,
     output reg done, output reg error,
+    // 1 from start until the lane retires; the core waits for all lanes to
+    // drop it before it completes a failed command.
+    output reg busy,
     output reg signed [63:0] local_sum,
     output reg [31:0] read_issue_events, output reg [31:0] prefetch_events,
     output reg [31:0] compute_events, output reg [31:0] response_wait_cycles
@@ -34,7 +37,13 @@ module ai_bank_local_controller #(
     localparam [2:0] ST_PREFETCH_A = 3'd7;
 
     reg [2:0] state_r;
-    reg busy;
+    // Accepted reads whose response has not arrived (A and B: at most 2).
+    // A failed or stopped lane retires only after they drained, so no stale
+    // response can reach the next command.
+    reg [1:0] rd_outstanding_r;
+    wire rd_accept = req_valid && req_ready;
+    wire rd_return = rsp_valid && (rd_outstanding_r != 2'd0);
+    wire rd_drained = ((rd_outstanding_r - {1'b0, rd_return}) == 2'd0) && !rd_accept;
     reg [31:0] src0_r, src1_r;
     reg [15:0] length_r, k_r;
     reg [31:0] a_buf0_r, a_buf1_r;
@@ -84,15 +93,18 @@ module ai_bank_local_controller #(
         if (!resetn) begin
             state_r<=ST_IDLE; src0_r<=0; src1_r<=0; length_r<=0; k_r<=0;
             a_buf0_r<=0; a_buf1_r<=0; busy<=0; done<=0; error<=0; local_sum<=0;
-            a_response_seen_r<=1'b0;
+            a_response_seen_r<=1'b0; rd_outstanding_r<=2'd0;
             read_issue_events<=0; prefetch_events<=0; compute_events<=0; response_wait_cycles<=0;
         end else begin
             done<=0;
+            rd_outstanding_r <= rd_outstanding_r + {1'b0, rd_accept} - {1'b0, rd_return};
             if (state_r==ST_IDLE && start)
                 response_wait_cycles<=0;
             else if (busy && waiting_for_response && !rsp_valid)
                 response_wait_cycles<=response_wait_cycles+1'b1;
-            if (busy && abort) state_r<=ST_ERROR;
+            // abort also carries the core's stop request (watchdog, another
+            // lane's error); ST_ERROR then drains this lane's reads.
+            if (busy && abort && state_r!=ST_ERROR) state_r<=ST_ERROR;
             else case (state_r)
                 ST_IDLE: if (start) begin
                     src0_r<=src0_base; src1_r<=src1_base; length_r<=length; k_r<=0;
@@ -160,7 +172,7 @@ module ai_bank_local_controller #(
                     state_r<=ST_B_REQ;
                 end
                 ST_DONE: begin busy<=0; done<=1; state_r<=ST_IDLE; end
-                ST_ERROR: begin busy<=0; done<=1; error<=1; state_r<=ST_IDLE; end
+                ST_ERROR: if (rd_drained) begin busy<=0; done<=1; error<=1; state_r<=ST_IDLE; end
                 default: state_r<=ST_IDLE;
             endcase
         end

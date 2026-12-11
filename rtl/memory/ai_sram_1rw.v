@@ -5,7 +5,7 @@
 //   ce &&  we : lanes with lane_we set are written; q is not specified
 // No reset and no initial contents: the user must write before reading.
 // This file is the simulation/FPGA form. The ASIC flow replaces it with
-// syn/asic/rtl/ai_sram_1rw_asic.v, which maps the same ports onto macros.
+// asic/syn/rtl/ai_sram_1rw_asic.v, which maps the same ports onto macros.
 module ai_sram_1rw #(
     parameter integer DEPTH = 1024,
     parameter integer ADDR_W = 10,

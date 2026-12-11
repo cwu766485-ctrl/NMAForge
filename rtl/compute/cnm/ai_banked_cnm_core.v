@@ -50,6 +50,10 @@ module ai_banked_cnm_core(
     localparam [2:0] ST_NEXT       = 3'd4;
     localparam [2:0] ST_DONE       = 3'd5;
     localparam [2:0] ST_ERROR      = 3'd6;
+    // A failed command stops the lane controllers and waits until each has
+    // drained its accepted reads before it reports done (SPEC: accepted
+    // reads drain before a failed task completes).
+    localparam [2:0] ST_DRAIN      = 3'd7;
 
     localparam [1:0] ACT_RELU = 2'd1;
     reg [2:0] state_r;
@@ -61,7 +65,9 @@ module ai_banked_cnm_core(
     reg [31:0] watchdog_limit_r;
     reg cnm_protection_error_seen_r;
     wire local_start = (state_r == ST_LAUNCH);
-    wire [3:0] local_done, local_error;
+    wire [3:0] local_done, local_error, local_busy;
+    wire lanes_idle = (local_busy == 4'd0);
+    wire lane_stop = abort || (state_r == ST_DRAIN);
     wire signed [63:0] sum0, sum1, sum2, sum3;
     wire signed [63:0] global_sum = sum0 + sum1 + sum2 + sum3;
     wire signed [63:0] shifted_sum = global_sum >>> scale_shift_r;
@@ -86,42 +92,42 @@ module ai_banked_cnm_core(
     // Four independent controllers intentionally retain four independent
     // request/response channels; no central broadcast datapath is inserted.
     ai_bank_local_controller #(.LANE_ID(2'd0)) lc0(
-        .clk(clk), .resetn(resetn), .start(local_start), .abort(abort),
+        .clk(clk), .resetn(resetn), .start(local_start), .abort(lane_stop),
         .src0_base(src0_r), .src1_base(b_row_base_r), .length(length_r),
         .req_valid(cnm_req_valid[0]), .req_addr(cnm_addr0), .req_ready(cnm_req_ready[0]),
         .rsp_valid(cnm_rsp_valid[0]), .rsp_data(cnm_data0),
         .rsp_parity_error(cnm_parity_error[0] | cnm_protection_error),
-        .done(local_done[0]), .error(local_error[0]),
+        .done(local_done[0]), .error(local_error[0]), .busy(local_busy[0]),
         .local_sum(sum0), .read_issue_events(l0_reads), .prefetch_events(l0_prefetch),
         .compute_events(l0_compute), .response_wait_cycles(l0_wait)
     );
     ai_bank_local_controller #(.LANE_ID(2'd1)) lc1(
-        .clk(clk), .resetn(resetn), .start(local_start), .abort(abort),
+        .clk(clk), .resetn(resetn), .start(local_start), .abort(lane_stop),
         .src0_base(src0_r), .src1_base(b_row_base_r), .length(length_r),
         .req_valid(cnm_req_valid[1]), .req_addr(cnm_addr1), .req_ready(cnm_req_ready[1]),
         .rsp_valid(cnm_rsp_valid[1]), .rsp_data(cnm_data1),
         .rsp_parity_error(cnm_parity_error[1] | cnm_protection_error),
-        .done(local_done[1]), .error(local_error[1]),
+        .done(local_done[1]), .error(local_error[1]), .busy(local_busy[1]),
         .local_sum(sum1), .read_issue_events(l1_reads), .prefetch_events(l1_prefetch),
         .compute_events(l1_compute), .response_wait_cycles(l1_wait)
     );
     ai_bank_local_controller #(.LANE_ID(2'd2)) lc2(
-        .clk(clk), .resetn(resetn), .start(local_start), .abort(abort),
+        .clk(clk), .resetn(resetn), .start(local_start), .abort(lane_stop),
         .src0_base(src0_r), .src1_base(b_row_base_r), .length(length_r),
         .req_valid(cnm_req_valid[2]), .req_addr(cnm_addr2), .req_ready(cnm_req_ready[2]),
         .rsp_valid(cnm_rsp_valid[2]), .rsp_data(cnm_data2),
         .rsp_parity_error(cnm_parity_error[2] | cnm_protection_error),
-        .done(local_done[2]), .error(local_error[2]),
+        .done(local_done[2]), .error(local_error[2]), .busy(local_busy[2]),
         .local_sum(sum2), .read_issue_events(l2_reads), .prefetch_events(l2_prefetch),
         .compute_events(l2_compute), .response_wait_cycles(l2_wait)
     );
     ai_bank_local_controller #(.LANE_ID(2'd3)) lc3(
-        .clk(clk), .resetn(resetn), .start(local_start), .abort(abort),
+        .clk(clk), .resetn(resetn), .start(local_start), .abort(lane_stop),
         .src0_base(src0_r), .src1_base(b_row_base_r), .length(length_r),
         .req_valid(cnm_req_valid[3]), .req_addr(cnm_addr3), .req_ready(cnm_req_ready[3]),
         .rsp_valid(cnm_rsp_valid[3]), .rsp_data(cnm_data3),
         .rsp_parity_error(cnm_parity_error[3] | cnm_protection_error),
-        .done(local_done[3]), .error(local_error[3]),
+        .done(local_done[3]), .error(local_error[3]), .busy(local_busy[3]),
         .local_sum(sum3), .read_issue_events(l3_reads), .prefetch_events(l3_prefetch),
         .compute_events(l3_compute), .response_wait_cycles(l3_wait)
     );
@@ -151,8 +157,8 @@ module ai_banked_cnm_core(
                 cycle_count<=0;
             else if (busy)
                 cycle_count<=cycle_count+1'b1;
-            if (state_r!=ST_ERROR && busy && abort) begin error_code<=ERR_ABORT; state_r<=ST_ERROR; end
-            else if (state_r!=ST_ERROR && busy && watchdog_limit_r!=0 && cycle_count>=watchdog_limit_r) begin error_code<=ERR_WATCHDOG; state_r<=ST_ERROR; end
+            if (state_r!=ST_ERROR && state_r!=ST_DRAIN && busy && abort) begin error_code<=ERR_ABORT; state_r<=ST_DRAIN; end
+            else if (state_r!=ST_ERROR && state_r!=ST_DRAIN && busy && watchdog_limit_r!=0 && cycle_count>=watchdog_limit_r) begin error_code<=ERR_WATCHDOG; state_r<=ST_DRAIN; end
             else case (state_r)
                 ST_IDLE: if (start) begin
                     op_r<=op_mode; src0_r<=src0_base;
@@ -168,7 +174,7 @@ module ai_banked_cnm_core(
                 ST_LAUNCH: state_r<=ST_WAIT_LOCAL;
                 ST_WAIT_LOCAL: if (any_local_error) begin
                                    error_code<=cnm_protection_error_seen_r ? ERR_PROTECTION : ERR_PARITY;
-                                   state_r<=ST_ERROR;
+                                   state_r<=ST_DRAIN;
                                end
                                else if (locals_complete) begin
                                    // Local-controller counters restart for each
@@ -186,6 +192,7 @@ module ai_banked_cnm_core(
                 ST_WRITE: if (spad_ready) begin if (spad_protection_error) begin error_code<=ERR_PROTECTION; state_r<=ST_ERROR; end else begin element_count<=element_count+1'b1; state_r<=ST_NEXT; end end
                 ST_NEXT: if (last_row) state_r<=ST_DONE; else begin row_r<=row_r+1'b1; b_row_base_r<=b_row_base_r+vector_bytes; output_addr_r<=output_addr_r+32'd4; state_r<=ST_LAUNCH; end
                 ST_DONE: begin busy<=0; done<=1; error<=0; state_r<=ST_IDLE; end
+                ST_DRAIN: if (lanes_idle) state_r<=ST_ERROR;
                 ST_ERROR: begin busy<=0; done<=1; error<=1; state_r<=ST_IDLE; end
                 default: state_r<=ST_IDLE;
             endcase

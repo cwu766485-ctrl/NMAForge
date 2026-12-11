@@ -539,9 +539,11 @@ module tb_ai_tensor_matrix_core_random;
           spad_response_count<=spad_response_count+1;
         end else spad_delay<=spad_delay-1;
       end
-      if(spad_valid && spad_ready && !spad_write && !spad_protection_error) begin
+      // A denied read still returns a response, as ai_compute_spad_mux does
+      // for every admitted read; the core must collect it before completing.
+      if(spad_valid && spad_ready && !spad_write) begin
         if(pending_spad) $fatal(1,"SPAD read overlapped an undelivered response");
-        pending_spad_data<=bias_mem[spad_addr>>2];
+        pending_spad_data<=spad_protection_error ? 32'd0 : bias_mem[spad_addr>>2];
         pending_spad<=1;spad_delay<=rng[8:7];spad_read_count<=spad_read_count+1;
       end
       if(spad_valid && spad_ready && spad_write && !spad_protection_error) begin

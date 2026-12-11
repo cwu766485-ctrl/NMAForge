@@ -281,6 +281,13 @@ module ai_int8_compute_core(
         endcase
     end
 
+    // One read can be in flight. A failed command retires only after it
+    // returned (SPEC: accepted reads drain before a failed task completes),
+    // so a late response can never reach the next command.
+    reg  rd_pending_r;
+    wire rd_accept  = spad_valid && !spad_write && spad_ready;
+    wire rd_drained = !rd_accept && (!rd_pending_r || spad_rsp_valid);
+
     // 主状态机。
     // 每个输出元素都经历：读 A word -> 读 B word -> dot4+累加 -> 最后一个 k 后写结果。
     // VDOT 输出 1 个元素；GEMV 输出 M 个元素；GEMM_TILE 输出 M*N 个元素。
@@ -312,6 +319,7 @@ module ai_int8_compute_core(
             acc_r            <= 64'sd0;
             output_word_r    <= 32'd0;
             read_protection_error_r <= 1'b0;
+            rd_pending_r     <= 1'b0;
             busy             <= 1'b0;
             done             <= 1'b0;
             error            <= 1'b0;
@@ -321,6 +329,10 @@ module ai_int8_compute_core(
             element_count    <= 32'd0;
         end else begin
             done <= 1'b0;
+            if (rd_accept)
+                rd_pending_r <= 1'b1;
+            else if (spad_rsp_valid)
+                rd_pending_r <= 1'b0;
 
             if (state_r==ST_IDLE && start)
                 cycle_count <= 32'd0;
@@ -480,7 +492,7 @@ module ai_int8_compute_core(
                         error_code <= ERR_NONE;
                         state_r    <= ST_IDLE;
                     end
-                    ST_ERROR: begin
+                    ST_ERROR: if (rd_drained) begin
                         // 错误完成也会拉 done，让上层能够写 STATUS/error/completion。
                         busy    <= 1'b0;
                         done    <= 1'b1;

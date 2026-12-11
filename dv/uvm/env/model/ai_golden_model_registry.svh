@@ -179,6 +179,156 @@ class ai_golden_model_registry extends uvm_object;
         return exp;
     endfunction
 
+    // KV_WRITE (0x43) append modes, legal geometry only (the RTL rejects the
+    // rest with ERR_CONFIG before any write; sequences force that code).
+    //   flags=8'h01 (SPEC): Matrix-B token append. Feature i is byte i%4 of the
+    //     Matrix-A word src0 + (i/4)*16; it replaces byte lane token%4 of the
+    //     Matrix-B word dst + head*span + ((i/4)*(cap/4) + token/4)*16 + (i%4)*4.
+    //   flags=8'h02 (RTL contract, research): QK-compatible append. Word g of
+    //     the token row (src0 + g*16) goes whole to word index
+    //     ((token/4)*(len/4) + g)*4 + token%4 after dst + head*span.
+    // span = src1_stride, cap = span/length, aux0 = {head, token}.
+    protected function automatic ai_expected_result predict_kv_append(
+        ref bit [7:0] mem[longint unsigned],
+        input bit [15:0] task_id,
+        input bit [31:0] src0, dst,
+        input bit [15:0] length,
+        input bit [7:0]  flags,
+        input bit [31:0] aux0, src1_stride
+    );
+        ai_expected_result exp = ai_expected_result::type_id::create("exp_kv_append");
+        ai_expected_mem_write_t wr;
+        bit [31:0] sw, dw, base, addr;
+        int unsigned i, cap, tok;
+        exp.task_id = task_id;
+        exp.expected_status = 4'd1;
+        tok = aux0[15:0];
+        cap = (length != 0) ? src1_stride / length : 0;
+        base = dst + aux0[31:16] * src1_stride;
+        if (length < 4 || length > 16 || length[1:0] != 0 || cap < 4 || cap > 16 ||
+            cap[1:0] != 0 || cap * length != src1_stride || tok >= cap) begin
+            exp.skip_reason = "KV_APPEND_ILLEGAL_GEOMETRY"; return exp;
+        end
+        if (flags == 8'h01) begin
+            for (i = 0; i < length; i++) begin
+                addr = base + (((i / 4) * (cap / 4) + tok / 4) << 4) + (i % 4) * 4;
+                if (!read_mem_word(mem, src0 + (i / 4) * 16, sw) ||
+                    !read_mem_word(mem, addr, dw)) begin
+                    exp.skip_reason = "MISSING_KV_APPEND_INPUT"; return exp;
+                end
+                dw[(tok % 4) * 8 +: 8] = sw[(i % 4) * 8 +: 8];
+                wr = '{addr: addr, data: dw, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = dw;
+            end
+        end else begin
+            for (i = 0; i < length / 4; i++) begin
+                addr = base + ((((tok / 4) * (length / 4) + i) << 2) + tok % 4) * 4;
+                if (!read_mem_word(mem, src0 + i * 16, sw)) begin
+                    exp.skip_reason = "MISSING_KV_APPEND_INPUT"; return exp;
+                end
+                wr = '{addr: addr, data: sw, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = sw;
+            end
+        end
+        exp.element_count = {16'd0, length};
+        exp.supported     = 1'b1;
+        return exp;
+    endfunction
+
+    // SFU INT8-output modes (SPEC 4 / Round 35): 0x36 REQUANT with flags[4]
+    // linear INT8 packing, flags[5] PACK_I8_TILE_A (needs flags[4], M,N
+    // nonzero multiples of 4, length = M*N) and flags[7] round-to-nearest;
+    // 0x35 with flags[7] = programmable LUT activation (256 signed INT8 at
+    // src1, code = sat8((x + 2^(shift-1)) >> shift), out = LUT[code+128]).
+    // Config errors predicted per SPEC/RTL: illegal pack/tile combinations,
+    // misaligned bases, and for flags[7] (stream path only) a destination
+    // that partly overlaps src0 (any overlap when packed) or overlaps the LUT.
+    protected function automatic ai_expected_result predict_sfu_byte_mode(
+        ref bit [7:0] mem[longint unsigned],
+        input bit [15:0] task_id,
+        input bit [7:0]  op,
+        input bit [31:0] src0, src1, dst,
+        input bit [15:0] length, m_size, n_size,
+        input bit [4:0]  shift,
+        input bit [7:0]  flags
+    );
+        ai_expected_result exp = ai_expected_result::type_id::create("exp_sfu_byte");
+        ai_expected_mem_write_t wr;
+        bit lut = (op == 8'h35) && flags[7];
+        bit rnd = flags[7];
+        bit pack = flags[4], tile = flags[5];
+        bit cfg;
+        bit [7:0] lut_tab[256];
+        bit [7:0] bytes[];
+        bit [31:0] w;
+        longint unsigned dst_bytes, d0, d1, s0, s1;
+        longint signed v;
+        int unsigned i, word, r, k;
+        exp.task_id = task_id;
+        exp.expected_status = 4'd1;
+        if (length == 0) begin exp.skip_reason = "ZERO_SFU_LEN"; return exp; end
+        dst_bytes = pack ? ((longint'(length) + 3) & ~64'd3) : 4 * longint'(length);
+        d0 = dst; d1 = d0 + dst_bytes; s0 = src0; s1 = s0 + 4 * longint'(length);
+        cfg = (src0[1:0] != 0) || (dst[1:0] != 0) ||
+              (tile && ((op != 8'h36 && !lut) || !pack || m_size == 0 || n_size == 0 ||
+                        m_size[1:0] != 0 || n_size[1:0] != 0 ||
+                        32'(m_size) * 32'(n_size) != 32'(length))) ||
+              (pack && !tile && op == 8'h35 && !flags[7]);
+        if (!cfg && rnd) begin
+            // flags[7] modes run only on the stream path
+            if (!((d0 == s0 && !pack) || d1 <= s0 || s1 <= d0)) cfg = 1'b1;
+            if (lut && (src1[1:0] != 0 ||
+                        !(d1 <= longint'(src1) || longint'(src1) + 256 <= d0))) cfg = 1'b1;
+        end
+        if (cfg) begin
+            exp.expected_error = 4'd1;
+            exp.element_count = 0;
+            exp.supported = 1'b1;
+            return exp;
+        end
+        if (lut) for (i = 0; i < 256; i++) begin
+            if (!mem.exists(longint'(src1) + i)) begin
+                exp.skip_reason = "MISSING_SFU_LUT"; return exp;
+            end
+            lut_tab[i] = mem[longint'(src1) + i];
+        end
+        bytes = new[length];
+        for (i = 0; i < length; i++) begin
+            if (!read_mem_word(mem, src0 + i*4, w)) begin
+                exp.skip_reason = "MISSING_SFU_REQUANT_INPUT"; return exp;
+            end
+            v = longint'($signed(w));
+            if (rnd && shift != 0) v = v + (64'sd1 <<< (shift - 1));
+            v = v >>> shift;
+            bytes[i] = (v > 127) ? 8'h7f : (v < -128) ? 8'h80 : v[7:0];
+            if (lut) bytes[i] = lut_tab[{~bytes[i][7], bytes[i][6:0]}];
+        end
+        if (!pack) begin
+            for (i = 0; i < length; i++) begin
+                wr = '{addr: dst + i*4, data: {{24{bytes[i][7]}}, bytes[i]}, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = wr.data;
+            end
+        end else begin
+            for (i = 0; i < length; i += 4) begin
+                w = 32'd0;
+                for (int j = 0; j < 4 && i + j < length; j++) w[j*8 +: 8] = bytes[i + j];
+                if (tile) begin
+                    r = i / n_size; k = i % n_size;
+                    word = (((r / 4) * (n_size / 4) + k / 4) * 4) + (r % 4);
+                end else word = i / 4;
+                wr = '{addr: dst + word * 4, data: w, strb: 4'hF};
+                exp.expected_writes.push_back(wr);
+                exp.completion_result = w;
+            end
+        end
+        exp.element_count = {16'd0, length};
+        exp.supported = 1'b1;
+        return exp;
+    endfunction
+
     // CNN 3x3 Linebuffer (0x16 Conv3x3, 0x17 DWConv3x3) full-tensor predictor:
     // Inputs: signed INT8 pixels in bits[7:0] of src0 + (r*width + c)*4,
     //         signed INT8 3x3 weights in bits[7:0] of src1 + idx*4 (idx=0..8).
@@ -393,8 +543,13 @@ class ai_golden_model_registry extends uvm_object;
         if (m_size == 0 || n_size == 0 || k_words == 0 || (m_size[1:0] != 0) || (n_size[1:0] != 0)) begin
             exp.skip_reason = "INVALID_MATRIX_DIMS"; return exp;
         end
-        if (flags[7]) begin
-            exp.skip_reason = "MATRIX_ACCUMULATE_MODE_DEFERRED"; return exp;
+        // SPEC GEMM accumulate epilogue: flags[7] on 0x30/0x31 stores
+        // C = sat32(C_old + R) with C_old read from the snapshot. It stays
+        // reserved on 0x52/0x53, and dst must be 16-byte aligned.
+        if (flags[7] && (fused_out || op == 8'h52 || dst[3:0] != 4'd0 ||
+                         (instances > 1 && d_bstride[3:0] != 4'd0))) begin
+            // the Matrix core rejects these at start (SPEC: ERR_CONFIG)
+            exp.expected_error = 4'd1; exp.element_count = 0; exp.supported = 1'b1; return exp;
         end
         if (fused_out) q_bytes = new[m_size * n_size];
 
@@ -436,25 +591,43 @@ class ai_golden_model_registry extends uvm_object;
                     if (fused_out) begin
                         q_bytes[r * n_size + c] = matrix_requant_i8($signed(res_w), req_shift);
                     end else begin
+                        // SPEC: the completion result word is R of the last
+                        // word, before the accumulate epilogue (F6).
+                        bit [31:0] r_w = res_w;
+                        if (flags[7]) begin
+                            bit [31:0] old_w;
+                            longint signed sum;
+                            if (!read_mem_word(mem, d_base + (r * n_size + c) * 4, old_w)) begin
+                                exp.skip_reason = "MISSING_MATRIX_ACCUMULATE_INPUT"; return exp;
+                            end
+                            sum = longint'($signed(old_w)) + longint'($signed(res_w));
+                            res_w = (sum > 64'sd2147483647) ? 32'h7fff_ffff :
+                                    (sum < -64'sd2147483648) ? 32'h8000_0000 : sum[31:0];
+                        end
                         wr = '{addr: d_base + (r * n_size + c) * 4, data: res_w, strb: 4'hF};
                         exp.expected_writes.push_back(wr);
-                        exp.completion_result = res_w;
+                        exp.completion_result = r_w;
                     end
                 end
             end
             if (fused_out) begin
                 if (fused_lin) begin
+                    // NPU v2 SPEC 3.2: one 128-bit line per output row at
+                    // dst + 16*r. N=16 fills the line with the row; N=4 puts
+                    // the row in the low word and zeroes the upper 96 bits.
                     for (r = 0; r < m_size; r++) begin
-                        for (cg = 0; cg < (n_size >> 2); cg++) begin
-                            bit [31:0] pw = {
-                                q_bytes[r * n_size + cg*4 + 3],
-                                q_bytes[r * n_size + cg*4 + 2],
-                                q_bytes[r * n_size + cg*4 + 1],
-                                q_bytes[r * n_size + cg*4 + 0]
-                            };
-                            wr = '{addr: d_base + r * n_size + cg * 4, data: pw, strb: 4'hF};
+                        for (cg = 0; cg < 4; cg++) begin
+                            bit [31:0] pw = 32'd0;
+                            if (cg < (n_size >> 2))
+                                pw = {
+                                    q_bytes[r * n_size + cg*4 + 3],
+                                    q_bytes[r * n_size + cg*4 + 2],
+                                    q_bytes[r * n_size + cg*4 + 1],
+                                    q_bytes[r * n_size + cg*4 + 0]
+                                };
+                            wr = '{addr: d_base + r * 16 + cg * 4, data: pw, strb: 4'hF};
                             exp.expected_writes.push_back(wr);
-                            exp.completion_result = {{24{pw[31]}}, pw[31:24]};
+                            if (cg < (n_size >> 2)) exp.completion_result = {{24{pw[31]}}, pw[31:24]};
                         end
                     end
                 end else begin
@@ -478,8 +651,9 @@ class ai_golden_model_registry extends uvm_object;
                 end
             end
         end
+        // linearized output counts the four words of every row line
         exp.element_count = fused_lin
-            ? (instances * ((32'(m_size) * 32'(n_size)) >> 2))
+            ? (instances * 32'(m_size) * 32'd4)
             : (instances * 32'(m_size) * 32'(n_size));
         exp.supported     = 1'b1;
         return exp;
@@ -504,6 +678,11 @@ class ai_golden_model_registry extends uvm_object;
         exp.task_id = task_id;
         if (m_size == 0 || n_size == 0 || k_elems == 0) begin
             exp.skip_reason = "INVALID_GEMV_KFOLD_DIMS"; return exp;
+        end
+        // SPEC 0x52 shape contract: 1<=M<=16, N<=16 or N=32,48,...,256; the
+        // Matrix core rejects other shapes at start with ERR_CONFIG
+        if (m_size > 16 || n_size > 256 || (n_size > 16 && n_size[3:0] != 4'd0)) begin
+            exp.expected_error = 4'd1; exp.element_count = 0; exp.supported = 1'b1; return exp;
         end
         for (r = 0; r < m_size; r++) begin
             for (c = 0; c < n_size; c++) begin
@@ -758,6 +937,8 @@ class ai_golden_model_registry extends uvm_object;
         if (!dispatch_hits.exists(fam)) dispatch_hits[fam] = 0;
         dispatch_hits[fam]++;
 
+        if (op == 8'h43 && (flags == 8'h01 || flags == 8'h02))
+            return predict_kv_append(mem, task_id, src0, dst, length, flags, aux0, src1_stride);
         case (op)
             8'h10, 8'h11, 8'h20, 8'h43, 8'h44, 8'h50, 8'h51: begin
                 return base_model.predict_full_tensor(
@@ -806,12 +987,15 @@ class ai_golden_model_registry extends uvm_object;
                     mem, task_id, src0, src1, dst, length, shift);
             end
             8'h35, 8'h37: begin
+                if (op == 8'h35 && (flags[7] || flags[4] || flags[5]))
+                    return predict_sfu_byte_mode(
+                        mem, task_id, op, src0, src1, dst, length, m_size, n_size, shift, flags);
                 return predict_sfu_activation(
                     mem, task_id, (op == 8'h37), src0, dst, length, flags);
             end
             8'h36: begin
-                return predict_sfu_requant(
-                    mem, task_id, src0, dst, length, shift, flags);
+                return predict_sfu_byte_mode(
+                    mem, task_id, op, src0, src1, dst, length, m_size, n_size, shift, flags);
             end
             default: begin
                 ai_expected_result exp = ai_expected_result::type_id::create("exp_unimpl");
