@@ -1,5 +1,42 @@
 # Project update log
 
+## V1.7.2 head gates on the V1.9 RTL — 2026-12-11
+
+Branch `nmaforge-v1.7.2-400mhz`, RTL `7bad77d1` (after the V1.9 timing commits
+`541a469c` and `7bad77d1`, which change only `ai_descriptor_validator`,
+`ai_tensor_sfu_stream` and `ai_tensor_sfu_core`). VCS and SpyGlass
+V-2023.12-SP1, pre-layout RTL. Commands as in the pre-merge gate table below.
+
+| Gate | Command | Result |
+|---|---|---|
+| Top smoke | `make ai_smoke` | `TEST PASS` |
+| Seeded top regression | `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345` | Pass |
+| Reference precheck | `make ai_precheck` | `TEST PASS` |
+| CNM/Matrix focused | `make ai_cnm_signoff` | Pass |
+| CNM-free build | `make ai_no_cnm_check` | `AI_NO_CNM_PASS` |
+| Top-level UVM coverage regression | `make -C dv/uvm/sim uvm_p2_dut_cov_regress` | `P2_DUT_ONLY_COV_REGRESS_PASS`; UVM error/fatal 0 (24 runs) |
+| Top-level X-propagation | `make -C dv/uvm/sim uvm_xprop` | `CRV_WORKLOAD_PASS`; UVM error/fatal 0 |
+| Stand-alone cluster UVM | `make -C dv/subsystem/compute_cluster/sim regress RUN_STAMP=head7bad` | `CCL_REGRESS_PASS runs=124 default_build=110 option_builds=14`; line/branch/FSM 94.7/93.8/92.4 %, covergroups 100 % |
+| SpyGlass lint | `dv/spyglass/run_spyglass_a8.sh lint` | 0 fatal / 0 error / 0 warning; baseline gate pass (with the `5f0f34c7` waiver) |
+| Real compute-cluster UVM | `make -C dv/uvm/sim uvm_compute_cluster_regress` | **Fail (existing)**: coverage 80 % |
+
+- SpyGlass lint on `7bad77d1` alone reported one new `W287b` in
+  `ai_tensor_sfu_core.v`: the shared `ai_tensor_sfu_math` output
+  `silu_q8_8_value` is unconnected because the core now computes SiLU from a
+  12-bit x with a 24-bit divider (Formality: 32/32 bits equivalent).
+  `5f0f34c7` waives that exact message, in the same form as the existing
+  stream-SiLU and core-normalization waivers.
+- The real compute-cluster UVM gap is unchanged (`matrix_banked_fault_cancel=0`,
+  `cplq_full=0`); all functional markers pass. The check was not relaxed.
+- Not rerun, because their source lists do not include the changed modules:
+  control UVM, DMA UVM, the FP suite, the ASIC SRAM-wrapper check, the Matrix
+  block regression and the Matrix FSM formal (results on `95118536` stand).
+- Timing evidence is now r14v19 on `7bad77d1`: DC 2.1 ns ssg −40C MVT
+  `-retime`, PrimeTime 2.5 ns, setup WNS ×1.1 +0.151 / +0.199 / +0.560 /
+  +0.625 / +0.605 ns (ssg −40C / ssg 125C / tt 25C / ffg −40C / ffg 125C), 0
+  violating endpoints; area 1,758,844 µm²; pre-layout, ideal clock, hold left
+  for CTS.
+
 ## V1.7.2 pre-merge gates — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz` at fe81f159 (400 MHz ASIC configuration,
