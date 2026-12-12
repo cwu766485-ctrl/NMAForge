@@ -39,16 +39,7 @@ grep -h "^TEST PASS" shadow.log; grep -h "^SPAD_ASIC_SHADOW_PASS" shadow.log
 
 # `real`: the testbench reads the storage through bank0..bank3, so a simulation
 # copy of the wrapper mirrors its writes into arrays of that name.
-python3 - "$asic" real_scratchpad.v <<'PY'
-import sys
-s = open(sys.argv[1]).read()
-m = "\n".join(f"    reg [31:0] bank{b} [0:WORDS_PER_BANK-1];\n    always @(posedge clk) if (g_bank[{b}].enable && g_bank[{b}].write)\n"
-              f"        bank{b}[g_bank[{b}].row] <= (bank{b}[g_bank[{b}].row] & ~g_bank[{b}].wmask) | (g_bank[{b}].wdata & g_bank[{b}].wmask);"
-              for b in range(4))
-m += "\n    reg bank0_parity [0:WORDS_PER_BANK-1];\n"
-i = s.rindex("endmodule")
-open(sys.argv[2], "w").write(s[:i] + m + s[i:])
-PY
+python3 "$repo/asic/syn/tb/mirror_scratchpad.py" "$asic" real_scratchpad.v
 sed "s#^.*/rtl/memory/ai_scratchpad.v#$out/real_scratchpad.v#" top.f > real.f
 python3 "$repo/sw/compiler/qdma_selftest.py" --out "$out/qdma" > qdma_gen.log 2>&1
 real() {  # name, SRAM sources and defines

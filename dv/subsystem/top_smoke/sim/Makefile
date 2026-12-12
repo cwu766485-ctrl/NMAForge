@@ -283,6 +283,19 @@ ai_smoke_saif: ai_smoke_vcd
 	vcd2saif -input $(VCD_FILE) -output $(SAIF_FILE) -instance $(SAIF_INSTANCE)
 	$(PYTHON) ../../../../asic/power/normalize_saif_root.py --input $(SAIF_FILE) --output $(SAIF_DC_FILE) --testbench tb_ai_accel_smoke --dut dut --top ai_accel_top
 
+# ASIC-configuration SAIF for PrimePower (ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0,
+# DMA_MAX_BURST_BEATS=32, ASIC scratchpad on the SRAM macro model, 400 MHz).
+# Needs asic/private/env.sh. Window in aclk cycles after reset release; empty
+# means the whole run. Output: asic/out/saif/<AI_ASIC_SAIF_RUN>/.
+AI_ASIC_SAIF_WORKLOAD ?= qdma
+AI_ASIC_SAIF_RUN ?= $(AI_ASIC_SAIF_WORKLOAD)_$(RUN_STAMP)
+AI_ASIC_SAIF_START ?=
+AI_ASIC_SAIF_STOP ?=
+.PHONY: ai_asic_saif
+ai_asic_saif:
+	ACLK_PERIOD_NS=2.5 NMA_SAIF_START=$(AI_ASIC_SAIF_START) NMA_SAIF_STOP=$(AI_ASIC_SAIF_STOP) \
+		../../../../asic/power/saif_sim.sh $(AI_ASIC_SAIF_WORKLOAD) $(AI_ASIC_SAIF_RUN)
+
 ai_transformer: ai_comp
 	./simv +ntb_random_seed=${SEED} +AI_RANDOM_CASES=0 +AI_SEED=$(AI_SEED) +ACLK_PERIOD_NS=$(ACLK_PERIOD_NS) -l ai_transformer.log
 

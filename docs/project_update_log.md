@@ -1,5 +1,34 @@
 # Project update log
 
+## V1.8 ASIC LEC, SAIF power and DC clock gating — 2026-12-11
+
+Branch `nmaforge-v1.8-asic-lec-power`; runs on RTL `7bad77d1` (V1.9). DC
+V-2023.12-SP1, PrimeTime/PrimePower V-2023.12-SP2, Formality V-2023.12-SP3, VCS
+V-2023.12-SP1. Pre-layout, ideal clock, zero wire load.
+
+| Run | Settings | Area (µm²) | Setup WNS ×1.1, worst | qdma power, TT25 |
+|---|---|---|---|---|
+| `r16_top_2p5ns_dc2p1_v19base` | DC 2.1 ns SSM40 MVT `-no_autoungroup -retime`; PT 2.5 ns, 5 corners | 1,758,844 | +0.151 ns (SSM40), 0 violations | 135.9 mW (clock network 122.4) |
+| `r15_top_2p5ns_dc2p1_v19cg` | the same + `NMA_CLOCK_GATING=1` (2,082 ICGs, 99.09 % of registers gated) | 1,710,852 | +0.151 ns (SSM40), 0 violations | 24.9 mW (clock network 10.2) |
+
+- Commands: `NMA_CLOCK_GATING={1,0} NMA_COMPILE_OPTS="-no_autoungroup -retime"
+  NMA_DC_CORNER=SSM40 NMA_VT=MVT` with `NMA_PERIOD_NS=2.1 asic/run.sh compile`,
+  then `NMA_PERIOD_NS=2.5 asic/run.sh sta` (and `NMA_PT_DERATE=1.1`); SAIF
+  `asic/power/saif_sim.sh qdma`; `asic/run.sh power` with that SAIF.
+- r16 reproduces r14v19 exactly (same area and STA): the new SVF hier_map and
+  `saif_map` do not change the netlist.
+- Power: the same qdma SAIF (whole run, 79,749 cycles), registers annotated
+  84 %, all nets 14–16 %. This is below the acceptance (98 % / 90 %), so the
+  numbers compare r15 with r16; they are not a power figure. qdma is mostly DMA
+  and control (matrix idle), which favours clock gating. No clock-tree power.
+- LEC: **not passed**. Formality stops in SVF guide processing (r15 at 98 %
+  after 2 h 13 min with 15 GB and swap, stopped; r16 at 72 %, interrupted by a
+  WSL restart). Next: per-module LEC.
+- Fixes found by these runs: `set_verification_top` right after `elaborate`
+  (before `rename_design`); the ICG style needs `-control_point before`
+  (the library ICGs are `*_precontrol`); the SAIF needs
+  `$set_gate_level_monitoring("rtl_on", "mda")` and VCS `+memcbk`.
+
 ## Compute cluster FSM-arc closure, CCL-BUG-F8/F9 — 2026-12-09
 
 Branch `nmaforge-v1.7.2-400mhz`. New TP34 `ccl_fsm_close_test` and TP32

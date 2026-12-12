@@ -4,8 +4,9 @@ Design Compiler and PrimeTime flow for `ai_accel_top` or any block of it.
 
 | Path | Content |
 |---|---|
-| `run.sh` | Entry point: `libs`, `elab`, `compile`, `sta` |
-| `syn/scripts/dc.tcl` | DC flow |
+| `run.sh` | Entry point: `libs`, `elab`, `compile`, `sta`, `lec`, `power` |
+| `syn/scripts/dc.tcl` | DC flow (writes SVF and, for PrimePower, a SAIF name map) |
+| `syn/scripts/rtl_list.tcl` | ASIC source list, shared by DC, Formality and the ASIC simulation |
 | `syn/scripts/sram_lib2db.tcl` | Converts the SRAM Liberty views to `.db` |
 | `syn/sdc/ai_accel_top.sdc` | Constraints, shared by DC and PrimeTime |
 | `syn/rtl/ai_scratchpad_asic.v` | Scratchpad on single-port 4096x32 SRAMs; replaces `rtl/memory/ai_scratchpad.v` in this flow only |
@@ -14,9 +15,10 @@ Design Compiler and PrimeTime flow for `ai_accel_top` or any block of it.
 | `syn/tb/run_spad_checks.sh` | Checks the ASIC scratchpad against the product RTL |
 | `sta/pt.tcl` | PrimeTime flow, one corner per run |
 | `sta/summarize.py` | Summarizes run directories as Markdown |
-| `power/` | SAIF power scripts and an experimental UPF, not part of the product flow |
-| `lec/`, `dft/` | Placeholders; no LEC or DFT runs yet |
-| `legacy/` | Earlier block-level DC scripts (Round 5 compute cluster, Round 7 Matrix) |
+| `lec/fm.tcl` | Formality, RTL against the netlist with SVF; see [lec/README.md](lec/README.md) |
+| `power/` | ASIC-configuration SAIF simulation, PrimePower script, LEC/power summary, experimental UPF; see [power/README.md](power/README.md) |
+| `dft/` | Placeholder; no DFT runs yet |
+| `legacy/` | Earlier block-level DC scripts (Round 5 compute cluster, Round 7 Matrix) and the old SAIF power script |
 | `out/`, `private/` | Run results and private library bindings; ignored by Git |
 
 ## Configuration
