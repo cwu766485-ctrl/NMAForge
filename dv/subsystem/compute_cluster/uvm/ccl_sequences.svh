@@ -36,11 +36,13 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
     // small signed INT8 lanes keep accumulations far from saturation
     function void fill_int8(bit [31:0] addr, int unsigned bytes, int lo = -8, int hi = 7);
         for (int unsigned i = 0; i < bytes; i++)
-            ccl_mem_pkg::mem[addr + i] = 8'($urandom_range(hi - lo, 0) + lo);
+            ccl_mem_pkg::write_intended_byte(addr + i, 8'($urandom_range(hi - lo, 0) + lo));
+        ccl_mem_pkg::register_preload_region(addr, bytes, 1'b0);
     endfunction
     function void fill_word(bit [31:0] addr, int unsigned words, int lo = -64, int hi = 63);
         for (int unsigned i = 0; i < words; i++)
-            ccl_mem_pkg::write_word(addr + 4*i, 32'($signed($urandom_range(hi - lo, 0) + lo)));
+            ccl_mem_pkg::write_intended_word(addr + 4*i, 32'($signed($urandom_range(hi - lo, 0) + lo)));
+        ccl_mem_pkg::register_preload_region(addr, 4*words, 1'b0);
     endfunction
     // two halves per word; normal values in [0.5, 2) with random sign
     function void fill_half(bit [31:0] addr, int unsigned words, bit fp16);
@@ -48,11 +50,13 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
             bit [15:0] h[2];
             foreach (h[j]) h[j] = fp16 ? {1'($urandom), 5'($urandom_range(15, 14)), 10'($urandom)} :
                                          {1'($urandom), 8'($urandom_range(127, 126)), 7'($urandom)};
-            ccl_mem_pkg::write_word(addr + 4*i, {h[1], h[0]});
+            ccl_mem_pkg::write_intended_word(addr + 4*i, {h[1], h[0]});
         end
+        ccl_mem_pkg::register_preload_region(addr, 4*words, 1'b0);
     endfunction
     function void clear_dst(bit [31:0] addr, int unsigned bytes);
-        for (int unsigned i = 0; i < bytes; i++) ccl_mem_pkg::mem[addr + i] = 8'hcd;
+        for (int unsigned i = 0; i < bytes; i++) ccl_mem_pkg::write_intended_byte(addr + i, 8'hcd);
+        ccl_mem_pkg::register_preload_region(addr, bytes, 1'b1);
     endfunction
 
     task launch(ccl_launch_item it);
@@ -71,7 +75,14 @@ class ccl_base_seq extends uvm_sequence #(ccl_launch_item);
                               (it.reset_after != 0) ? F_RESET : launch_fault_pending;
             launch_fault_pending = F_NONE;
         end
+        ccl_mem_pkg::preload_spad_image();
         start_item(it);
+        it.intent_id = ccl_stimulus_pkg::next_id();
+        ccl_stimulus_pkg::publish_intent(
+            it.intent_id, it.expect_accept, it.op, it.src0, it.src1, it.dst,
+            it.length, it.m, it.n, it.k, it.shift, it.activation, it.bias_base,
+            it.bias_enable, it.flags, it.aux0, it.src0_stride, it.src1_stride,
+            it.dst_stride, it.instance_count, it.watchdog);
         finish_item(it);
     endtask
 
@@ -1013,9 +1024,11 @@ class ccl_fp_special_seq extends ccl_mixed_seq;
         it.length = len; it.k = len; it.m = 1; it.n = 1;
         wait_engine_idle(e);
         for (int unsigned i = 0; i < (len + 1) / 2; i++) begin
-            ccl_mem_pkg::write_word(it.src0 + 4*i, {special_half(fp16), special_half(fp16)});
-            ccl_mem_pkg::write_word(it.src1 + 4*i, {special_half(fp16), special_half(fp16)});
+            ccl_mem_pkg::write_intended_word(it.src0 + 4*i, {special_half(fp16), special_half(fp16)});
+            ccl_mem_pkg::write_intended_word(it.src1 + 4*i, {special_half(fp16), special_half(fp16)});
         end
+        ccl_mem_pkg::register_preload_region(it.src0, 4*((len + 1) / 2), 1'b0);
+        ccl_mem_pkg::register_preload_region(it.src1, 4*((len + 1) / 2), 1'b0);
         clear_dst(it.dst, 64);
         if (specials_only) fault_next = F_NONE;
         finish_launch(it, e);
@@ -1073,10 +1086,11 @@ class ccl_sfu_wd_sweep_seq extends ccl_base_seq;
     task save_window();
         saved.delete();
         for (longint unsigned a = 32'h40000; a < 32'h4c000; a++)
-            if (ccl_mem_pkg::mem.exists(a)) saved[a] = ccl_mem_pkg::mem[a];
+            if (ccl_mem_pkg::intended_mem.exists(a)) saved[a] = ccl_mem_pkg::intended_mem[a];
     endtask
     task restore_window();
-        foreach (saved[a]) ccl_mem_pkg::mem[a] = saved[a];
+        foreach (saved[a]) ccl_mem_pkg::write_intended_byte(a, saved[a]);
+        ccl_mem_pkg::register_preload_region(32'h40000, 32'hc000, 1'b0);
     endtask
 
     task sweep(bit [7:0] op, int unsigned len, bit beta, int unsigned aux);
@@ -1230,7 +1244,7 @@ class ccl_boundary2_seq extends ccl_base_seq;
         fill_half(it.src0, (len + 1) / 2, fp16); fill_half(it.src1, (len + 1) / 2, fp16);
         for (int s = 0; s < 2; s++) begin
             bit [31:0] a = (s ? it.src1 : it.src0) + 4 * (len / 2);
-            ccl_mem_pkg::write_word(a, {nan, ccl_mem_pkg::read_word(a) & 32'h0000_ffff});
+            ccl_mem_pkg::write_intended_word(a, {nan, ccl_mem_pkg::read_intended_word(a) & 32'h0000_ffff});
         end
         clear_dst(it.dst, 64);
         it.length = len; it.k = len; it.m = 1; it.n = 1;
@@ -1511,6 +1525,79 @@ class ccl_err_sweep_seq extends ccl_same_done_seq;
     endtask
 endclass
 
+// TP35: SPEC 4.2.2 priority between an injected SPAD fault and abort or the
+// watchdog, per engine. Every launch is replayed with the same operands and
+// fault (deterministic per engine/fault), first alone to find the edge D at
+// which the engine sees the fault, then with core_abort and with a watchdog
+// limit swept across D. The tb priority monitor checks the completion code
+// against the frozen table whenever two classes meet in the first event
+// cycle, and the SPEC first-sampled-error rule for Mixed FP across cycles;
+// the scoreboard accepts the injected code, ERR_ABORT, or (watchdog sweep)
+// ERR_WATCHDOG and still checks late writes and the result prefix.
+class ccl_prio2_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_prio2_seq)
+    int unsigned base_seed;
+    int unsigned span_lo = 8, span_hi = 4;
+    function new(string name = "ccl_prio2_seq"); super.new(name); endfunction
+
+    // kind 0: read protection (first read), 1: parity on the first read
+    // lane, 2: parity after 5 good lanes, 3: write protection (first write)
+    task fault_run(int e, int kind);
+        wait_engine_idle(e);
+        process::self().srandom(base_seed + 64 * e + 8 * kind);
+        case (kind)
+            0, 3: begin
+                ccl_mem_pkg::eprot_lo[e] = win(e, (kind == 0) ? 0 : 3);
+                ccl_mem_pkg::eprot_hi[e] = ccl_mem_pkg::eprot_lo[e] + 32'h4000;
+                ccl_mem_pkg::eprot_en[e] = 1'b1;
+                expect_error[e] = fault_code(e, 1'b0);
+                launch_fault_pending = (kind == 0) ? F_PROT_RD : F_PROT_WR;
+            end
+            default: begin
+                ccl_mem_pkg::eparity_skip[e] = (kind == 1) ? 0 : 5;
+                ccl_mem_pkg::eparity_arm[e] = 1'b1;
+                expect_error[e] = fault_code(e, 1'b1);
+                launch_fault_pending = F_PARITY;
+            end
+        endcase
+        run_engine_fixed(e);
+        wait_engine_idle(e);
+    endtask
+
+    task sweep(int e, int kind);
+        longint unsigned d;
+        int lo;
+        fault_run(e, kind);
+        d = last_fault_delta[e];
+        `uvm_info("CCL_PRIO2", $sformatf("engine %0d fault kind %0d: fault seen %0d edges after launch, done after %0d",
+            e, kind, d, last_done_delta[e]), UVM_LOW)
+        if (d == 0) begin
+            `uvm_warning("CCL_PRIO2", $sformatf("engine %0d fault kind %0d never reached the engine; sweep skipped", e, kind))
+            return;
+        end
+        lo = (int'(d) > span_lo) ? int'(d) - span_lo : 1;
+        for (int a = lo; a <= int'(d) + span_hi; a++) begin
+            abort_after_next = a;
+            fault_run(e, kind);
+        end
+        for (int w = lo; w <= int'(d) + span_hi; w++) begin
+            watchdog_next = w;
+            expect_alt[e] = ERR_WATCHDOG;
+            fault_run(e, kind);
+            watchdog_next = 0;
+        end
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        base_seed = $urandom;
+        for (int e = 0; e < 7; e++) begin
+            if (e == 2 && !CNM_PRESENT) continue;
+            for (int kind = 0; kind < 4; kind++) sweep(e, kind);
+        end
+    endtask
+endclass
+
 // TP33: functional coverage closure, from the cov7 holes.
 // - Macro opcodes 0x40..0x42 reaching the cluster: ai_accel_opcode_decode
 //   marks them valid but selects no engine, so they start the scalar engine
@@ -1671,5 +1758,219 @@ class ccl_fsm_close_seq extends ccl_mixed_seq;
             endcase
         end
         wait_all_idle();
+    endtask
+endclass
+
+// TP36: data and shape edges the random mix does not reach.
+//  - Matrix GEMM with a bias next to +/-(2^31-1): the 32-bit result
+//    saturates in the post-process step.
+//  - Mixed FP accumulator: BF16 products near 2^127 overflow the FP32 sum
+//    to +/-Inf; x*y + x*(-y) cancels exactly to +0; a large term cancelled
+//    by its negation leaves a small one.
+//  - SFU legacy REQUANT_I8 with PACK_I8 + PACK_I8_TILE_A (flags 0x30) and a
+//    destination one word below the source (legacy path, tile write order).
+//  - 0x53 linearized INT8 output (aux0[7]) for N=4 (M<=64) and N=16.
+//  - 0x53 elastic tile forwarding: a 16x16 capture (aux0[5]) consumed by the
+//    next 0x53 (aux0[6], src0 = the captured dst, K=4 words); also a consume
+//    request whose src0 misses the tag. Forwarding must not change results.
+class ccl_edge_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_edge_seq)
+    function new(string name = "ccl_edge_seq"); super.new(name); endfunction
+
+    // acc=1: GEMM accumulate (flags[7]) onto old C values next to the same
+    // extreme, so C_old + R saturates in the epilogue adder
+    task matrix_bias_sat(bit neg, bit [4:0] shift, bit [1:0] act, bit acc = 1'b0);
+        ccl_launch_item it = new_item(8'h30, 3);
+        wait_engine_idle(3);
+        it.m = 16; it.n = 32; it.k = 16; it.length = 16; it.bias_enable = 1'b1;
+        it.shift = shift; it.activation = act; it.flags = {acc, 7'd0};
+        fill_int8(it.src0, 16 * 16 * 4, -128, 127); fill_int8(it.src1, 32 * 16 * 4, -128, 127);
+        for (int c = 0; c < 32; c++)
+            ccl_mem_pkg::write_intended_word(it.bias_base + 4 * c,
+                neg ? 32'h8000_0000 + $urandom_range(300000, 0) : 32'h7fff_ffff - $urandom_range(300000, 0));
+        ccl_mem_pkg::register_preload_region(it.bias_base, 4 * 32, 1'b0);
+        if (acc) begin
+            for (int w = 0; w < 16 * 32; w++)
+                ccl_mem_pkg::write_intended_word(it.dst + 4 * w,
+                    neg ? 32'h8000_0000 + $urandom_range(300000, 0) : 32'h7fff_ffff - $urandom_range(300000, 0));
+            ccl_mem_pkg::register_preload_region(it.dst, 4 * 16 * 32, 1'b1);
+        end
+        else clear_dst(it.dst, 4 * 16 * 32);
+        finish_launch(it, 3);
+    endtask
+
+    task fp_edge(bit fp16, int kind);
+        ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, 1);
+        bit [15:0] a[$], b[$];
+        bit [15:0] one = fp16 ? 16'h3c00 : 16'h3f80;
+        bit [15:0] big = 16'h7f00;                 // BF16 2^127
+        bit [15:0] x = fp16 ? {1'($urandom), 5'($urandom_range(20, 10)), 10'($urandom)} :
+                              {1'($urandom), 8'($urandom_range(140, 110)), 7'($urandom)};
+        bit [15:0] y = fp16 ? {1'b0, 5'($urandom_range(20, 10)), 10'($urandom)} :
+                              {1'b0, 8'($urandom_range(140, 110)), 7'($urandom)};
+        wait_engine_idle(1);
+        case (kind)
+            0: begin a = '{big, big}; b = '{one, one}; end                         // +Inf
+            1: begin a = '{big ^ 16'h8000, big}; b = '{one, one ^ 16'h8000}; end   // -Inf
+            2: begin a = '{big, big, x}; b = '{one, one, y}; end                   // Inf + finite
+            3: begin a = '{x, x}; b = '{y, y ^ 16'h8000}; end                      // exact +0
+            4: begin a = '{big, big ^ 16'h8000, x}; b = '{one, one, y}; end        // cancel, small left
+            // 2^127 - 2^103 has 24 one bits; adding 2^127 ties to even and the
+            // rounding carry overflows to +Inf (ai_fp32_add rounding-carry path)
+            5: begin a = '{big, 16'h7300, big}; b = '{one, one ^ 16'h8000, one}; end
+            // 1.5*2^-128 - 2^-128: the sum lands below 2^-126 (FP32 subnormal)
+            7: begin a = '{16'h1f80, 16'h1f80}; b = '{16'h1fc0, 16'h9f80}; end
+            // 1 - 2^-24 + 1 rounds up to exactly 2.0 (rounding carry, finite)
+            default: begin a = '{one, 16'h3380, one}; b = '{one, one ^ 16'h8000, one}; end
+        endcase
+        if (fp16 && kind != 3) begin a = '{x, x}; b = '{y, y ^ 16'h8000}; end
+        it.length = a.size(); it.k = a.size(); it.m = 1; it.n = 1;
+        for (int i = 0; i < (a.size() + 1) / 2; i++) begin
+            bit [15:0] a1 = (2*i + 1 < a.size()) ? a[2*i + 1] : 16'h0000;
+            bit [15:0] b1 = (2*i + 1 < b.size()) ? b[2*i + 1] : 16'h0000;
+            ccl_mem_pkg::write_intended_word(it.src0 + 4*i, {a1, a[2*i]});
+            ccl_mem_pkg::write_intended_word(it.src1 + 4*i, {b1, b[2*i]});
+        end
+        ccl_mem_pkg::register_preload_region(it.src0, 4 * ((a.size() + 1) / 2), 1'b0);
+        ccl_mem_pkg::register_preload_region(it.src1, 4 * ((a.size() + 1) / 2), 1'b0);
+        clear_dst(it.dst, 64);
+        finish_launch(it, 1);
+    endtask
+
+    task requant_tile_legacy(bit [15:0] m, bit [15:0] n);
+        ccl_launch_item it = new_item(8'h36, 4);
+        wait_engine_idle(4);
+        it.m = m; it.n = n; it.length = m * n; it.k = m * n; it.flags = 8'h30;
+        it.shift = 5'($urandom_range(8, 0)); it.activation = 0;
+        it.src0 = it.src0 + 32'h100;
+        it.dst = it.src0 - 4;
+        fill_word(it.src0 - 4, m * n + 1, -40000, 40000);
+        finish_launch(it, 4);
+    endtask
+
+    task matrix_lin(bit [15:0] m, bit [15:0] n, bit [15:0] k);
+        ccl_launch_item it = new_item(8'h53, 3);
+        wait_engine_idle(3);
+        it.m = m; it.n = n; it.k = k; it.length = k;
+        it.aux0 = 32'h80 | 32'($urandom_range(10, 0));
+        fill_int8(it.src0, 4 * m * k, -128, 127); fill_int8(it.src1, 4 * n * k, -128, 127);
+        clear_dst(it.dst, m * n);
+        finish_launch(it, 3);
+    endtask
+
+    // capture a 16x16 tile at dst, then consume it (hit) or read another
+    // src0 (miss) on the next 0x53
+    task tile_forward(bit hit, bit [15:0] k1, bit [15:0] n2);
+        ccl_launch_item c = new_item(8'h53, 3), u;
+        wait_engine_idle(3);
+        c.m = 16; c.n = 16; c.k = k1; c.length = k1;
+        c.aux0 = 32'h20 | 32'($urandom_range(10, 0));
+        fill_int8(c.src0, 4 * 16 * k1, -128, 127); fill_int8(c.src1, 4 * 16 * k1, -128, 127);
+        clear_dst(c.dst, 256);
+        finish_launch(c, 3);
+        wait_engine_idle(3);
+        u = new_item(8'h53, 3);
+        u.m = 16; u.n = n2; u.k = 4; u.length = 4;
+        u.src0 = hit ? c.dst : c.dst + 32'h400;
+        if (!hit) fill_int8(u.src0, 256, -128, 127);
+        u.src1 = win(3, 1) + 32'h2000; u.dst = win(3, 3) + 32'h2000;
+        u.aux0 = 32'h40 | 32'($urandom_range(10, 0));
+        fill_int8(u.src1, 4 * n2 * 4, -128, 127);
+        clear_dst(u.dst, 16 * n2);
+        finish_launch(u, 3);
+        wait_engine_idle(3);
+    endtask
+
+    task body();
+        concurrent = 1'b0;
+        for (int i = 0; i < 2; i++) begin
+            matrix_bias_sat(1'b0, 0, 0); matrix_bias_sat(1'b1, 0, 0);
+            matrix_bias_sat(1'b0, 5'($urandom_range(3, 1)), 0);
+            matrix_bias_sat(1'b1, 0, 2'd1);
+            matrix_bias_sat(1'b0, 0, 0, 1'b1); matrix_bias_sat(1'b1, 0, 0, 1'b1);
+        end
+        for (int kind = 0; kind < 8; kind++) begin fp_edge(1'b0, kind); fp_edge(1'b0, kind); end
+        repeat (3) fp_edge(1'b1, 3);
+        requant_tile_legacy(4, 4); requant_tile_legacy(4, 8); requant_tile_legacy(8, 4);
+        requant_tile_legacy(8, 12); requant_tile_legacy(16, 16);
+        matrix_lin(4, 4, 1); matrix_lin(64, 4, 2); matrix_lin(16, 16, 4); matrix_lin(32, 16, 3);
+        matrix_lin(128, 16, 1);
+        tile_forward(1'b1, 4, 16); tile_forward(1'b1, 2, 32); tile_forward(1'b0, 4, 16);
+        tile_forward(1'b1, 1, 16);
+        wait_all_idle();
+    endtask
+endclass
+
+// NMAForge CCL UVM v1.8.1 P1 directed edge cases:
+//   1. Abort + Launch on the exact same clock edge (abort_same_edge=1)
+//   2. Protection/Parity + Watchdog on the same cycle
+//   3. FP32 Subnormal rounding carry boundary (FP16/BF16 subnormal operands)
+class ccl_v181_edge_seq extends ccl_base_seq;
+    `uvm_object_utils(ccl_v181_edge_seq)
+    function new(string name = "ccl_v181_edge_seq"); super.new(name); endfunction
+
+    task abort_same_edge_case(bit [7:0] op, int e);
+        ccl_launch_item it = new_item(op, e);
+        wait_engine_idle(e);
+        fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
+        it.length = 16; it.k = 16; it.m = 16; it.n = 16;
+        it.abort_same_edge = 1'b1;
+        launch(it);
+        wait_engine_idle(e);
+    endtask
+
+    task fault_plus_watchdog_case(int e, bit parity);
+        ccl_launch_item it;
+        bit [7:0] op = (e == 0) ? 8'h10 : (e == 1) ? 8'h51 : (e == 3) ? 8'h30 : 8'h40;
+        if (e == 4) op = 8'h32;
+        it = new_item(op, e);
+        wait_engine_idle(e);
+        fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
+        it.length = 16; it.k = 16; it.m = 16; it.n = 16;
+        if (parity) begin
+            ccl_mem_pkg::eparity_arm[e] = 1'b1;
+            ccl_mem_pkg::eparity_skip[e] = 0;
+        end else begin
+            ccl_mem_pkg::eprot_lo[e] = win(e, 0);
+            ccl_mem_pkg::eprot_hi[e] = win(e, 0) + 32'h100;
+            ccl_mem_pkg::eprot_en[e] = 1'b1;
+        end
+        expect_error[e] = fault_code(e, parity);
+        expect_alt[e] = ERR_WATCHDOG;
+        watchdog_next = 32'd2;
+        launch(it);
+        watchdog_next = 0;
+        wait_engine_idle(e);
+    endtask
+
+    task fp_subnormal_boundary(bit fp16);
+        ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, 1);
+        bit [15:0] a[4], b[4];
+        wait_engine_idle(1);
+        a = fp16 ? '{16'h0001, 16'h03ff, 16'h8001, 16'h0400} :
+                   '{16'h0001, 16'h007f, 16'h8001, 16'h0080};
+        b = fp16 ? '{16'h3c00, 16'h3c00, 16'h3c00, 16'h3c00} :
+                   '{16'h3f80, 16'h3f80, 16'h3f80, 16'h3f80};
+        it.length = 4; it.k = 4; it.m = 1; it.n = 1;
+        for (int i = 0; i < 2; i++) begin
+            ccl_mem_pkg::write_intended_word(it.src0 + 4*i, {a[2*i+1], a[2*i]});
+            ccl_mem_pkg::write_intended_word(it.src1 + 4*i, {b[2*i+1], b[2*i]});
+        end
+        ccl_mem_pkg::register_preload_region(it.src0, 8, 1'b0);
+        ccl_mem_pkg::register_preload_region(it.src1, 8, 1'b0);
+        clear_dst(it.dst, 64);
+        launch(it);
+        wait_engine_idle(1);
+    endtask
+
+    task body();
+        abort_same_edge_case(8'h10, 0);
+        abort_same_edge_case(8'h30, 3);
+        abort_same_edge_case(8'h32, 4);
+        fault_plus_watchdog_case(0, 1'b0);
+        fault_plus_watchdog_case(1, 1'b1);
+        fault_plus_watchdog_case(3, 1'b0);
+        fp_subnormal_boundary(1'b1);
+        fp_subnormal_boundary(1'b0);
     endtask
 endclass

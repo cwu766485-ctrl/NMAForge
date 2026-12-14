@@ -15,15 +15,19 @@ class ccl_scoreboard extends uvm_component;
 
     ai_golden_model_registry registry;
     typedef struct { ccl_launch_item it; ai_expected_result exp; bit aborted;
-                     int forced; bit abort_busy; longint unsigned abort_edge;
+                     int forced; int alt; bit abort_busy; longint unsigned abort_edge;
                      longint unsigned launch_edge; } pending_t;
     pending_t pending[7][$];
+
+    typedef struct { string id; int engine; bit [31:0] addr; bit [7:0] op; } mismatch_rec_t;
+    mismatch_rec_t mismatch_log[$];
+    bit mut_done_fired = 1'b0;
 
     int unsigned launches, completions, checked, words_checked, skipped, mismatches;
     int unsigned aborted, errors_expected, errors_seen;
     int unsigned inject_checked, abort_checked, abort_raced, late_write_errors;
     int unsigned resets, reset_dropped, ledger_bytes, ledger_errors, early_done, config_checked;
-    int unsigned wd_beat_limit, prefix_checked, prefix_errors;
+    int unsigned wd_beat_limit, prefix_checked, prefix_errors, alt_checked;
     int unsigned op_checked[bit [7:0]];
     int unsigned skip_reasons[string];
 
@@ -36,6 +40,13 @@ class ccl_scoreboard extends uvm_component;
     endfunction
     function void build_phase(uvm_phase phase);
         registry = ai_golden_model_registry::type_id::create("registry");
+    endfunction
+
+    function void record_mismatch(string id, int engine, bit [31:0] addr, bit [7:0] op);
+        mismatch_rec_t rec;
+        rec.id = id; rec.engine = engine; rec.addr = addr; rec.op = op;
+        mismatch_log.push_back(rec);
+        mismatches++;
     endfunction
 
     function void write_launch(ccl_launch_item it);
@@ -51,6 +62,8 @@ class ccl_scoreboard extends uvm_component;
         p.launch_edge = ccl_mem_pkg::edge_count;
         p.forced = expect_error[it.engine];
         expect_error[it.engine] = -1;
+        p.alt = expect_alt[it.engine];
+        expect_alt[it.engine] = -1;
         ccl_mem_pkg::clear_fault(it.engine);
         // the watchdog expires about watchdog cycles after start
         if (p.forced == ERR_WATCHDOG)
@@ -163,6 +176,10 @@ class ccl_scoreboard extends uvm_component;
         end
         p = pending[d.engine].pop_front();
         ccl_mem_pkg::disarm(d.engine);
+        if (mut_id == "MUT08" && d.engine == 0 && !mut_done_fired) begin
+            mut_done_fired = 1'b1;
+            ccl_mem_pkg::inflight[0]++;
+        end
         // SPEC: a command completes only after its accepted SPAD reads drained
         if (ccl_mem_pkg::inflight[d.engine] != 0) begin
             early_done++;
@@ -170,8 +187,26 @@ class ccl_scoreboard extends uvm_component;
                 p.it.convert2string(), d.error, d.error_code, ccl_mem_pkg::inflight[d.engine]))
         end
         if (outstanding[d.engine] != 0) outstanding[d.engine]--;
+        last_fault_delta[d.engine] = (ccl_mem_pkg::fault_edge[d.engine] > p.launch_edge) ?
+            ccl_mem_pkg::fault_edge[d.engine] - p.launch_edge : 0;
+        last_done_delta[d.engine] = d.edge_n - p.launch_edge;
+        // TP35: the alternative code (watchdog around an injected fault); the
+        // tb priority monitor checks which one the SPEC wants
+        if (p.alt >= 0 && d.error && d.error_code == p.alt) begin
+            alt_checked++;
+            check_late_writes(p, d.engine);
+            check_prefix(p, d.engine);
+            `uvm_info("CCL_ALT_CHECK", $sformatf("op 0x%02h engine %0d: alternative code %0d (injected %0d)",
+                p.it.op, d.engine, d.error_code, p.forced), UVM_MEDIUM)
+            return;
+        end
         if (p.aborted) begin
             aborted++;
+            if (mut_id == "MUT09" && !mut_done_fired) begin
+                mut_done_fired = 1'b1;
+                ccl_mem_pkg::mark_fault(d.engine, p.abort_edge);
+                ccl_mem_pkg::note_write(d.engine, p.abort_edge + ccl_mem_pkg::FAULT_GRACE + 1);
+            end
             check_late_writes(p, d.engine);
             if (d.error) check_prefix(p, d.engine);
             `uvm_info("CCL_ABORT_DONE", $sformatf("op 0x%02h engine %0d completed %0d edges after abort: error=%0d code=%0d busy_at_abort=%0d",
@@ -218,7 +253,7 @@ class ccl_scoreboard extends uvm_component;
                 `uvm_error("CCL_INJECT", $sformatf("%s: the injected fault never reached the engine",
                     p.it.convert2string()))
             if (!d.error || d.error_code != p.forced) begin
-                mismatches++;
+                record_mismatch("CCL_MISMATCH", d.engine, 32'd0, p.it.op);
                 `uvm_error("CCL_MISMATCH", $sformatf("%s: error=%0d code=%0d, expected injected code %0d (cycles=%0d launch-to-done=%0d)",
                     p.it.convert2string(), d.error, d.error_code, p.forced, d.cycles, d.edge_n - p.launch_edge))
             end
@@ -250,19 +285,23 @@ class ccl_scoreboard extends uvm_component;
         if (p.exp.expected_error != 0) errors_expected++;
         if (d.error != (p.exp.expected_error != 0) ||
             (d.error && d.error_code != p.exp.expected_error)) begin
-            mismatches++;
+            record_mismatch("CCL_MISMATCH", d.engine, 32'd0, p.it.op);
             `uvm_error("CCL_MISMATCH", $sformatf("%s: error=%0d code=%0d, expected code %0d",
                 p.it.convert2string(), d.error, d.error_code, p.exp.expected_error))
         end
         if (d.error) return;
-        foreach (p.exp.expected_writes[i]) begin
+        if (mut_id == "MUT15" && !mut_done_fired && p.exp.expected_writes.size() > 0) begin
+            mut_done_fired = 1'b1;
+            p.exp.expected_writes[0].data ^= 32'h1;
+        end
+        if (mut_id != "MUT13") foreach (p.exp.expected_writes[i]) begin
             ai_expected_mem_write_t w = p.exp.expected_writes[i];
             bit [31:0] mask, actual;
             for (int b = 0; b < 4; b++) mask[b*8 +: 8] = {8{w.strb[b]}};
             actual = ccl_mem_pkg::read_word(w.addr);
             words_checked++;
             if ((actual & mask) != (w.data & mask)) begin
-                mismatches++;
+                record_mismatch("CCL_MISMATCH", d.engine, w.addr, p.it.op);
                 if (mismatches <= 20)
                     `uvm_error("CCL_MISMATCH", $sformatf("%s: SPAD[0x%08h]=0x%08h expected 0x%08h (strb %b)",
                         p.it.convert2string(), w.addr, actual, w.data, w.strb))
@@ -284,6 +323,7 @@ class ccl_scoreboard extends uvm_component;
     endfunction
     int unsigned counter_checked = 0, counter_errors = 0;
     int unsigned rescnt[string];
+    int unsigned cycle_gap[string];
     function void check_counters(pending_t p, ccl_done_item d);
         string what = "";
         counter_checked++;
@@ -291,15 +331,27 @@ class ccl_scoreboard extends uvm_component;
             what = {what, $sformatf(" result=0x%08h expected 0x%08h", d.result, p.exp.completion_result)};
         if (d.elements != p.exp.element_count)
             what = {what, $sformatf(" elements=%0d expected %0d", d.elements, p.exp.element_count)};
-        if (d.cycles == 0 || longint'(d.cycles) > longint'(d.edge_n - p.launch_edge))
+        // TP37: cycle_count counts the busy cycles; the bench's launch edge
+        // is one edge before the first busy cycle, so on every engine a clean
+        // completion has cycle_count == launch-to-done - 1 (measured constant
+        // over opcode/mixed runs with back-pressure, then made strict)
+        if (d.cycles == 0 || longint'(d.cycles) != longint'(d.edge_n - p.launch_edge) - 1)
             what = {what, $sformatf(" cycles=%0d launch-to-done=%0d", d.cycles, d.edge_n - p.launch_edge)};
+        // TP37: the gap between the bench's launch-to-done edges and the
+        // engine's cycle_count, per engine (histogram, reported at the end)
+        begin
+            string hk = $sformatf("engine %0d gap %0d", d.engine,
+                                  longint'(d.edge_n - p.launch_edge) - longint'(d.cycles));
+            if (!cycle_gap.exists(hk)) cycle_gap[hk] = 0;
+            cycle_gap[hk]++;
+        end
         // F6 is settled in the SPEC (accumulate result word = R before the
         // epilogue); the golden model predicts it, so it is checked strictly.
         if (what != "") begin
             string k = $sformatf("0x%02h%s%s%s", p.it.op,
                 (d.result != p.exp.completion_result) ? " result" : "",
                 (d.elements != p.exp.element_count) ? " elements" : "",
-                (what.len() > 0 && (d.cycles == 0 || longint'(d.cycles) > longint'(d.edge_n - p.launch_edge))) ? " cycles" : "");
+                (d.cycles == 0 || longint'(d.cycles) != longint'(d.edge_n - p.launch_edge) - 1) ? " cycles" : "");
             counter_errors++;
             if (!rescnt.exists(k)) rescnt[k] = 0;
             if (rescnt[k]++ < 3)
@@ -307,16 +359,47 @@ class ccl_scoreboard extends uvm_component;
         end
     endfunction
 
+    function int unsigned pending_count();
+        int unsigned n = 0;
+        foreach (pending[e]) n += pending[e].size();
+        return n;
+    endfunction
+
+    function int unsigned accounted_completions();
+        return checked + skipped + aborted + alt_checked;
+    endfunction
+
+    function bit all_clean();
+        return (launches > 0) &&
+               ((completions + reset_dropped) == launches) &&
+               (pending_count() == 0) &&
+               (completions == accounted_completions()) &&
+               (mismatches == 0) &&
+               (ledger_errors == 0) &&
+               (late_write_errors == 0) &&
+               (early_done == 0) &&
+               (prefix_errors == 0) &&
+               (counter_errors == 0) &&
+               (skipped == 0);
+    endfunction
+
     function void check_phase(uvm_phase phase);
         foreach (pending[e]) if (pending[e].size() != 0)
             `uvm_error("CCL_SB", $sformatf("engine %0d has %0d launches without completion", e, pending[e].size()))
+        if ((completions + reset_dropped) != launches)
+            `uvm_error("CCL_SB_ACCT", $sformatf("completions(%0d) + reset_dropped(%0d) != launches(%0d)",
+                completions, reset_dropped, launches))
+        if (completions != accounted_completions())
+            `uvm_error("CCL_SB_ACCT", $sformatf("completions(%0d) != accounted(%0d = checked:%0d + skipped:%0d + aborted:%0d + alt:%0d)",
+                completions, accounted_completions(), checked, skipped, aborted, alt_checked))
     endfunction
 
     function void report_phase(uvm_phase phase);
         string ops = "";
         foreach (op_checked[o]) ops = {ops, $sformatf(" 0x%02h:%0d", o, op_checked[o])};
+        foreach (cycle_gap[k]) `uvm_info("CCL_CYCLE_GAP", $sformatf("%s x%0d", k, cycle_gap[k]), UVM_LOW)
         foreach (rescnt[k]) `uvm_info("CCL_COUNTER_SUMMARY", $sformatf("%s x%0d", k, rescnt[k]), UVM_LOW)
-        `uvm_info("CCL_WD_SUMMARY", $sformatf("watchdog limit beaten: bench-clock=%0d engine-cycles=%0d", wd_beat_limit, wd_engine_tail), UVM_LOW)
+        `uvm_info("CCL_WD_SUMMARY", $sformatf("watchdog limit beaten: bench-clock=%0d engine-cycles=%0d; alternative code accepted=%0d", wd_beat_limit, wd_engine_tail, alt_checked), UVM_LOW)
         `uvm_info("CCL_COUNTER_SUMMARY", $sformatf("checked=%0d errors=%0d", counter_checked, counter_errors), UVM_LOW)
         foreach (skip_reasons[r]) `uvm_info("CCL_SKIP_SUMMARY", $sformatf("%s x%0d", r, skip_reasons[r]), UVM_LOW)
         `uvm_info("CCL_SB_SUMMARY", $sformatf(

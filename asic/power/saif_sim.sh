@@ -17,6 +17,9 @@
 #   qdma   compiled Matrix/SFU/queued-DMA self-test (sw/compiler/qdma_selftest.py);
 #          the same program as `real` in asic/syn/tb/run_spad_checks.sh. Flow
 #          bring-up only, not a representative workload.
+#   compiled   existing format-3 program directory (NMA_COMPILED_DIR), e.g.
+#              a compiler-generated decode or DeiT workload that loads via DMA.
+#              NMA_COMPILED_AXI_WORDS sets the AXI memory depth in 32-bit words.
 #
 # Window: NMA_SAIF_START / NMA_SAIF_STOP (aclk cycles after reset release, stop
 # exclusive; default the whole run). Run once without them, read the cycle
@@ -28,12 +31,25 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 source "${NMA_PRIVATE_ENV:-$repo/asic/private/env.sh}"
-workload="${1:?workload: qdma}"
+workload="${1:?workload: qdma|compiled}"
 run="${2:-$workload}"
-out="${NMA_OUT_ROOT:-$repo/asic/out}/saif/$run"
+out="$(realpath -m "${NMA_OUT_ROOT:-$repo/asic/out}/saif/$run")"
 period="${ACLK_PERIOD_NS:-2.5}"
 [[ -n ${NMA_SRAM_WRAPPER:-} && -f $NMA_SRAM_WRAPPER ]] || { echo "BLOCKED_ENV: NMA_SRAM_WRAPPER" >&2; exit 127; }
 [[ -n ${NMA_SRAM_VLG// /} ]] || { echo "BLOCKED_ENV: NMA_SRAM_VLG (macro simulation model)" >&2; exit 127; }
+axi_words="${NMA_COMPILED_AXI_WORDS:-2097152}"
+case $workload in
+qdma) program_dir="$out/qdma" ;;
+compiled)
+    program_dir="$(realpath -e "${NMA_COMPILED_DIR:?NMA_COMPILED_DIR is required for compiled workloads}")"
+    for image in program.memh ddr.memh; do
+        [[ -s $program_dir/$image ]] || { echo "Missing or empty $image in $program_dir" >&2; exit 2; }
+    done
+    ;;
+*)
+    echo "unknown workload $workload" >&2; exit 2 ;;
+esac
+[[ $axi_words =~ ^[1-9][0-9]*$ ]] || { echo "NMA_COMPILED_AXI_WORDS must be a positive integer" >&2; exit 2; }
 [[ ! -e $out ]] || { echo "$out exists; pick another run name" >&2; exit 1; }
 mkdir -p "$out"; cd "$out"
 
@@ -55,26 +71,26 @@ vcs_args=(vcs -full64 -sverilog -timescale=1ns/1ps -debug_access+all +memcbk +de
     "+incdir+$sim/fixtures" -top tb_ai_accel_smoke)
 # The testbench includes the mapper fixture; generate it here, not in the source tree.
 python3 "$repo/sw/tools/cimforge_mapper.py" --svh "$out/ai_transformer_workload.svh" \
+    --manifest "$out/transformer_manifest.json" \
     --decode-mapping-policy gemm --spad-bytes $((16*32768)) > mapper.log
 window=()
 [[ -n ${NMA_SAIF_START:-} ]] && window+=("+SAIF_START_CYCLE=$NMA_SAIF_START")
 [[ -n ${NMA_SAIF_STOP:-} ]] && window+=("+SAIF_STOP_CYCLE=$NMA_SAIF_STOP")
 
-case $workload in
-qdma)
-    python3 "$repo/sw/compiler/qdma_selftest.py" --out "$out/qdma" > qdma_gen.log 2>&1
-    "${vcs_args[@]}" +define+AI_COMPILED_PROGRAM +define+AI_REPRESENTATIVE_LONG_TASK \
-        +define+AI_COMPILED_AXI_WORDS=2097152 -f rtl.f "$sim/env/ai_accel_sva.sv" \
-        "$repo/dv/block/dma/env/axi_memory_model.sv" "$sim/tb/tb_ai_accel_smoke.sv" \
-        -Mdir=csrc -o simv > compile.log 2>&1 || { echo "compile failed, see $out/compile.log" >&2; exit 1; }
-    ./simv +ntb_random_seed=1 +AI_RANDOM_CASES=0 +AI_SEED=1 +ACLK_PERIOD_NS=$period \
-        +AI_COMPILED_PROGRAM "+AI_COMPILED_DIR=$out/qdma" "+SAIF_FILE=$out/$run.saif" "${window[@]}" \
-        > sim.log 2>&1 || true
-    pass='^COMPILED_PROGRAM_PASS' ;;
-*)
-    echo "unknown workload $workload" >&2; exit 2 ;;
-esac
+if [[ $workload == qdma ]]; then
+    python3 "$repo/sw/compiler/qdma_selftest.py" --out "$program_dir" > qdma_gen.log 2>&1
+fi
+# Keep the plusarg short because the testbench uses fixed-width file paths.
+ln -s "$program_dir" program
+"${vcs_args[@]}" +define+AI_COMPILED_PROGRAM +define+AI_REPRESENTATIVE_LONG_TASK \
+    "+define+AI_COMPILED_AXI_WORDS=$axi_words" -f rtl.f "$sim/env/ai_accel_sva.sv" \
+    "$repo/dv/block/dma/env/axi_memory_model.sv" "$sim/tb/tb_ai_accel_smoke.sv" \
+    -Mdir=csrc -o simv > compile.log 2>&1 || { echo "compile failed, see $out/compile.log" >&2; exit 1; }
+./simv +ntb_random_seed=1 +AI_RANDOM_CASES=0 +AI_SEED=1 "+ACLK_PERIOD_NS=$period" \
+    +AI_COMPILED_PROGRAM +AI_COMPILED_DIR=program "+SAIF_FILE=$out/$run.saif" "${window[@]}" \
+    > sim.log 2>&1 || { echo "simulation failed, see $out/sim.log" >&2; exit 1; }
 
+pass='^COMPILED_PROGRAM_PASS'
 grep -q "$pass" sim.log || { echo "workload did not pass, see $out/sim.log" >&2; exit 1; }
 grep -h '^SAIF_WINDOW' sim.log > "$run.window" || { echo "no SAIF_WINDOW line, see $out/sim.log" >&2; exit 1; }
 [[ -s $run.saif ]] || { echo "no SAIF written" >&2; exit 1; }

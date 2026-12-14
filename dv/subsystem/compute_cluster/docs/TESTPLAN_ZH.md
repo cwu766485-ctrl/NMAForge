@@ -103,6 +103,9 @@ SPAD 响应模型控制时序和注入错误。这些场景在全芯片中难以
 | TP33 | 功能覆盖收敛（按 cov7 的缺口）：宏 opcode 0x40–0x42 到达 cluster 时落到 scalar，必须报 `ERR_OP` 且不访问 SPAD；26 个 opcode 各在 launch 后 1–24 周期 abort 一次；SPAD 读延迟 1（比产品的 2 快）下 26 个 opcode 各跑普通与边界参数，再跑 60 个并发带故障的 launch | `ccl_cov_close_test` | 完成 |
 | TP34 | FSM 弧收敛（按 int2 的 FSM 缺口）：SFU legacy LayerNorm 长度 16/32（均值、方差的 2 的幂精确除法）和 20，gamma 取自 src1 或 src1=0，beta 开/关；legacy RMSNorm src1=0；legacy REQUANT_I8 线性 INT8 打包（dst 在 src0 下方一个字，不走 stream）；Matrix 字模式 bias（bias 基址非 16 字节对齐）上的 protection 和 parity；Matrix 0x52 B bulk fill 配 4 字节对齐、非 16 字节对齐的 dst（每个 panel 经 `ST_NEXT` 结束）；FP 先出 abort/parity/protection/watchdog 错误，再发配置非法的命令。然后同样的形状叠加 TP17 故障组合、和其他引擎并发 40 次 | `ccl_fsm_close_test` | 完成；发现 F8、F9 |
 | TP31 | 完成字段：所有成功完成比对 `result`、`element_count`，检查 `cycle_count` 上界 | 所有测试 | 发现问题 F6（仅 accumulate 的 result 字） |
+| TP35 | SPAD 故障 × abort/watchdog 优先级（SPEC §4.2.2）：7 个引擎 × 4 种故障（首个读 protection、首个读 parity、5 个好读之后的 parity、首个写 protection），每种故障先单独跑一次（操作数、故障、时序每次相同），测出引擎看到故障的周期 D，再把 abort 放在 launch 后 D−8..D+4 各一次、watchdog limit 设为 D−8..D+4 各一次。tb 优先级监视器按引擎自己的 SPAD 错误输入逐周期记录 abort / watchdog / protection（FP 分读、写）/ parity：首个事件周期有两类以上同时成立时，完成码必须符合 §4.2.2 表（所有引擎严格）；首个事件之后出现其他事件时，FP 按 SPEC 的“先采到的错误保持”严格检查，其他引擎按结果分类统计（O2）。最后写回阶段（FP `ST_WRITE`、SFU stream `P_FINISH`）不采 abort/watchdog（REQ-CL-029），不算事件。scoreboard 接受注入码、`ERR_ABORT`，或（watchdog 扫描时）`ERR_WATCHDOG`，仍检查 late write 和前缀 | `ccl_prio2_test` + tb 监视器 | 完成；同周期 0 错；发现 O2 |
+| TP36 | 数据/形状边界：Matrix GEMM bias 接近 ±(2^31−1)（post-process 饱和，含 shift、ReLU）及 accumulate 旧值接近同侧极值（epilogue `sat_add_i32` 饱和）；FP BF16 乘积接近 2^127 时和上溢为 ±Inf、Inf 加有限值、x·y + x·(−y) 精确抵消为 +0、大项抵消后剩小项、尾数 24 个 1 舍入进位上溢为 +Inf、1−2^−24+1 舍入进位为 2.0、和落入 FP32 subnormal；SFU legacy REQUANT_I8 tile 打包（`flags=0x30`，dst 在 src0 下方一个字）4×4..16×16；0x53 线性输出（`aux0[7]`）N=4（M=4、64）和 N=16（M=16、32、128）；0x53 tile forwarding：16×16 capture（`aux0[5]`）后接 consume（`aux0[6]`，src0 = 上一条的 dst，K=4），K1=1/2/4、N2=16/32，另有一次 src0 不等于 tag（不命中）。forwarding 不得改变结果 | `ccl_edge_test` | 完成；修正 golden model M4 |
+| TP37 | 完成计数精确值：干净完成时 `cycle_count` 必须等于 bench 测得的 launch→done 边沿数减 1（7 个引擎在 opcode、mixed（含反压）运行中实测都恒为 1，之后改为严格检查，替代 TP31 的上界检查）；scoreboard 输出各引擎差值直方图 `CCL_CYCLE_GAP` | 所有测试 | 完成 |
 
 ### Feature → 验证点矩阵
 
@@ -299,6 +302,36 @@ VCS V-2023.12-SP1，`make regress RUN_STAMP=int2`：
 - 这些排除还没有做成 URG exclusion 文件；条件排除项计划用 VC Formal FCA 逐条证明。
 - 剩下的 line/cond/branch/toggle 缺口还没逐项分析（下一步）。
 
+### 2026-12-09 优先级、数据边界和计数精确值（int5）
+
+同一 RTL（`nmaforge-v1.7.2-400mhz` + F8/F9），VCS V-2023.12-SP1。新增 TP35（`ccl_prio2_test`，1 个种子，
+确定性扫描约 550 个 launch）、TP36（`ccl_edge_test`，5 个种子）、TP37（scoreboard 严格检查）。
+
+- `make regress RUN_STAMP=int5`：`CCL_REGRESS_PASS runs=123 default_build=109 option_builds=14`。
+- 检查量（默认构建 109 次运行）：20,306 个 launch，14,453 个按 golden 或注入码检查；写入账本
+  1,884,020 字节，0 个意外写入；错误前缀 3,902 次，0 错；完成字段 6,598 次，0 错（含 TP37
+  `cycle_count == launch→done − 1`）；early done 0，late write 0；watchdog 备选码接受 125 次；
+  tb 优先级监视器 0 错（同周期严格、FP 跨周期严格）。唯一的 mismatch 仍是 `ccl_selfcheck_test`
+  故意注入的写错误。
+- TP35 跨周期统计见 O2（Scalar/CNM/SFU/Matrix 与“先采到的保持”不同，只统计不判失败）。
+- TP36 发现 golden model 问题 M4（0x53 线性输出 N=4），已按 SPEC 修正；目标行全部覆盖：Matrix
+  `post_process_matrix`/`sat_add_i32` 两端饱和、FP32 加法器舍入进位（上溢为 Inf 和有限值）、
+  精确抵消为 +0、SFU legacy tile 打包、0x53 线性输出、tile forwarding consume（每个种子 3 次命中）。
+- 合并覆盖率（`tb_ccl_top.dut`）：
+
+| 指标 | int4 | int5 |
+|---|---:|---:|
+| line | 91.87 | **93.41** |
+| cond | 87.47 | **89.35** |
+| toggle | 84.77 | 85.00 |
+| FSM | 92.68 | 92.68 |
+| branch | 91.01 | **92.76** |
+| 功能覆盖 | 100 | 100 |
+
+- 没有单独做的：abort 与 launch 同一个边沿（现有 driver 最早在 launch 后 1 个周期 abort）；其余
+  abort/reset 边界已由 TP10、TP30、TP32 覆盖。FP32 加法器 subnormal 舍入进位到最小正规数
+  （`ai_fp32_add.v` 163–165 行）仍未覆盖：BF16/FP16 乘积凑不出需要舍入的 subnormal 和。
+
 ## 7. 发现的 RTL 问题
 
 **F1：故障终止时，引擎在已接收的读返回之前就报 done。** SPEC 要求已接受的
@@ -358,6 +391,10 @@ SPEC 允许 `1<=M<=16`，以及宽输出 `N=32,48,...,256`；RTL 也接受这些
 - M2：GEMM accumulate（0x30/0x31 `flags[7]`）以前在 golden model 里直接跳过
   （`MATRIX_ACCUMULATE_MODE_DEFERRED`），现在按 SPEC 预测。
 - M3：KV append 两种模式以前按 legacy 拷贝预测（`flags` 被忽略），现在单独建模。
+- M4：0x53 线性输出（`aux0[7]`）N=4 时，golden model 把各行的 4 个字节连续打包（行地址 `dst + 4r`），
+  element count 按 M·N/4。NPU v2 SPEC §3.2 规定每行写一条 128 bit line（`dst + 16r`），N=4 时
+  低 32 bit 是这一行、高 96 bit 写 0；RTL 符合 SPEC，element count 是每行 4 个字（4M）。N=16 两者相同，
+  所以以前的测试没有发现。golden 已按 SPEC 改（TP36 发现）。
 
 **F5：SFU legacy 状态机被终止时不等共享除法器/开方单元空闲。**
 `ai_tensor_sfu_core.v` 的 `ST_ERROR`（watchdog、abort、SPAD 故障）只等读 drain
@@ -397,6 +434,24 @@ scalar、CNM、Matrix、Conv、KV 允许 W 个 busy 周期（`cycle_count == W` 
   加了一级寄存器，`ST_WRITE` 先等最后一个乘积进入累加器，所以 FP 尾段是 3 个周期（main 上是 2）。
   集成分支第一次回归（int1）的 `ccl_err_sweep_test` 两个种子因此失败（wd=26，cycles=29）。scoreboard
   的 FP 尾段改为 3；abort 落在尾段内同样不生效，abort 后干净完成的窗口取 max(2, 尾段)。
+
+**O2（观察项，需要 SPEC 决定）：跨周期错误的最终原因各引擎不同。** SPEC §4.2.2 只规定同一采样沿
+的优先级；“先采到的错误保持为最终原因”只对 Mixed FP 写明。TP35 测出（每个种子相同，TP35 是确定性扫描）：
+
+| 引擎 | 先出现 | 后出现 | 最终码 | RTL 原因 |
+|---|---|---|---|---|
+| Scalar | protection | abort / watchdog | 3 / 4 | 接收时只记下 `read_protection_error_r`，等被拒绝的读回响应（2 个周期后）才报错；这段时间里 abort/watchdog 分支（只排除 `ST_ERROR`）先进入 `ST_ERROR` |
+| CNM | protection 或 parity | abort / watchdog | 3 / 4 | lane 错误经 lane controller 延迟后才在 `ST_WAIT_LOCAL` 由 `any_local_error` 看到；在此之前 abort/watchdog 分支先转入 `ST_DRAIN` |
+| SFU | protection 或 parity | abort / watchdog | 3 / 4 | stream 的统一终止锁存：`pending_error_r <= abort ? ERR_ABORT : watchdog ? ERR_WATCHDOG : pending_error_r` |
+| Matrix | abort / watchdog | parity（在途读的响应） | 5 | `ST_ERROR_DRAIN` 期间 `banked_request_fault`/`banked_response_fault` 分支不排除 `ST_ERROR_DRAIN`，改写 `error_code` |
+| Mixed FP、Conv、KV | 任一 | 任一 | 先出现的 | 符合“先采到的保持” |
+
+- 不影响结果数据：late write 0、错误前缀 0 错、early done 0；只影响 completion 里的原因码。
+- 方向也不一致：Scalar/CNM/SFU 是后来的 abort/watchdog 覆盖先出现的 SPAD 错误，Matrix 反过来，是
+  后来的 parity 覆盖先出现的 abort/watchdog（软件 abort 之后可能收到 PARITY）。
+- 建议二选一：(a) SPEC 把“先采到的错误保持”推广到所有引擎（以引擎 SPAD 端口上的错误出现时刻为准），Scalar、CNM、SFU、Matrix 都要改 RTL；其中 Scalar/CNM 要在接收/响应当拍锁存原因，改动比 Matrix（错误分支排除 `ST_ERROR_DRAIN`）大；
+  (b) SPEC 写明跨周期原因由各引擎实现决定，并列出上表。现在 tb 只统计（`CCL_PRIO2_SUMMARY`、
+  `CCL_PRIO2_OTHER`），不判失败；FP 严格检查。
 
 **F7：SFU stream path 终止时如果同周期除法/开方完成，引擎永久 busy。**
 `ai_tensor_sfu_stream.v` 在 abort、watchdog 或 pending SPAD 错误时，在 phase

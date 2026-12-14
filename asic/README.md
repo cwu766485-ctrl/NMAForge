@@ -4,7 +4,7 @@ Design Compiler and PrimeTime flow for `ai_accel_top` or any block of it.
 
 | Path | Content |
 |---|---|
-| `run.sh` | Entry point: `libs`, `elab`, `compile`, `sta`, `lec`, `power` |
+| `run.sh` | Entry point: `libs`, `elab`, `compile`, `sta`, `sta_audit`, `lec`, `lec_hier`, `power`, `gls` |
 | `syn/scripts/dc.tcl` | DC flow (writes SVF and, for PrimePower, a SAIF name map) |
 | `syn/scripts/rtl_list.tcl` | ASIC source list, shared by DC, Formality and the ASIC simulation |
 | `syn/scripts/sram_lib2db.tcl` | Converts the SRAM Liberty views to `.db` |
@@ -13,10 +13,13 @@ Design Compiler and PrimeTime flow for `ai_accel_top` or any block of it.
 | `syn/rtl/ai_sram_1rw_asic.v` | `ai_sram_1rw` (SFU operand caches) on 2048x32 / 2048x64 SRAMs; replaces `rtl/memory/ai_sram_1rw.v` in this flow only |
 | `syn/rtl/ai_spad_sram_4096x32_model.v` | Simulation model of the SRAM cell |
 | `syn/tb/run_spad_checks.sh` | Checks the ASIC scratchpad against the product RTL |
-| `sta/pt.tcl` | PrimeTime flow, one corner per run |
+| `sta/pt.tcl` | PrimeTime flow, one corner per run (set `NMA_WRITE_SDF=1` to export SDF) |
+| `sta/pt_cg_audit.tcl` | PrimeTime ICG coverage and test-enable audit (`asic/run.sh sta_audit`) |
 | `sta/summarize.py` | Summarizes run directories as Markdown |
 | `lec/fm.tcl` | Formality, RTL against the netlist with SVF; see [lec/README.md](lec/README.md) |
-| `power/` | ASIC-configuration SAIF simulation, PrimePower script, LEC/power summary, experimental UPF; see [power/README.md](power/README.md) |
+| `lec/fm_hier.tcl` | Formality hierarchical/blackbox/subdesign flow (`asic/run.sh lec_hier`) |
+| `power/` | ASIC-configuration SAIF simulation (`run_workloads.sh`), PrimePower script, LEC/power summary, experimental UPF; see [power/README.md](power/README.md) |
+| `gls/` | Port-level functional and optional-SDF gate-level simulation (`asic/run.sh gls`); see [gls/README.md](gls/README.md) |
 | `dft/` | Placeholder; no DFT runs yet |
 | `legacy/` | Earlier block-level DC scripts (Round 5 compute cluster, Round 7 Matrix) and the old SAIF power script |
 | `out/`, `private/` | Run results and private library bindings; ignored by Git |

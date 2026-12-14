@@ -1,11 +1,74 @@
 # NMAForge execution frontier
 
-Status: 2026-12-09 · `main` at 9c9c322d (V1.7.1, PR #15) · **latest branch
-`nmaforge-v1.7.2-400mhz`** (worktree `NMAForge-int`) = research 400 MHz line +
-compute cluster fixes + stand-alone cluster UVM; RTL `ab25e730` ·
-Configuration and results: [product baseline](../../PRODUCT_BASELINE.md)
+Status: 2026-12-12 · `main` at 9c9c322d (V1.7.1, PR #15) · **PR #16 open:
+`nmaforge-v1.7.2-400mhz` 23715fde** (V1.7.2 + V1.9 timing, RTL `7bad77d1`) ·
+V1.8 (LEC, SAIF power, clock gating) on local `nmaforge-v1.8-asic-lec-power`
+e4480e97, not pushed · Configuration and results:
+[product baseline](../../PRODUCT_BASELINE.md)
 
-## Latest state (resume here) — 2026-12-09 15:30
+## Latest state (resume here) — 2026-12-12 18:00
+
+- **PR #16 is ready for the owner to merge.** Head 23715fde; all gates rerun
+  on RTL `7bad77d1` (table in `docs/project_update_log.md`, "V1.7.2 head
+  gates on the V1.9 RTL"). 400 MHz pre-layout timing from r14v19: setup WNS
+  ×1.1 worst +0.151 ns (ssg −40C), 0 violations; hold left for CTS.
+- **V1.8 results** (plan: [v1.8-asic-lec-power.md](v1.8-asic-lec-power.md),
+  progress table; all on `7bad77d1`, DC 2.1 ns SSM40 MVT
+  `-no_autoungroup -retime`, PT 2.5 ns):
+  - r16 (`r16_top_2p5ns_dc2p1_v19base`, no clock gating) reproduces r14v19
+    exactly (area 1,758,844 µm², same STA).
+  - r15 (`r15_top_2p5ns_dc2p1_v19cg`, `NMA_CLOCK_GATING=1`): 2,082 ICGs,
+    99.09 % of registers gated, area −2.7 %, setup unchanged.
+  - qdma SAIF power at TT25: r16 135.9 mW → r15 24.9 mW (−82 %, clock
+    network 122.4 → 10.2 mW). Registers annotated 84 %: below the 98 %
+    acceptance, so this compares r15 with r16 only. qdma leaves the matrix
+    idle; decode/DeiT SAIF not wired.
+- **LEC (not passed yet).** Findings so far on the r15 netlist:
+  - Full-chip SVF processing completes (9,071 guides, 10 rejected) when
+    Formality does not swap; it took 3.3 h with swap, 51 min without.
+  - Full-chip match completes: unmatched are 64 reference DFFs
+    (`tensor_matrix_u/a_stage_words_r`) and the 2,082 implementation ICG
+    latches (expected).
+  - Full-chip verify was OOM-killed (4 cores fork ~12 GB workers; WSL limit
+    20 GB). Next full-chip try: WSL `memory=26GB`, `NMA_FM_CORES=1`.
+  - Block mode (full read, `set_reference_design`/`set_implementation_design`
+    on one sub-design; script in the session scratchpad, to be folded into
+    `asic/lec/fm.tcl` as `NMA_FM_SUB`): MAC array 18,945/18,945 DFF points
+    pass; the 6,241 failing points are all output ports left undriven by DC
+    boundary optimization (`accumulator_vector` bits 7–30, `selected_*`),
+    so block results are diagnostic, not a sign-off.
+  - Running now: block LEC of `compute_cluster_u` (2 cores, verify timeout
+    1:35, hard stop 20:50), reports in
+    `asic/out/r15_top_2p5ns_dc2p1_v19cg/lec_blk/cluster/`.
+- **Branches.** Merged into PR #16 and safe to delete locally:
+  `feature/compute-cluster-uvm`, `integration/merge-20261209`,
+  `nmaforge-v1.9-timing-wip` (worktree `NMAForge-v19w`). Worktree
+  `NMAForge-r11` (old r11 LEC/power) can go. Keep: `nmaforge-v1.9-timing`
+  (595aa30f, V1.9 plan doc not yet in PR #16), `nmaforge-v1.9-ccl-cov`
+  (other session, TP39/TP40), `research/nmaforge-v1.7.1-400mhz` (one
+  frontier-doc commit 3f126aa6 not merged), `NMAForge-lp` (V1.8 runs),
+  `NMAForge-v172dv` (until PR #16 merges).
+- **Next:** full-chip LEC with 26 GB; per-module LEC of matrix_core and
+  SFU (19 rejected datapath guides); check the remaining 16 % unannotated
+  registers and the SRAM macro input-pin activity; decode/DeiT SAIF; after
+  PR #16 merges, rebase V1.8 onto `main` and push.
+
+## Earlier state — 2026-12-09 17:00
+
+- **Cluster TP35–TP37 (DV only, local commit, not pushed):** SPAD fault ×
+  abort/watchdog priority (`ccl_prio2_test`), data/shape edges
+  (`ccl_edge_test`), strict `cycle_count`. `make regress RUN_STAMP=int5`:
+  123/123 PASS; line 93.41, cond 89.35, branch 92.76, FSM 92.68. Golden fix
+  M4 (0x53 linearized N=4). **Open decision O2:** cross-cycle final error
+  cause differs per engine (Scalar/CNM/SFU: later abort/watchdog wins;
+  Matrix: later parity wins) — SPEC either generalizes "first sampled wins"
+  (RTL change in four engines) or documents per-engine behaviour. See the
+  cluster test plan.
+- The main worktree is now on `nmaforge-v1.8-asic-lec-power` with V1.8 work
+  in progress; this commit was made from a separate worktree on
+  `nmaforge-v1.7.2-400mhz`.
+
+## Earlier state — 2026-12-09 15:30
 
 - Main worktree is on `nmaforge-v1.7.2-400mhz`; `NMAForge-int` is removed
   automatically once r13 ends.

@@ -17,6 +17,9 @@ source -echo -verbose $::env(NMA_SDC)
 if {$derate != 1.0} { set_timing_derate -late -data -cell_delay $derate }
 redirect -file $rpt/check_timing.rpt { check_timing -verbose }
 update_timing -full
+if {[info exists ::env(NMA_WRITE_SDF)] && $::env(NMA_WRITE_SDF) ne "0"} {
+    write_sdf -version 3.0 -context verilog $rpt/${top}_${corner}.sdf
+}
 redirect -file $rpt/analysis_coverage.rpt { report_analysis_coverage }
 redirect -file $rpt/global_timing.rpt { report_global_timing }
 redirect -file $rpt/timing_max.rpt { report_timing -delay_type max -max_paths 50 -nworst 1 -path_type full_clock -input_pins -nets -transition_time -capacitance -nosplit }

@@ -3,9 +3,12 @@
 #   asic/run.sh libs                 convert SRAM Liberty views to .db (once)
 #   asic/run.sh elab    [run_name]   elaborate, link, audit
 #   asic/run.sh compile [run_name]   full DC run
-#   asic/run.sh sta     [run_name]   PrimeTime on that run, all corners
-#   asic/run.sh lec     [run_name]   Formality, RTL against that run's netlist (SVF)
-#   asic/run.sh power   [run_name]   PrimePower with NMA_SAIF=<file.saif> (TT25 by default)
+#   asic/run.sh sta       [run_name]   PrimeTime on that run, all corners
+#   asic/run.sh sta_audit [run_name]   PrimeTime ICG coverage/test-enable audit
+#   asic/run.sh lec       [run_name]   Formality, RTL against that run's netlist (SVF)
+#   asic/run.sh lec_hier  [run_name]   Formality hierarchical/blackbox/subdesign LEC
+#   asic/run.sh power     [run_name]   PrimePower with NMA_SAIF=<file.saif> (TT25 by default)
+#   asic/run.sh gls       [run_name]   Gate-level simulation (functional or NMA_GLS_SDF)
 # NMA_TOP=<module> runs one block with the same flow, for example
 #   NMA_TOP=ai_tensor_sfu_core NMA_PERIOD_NS=4.0 asic/run.sh compile sfu_4ns
 # NMA_PT_DERATE (default 1.0) multiplies late data-path cell delays in PrimeTime;
@@ -21,7 +24,7 @@
 set -euo pipefail
 export NMA_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "${NMA_PRIVATE_ENV:-$NMA_REPO/asic/private/env.sh}"
-export NMA_STAGE="${1:?stage: libs|elab|compile|sta|lec|power}"
+export NMA_STAGE="${1:?stage: libs|elab|compile|sta|sta_audit|lec|lec_hier|power|gls}"
 export NMA_TOP="${NMA_TOP:-ai_accel_top}"
 [[ $NMA_TOP == ai_accel_top ]] && export NMA_PARAMS="${NMA_PARAMS-ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32}" || export NMA_PARAMS="${NMA_PARAMS-}"
 if [[ $NMA_TOP == ai_accel_top || $NMA_TOP == ai_accel_compute_cluster ]]; then
@@ -43,9 +46,9 @@ out_root="${NMA_OUT_ROOT:-$NMA_REPO/asic/out}"
 run="${2:-${NMA_TOP}_${NMA_PERIOD_NS}ns}"
 export NMA_OUT="$out_root/$run" NMA_ALIB="$out_root/alib"
 mkdir -p "$NMA_OUT" "$NMA_ALIB"
-# lec and power analyse an existing netlist: take its Vt set and DC corner from
-# the run's manifest unless set explicitly (MVT netlists need the LVT library).
-if [[ $NMA_STAGE == lec || $NMA_STAGE == power ]] && [[ -f $NMA_OUT/manifest.txt ]]; then
+# lec, lec_hier, sta_audit, power and gls analyse an existing netlist: take its
+# Vt set and DC corner from the run's manifest unless set explicitly.
+if [[ $NMA_STAGE == lec || $NMA_STAGE == lec_hier || $NMA_STAGE == sta_audit || $NMA_STAGE == power || $NMA_STAGE == gls ]] && [[ -f $NMA_OUT/manifest.txt ]]; then
     m_vt=$(grep -oE 'vt=[A-Z]+' "$NMA_OUT/manifest.txt" | head -1 | cut -d= -f2 || true)
     m_corner=$(grep -oE 'corner=[A-Z0-9]+' "$NMA_OUT/manifest.txt" | head -1 | cut -d= -f2 || true)
     if [[ -z ${NMA_VT_SET:-} && -n $m_vt && $m_vt != "${NMA_VT:-SVT}" ]]; then
@@ -60,6 +63,9 @@ if [[ $NMA_STAGE == libs ]]; then
     cd "$NMA_OUT" && lc_shell -f "$NMA_REPO/asic/syn/scripts/sram_lib2db.tcl" | tee lc.log
     exit
 fi
+if [[ $NMA_STAGE == gls ]]; then
+    exec bash "$NMA_REPO/asic/gls/run_gls.sh" "$run"
+fi
 for v in NMA_STD_DB_$NMA_DC_CORNER NMA_SRAM_DB_$NMA_DC_CORNER NMA_SRAM_WRAPPER NMA_SDC; do
     [[ -n ${!v:-} ]] || { echo "BLOCKED_ENV: $v is unset" >&2; exit 127; }
     for f in ${!v}; do [[ -f $f ]] || { echo "BLOCKED_ENV: $v: no file $f" >&2; exit 127; }; done
@@ -72,11 +78,27 @@ if [[ $NMA_STAGE == sta ]]; then
     done
     exit
 fi
+if [[ $NMA_STAGE == sta_audit ]]; then
+    for c in ${NMA_PT_CORNERS:-SS125}; do
+        NMA_PT_CORNER=$c pt_shell -f "$NMA_REPO/asic/sta/pt_cg_audit.tcl" > "pt_audit_$c.log" 2>&1
+        grep -h "^NMA_STA_AUDIT" "pt_audit_$c.log" || { echo "STA audit failed at $c, see $NMA_OUT/pt_audit_$c.log" >&2; exit 1; }
+    done
+    exit
+fi
 if [[ $NMA_STAGE == lec ]]; then
     export NMA_DC_ROOT="${NMA_DC_ROOT:-$(cd "$(dirname "$(readlink -f "$(command -v dc_shell)")")/.." && pwd)}"
     fm_shell -f "$NMA_REPO/asic/lec/fm.tcl" > fm.log 2>&1 || true
     grep -h "^NMA_LEC" fm.log || { echo "LEC did not finish, see $NMA_OUT/fm.log" >&2; exit 1; }
     grep -q "^NMA_LEC .*result=SUCCEEDED" fm.log || exit 1
+    exit
+fi
+if [[ $NMA_STAGE == lec_hier ]]; then
+    export NMA_DC_ROOT="${NMA_DC_ROOT:-$(cd "$(dirname "$(readlink -f "$(command -v dc_shell)")")/.." && pwd)}"
+    fm_shell -f "$NMA_REPO/asic/lec/fm_hier.tcl" > fm_hier.log 2>&1 || true
+    grep -h "^NMA_LEC_HIER" fm_hier.log || { echo "Hierarchical LEC did not finish, see $NMA_OUT/fm_hier.log" >&2; exit 1; }
+    if [[ ${NMA_FM_HIER_MODE:-generate} != generate ]]; then
+        grep -q "^NMA_LEC_HIER .*result=SUCCEEDED" fm_hier.log || exit 1
+    fi
     exit
 fi
 if [[ $NMA_STAGE == power ]]; then

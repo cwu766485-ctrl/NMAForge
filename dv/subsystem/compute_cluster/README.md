@@ -1,4 +1,4 @@
-# Compute cluster stand-alone UVM bench
+# Compute cluster stand-alone UVM bench (NMAForge CCL UVM v1.8.1)
 
 The DUT is `ai_accel_compute_cluster` alone: the seven compute engines (scalar
 INT8, FP16/BF16 dot, banked CNM, Matrix, SFU, 3x3 Conv, KV cache) and their

@@ -612,17 +612,22 @@ class ai_golden_model_registry extends uvm_object;
             end
             if (fused_out) begin
                 if (fused_lin) begin
+                    // NPU v2 SPEC 3.2: one 128-bit line per output row at
+                    // dst + 16*r. N=16 fills the line with the row; N=4 puts
+                    // the row in the low word and zeroes the upper 96 bits.
                     for (r = 0; r < m_size; r++) begin
-                        for (cg = 0; cg < (n_size >> 2); cg++) begin
-                            bit [31:0] pw = {
-                                q_bytes[r * n_size + cg*4 + 3],
-                                q_bytes[r * n_size + cg*4 + 2],
-                                q_bytes[r * n_size + cg*4 + 1],
-                                q_bytes[r * n_size + cg*4 + 0]
-                            };
-                            wr = '{addr: d_base + r * n_size + cg * 4, data: pw, strb: 4'hF};
+                        for (cg = 0; cg < 4; cg++) begin
+                            bit [31:0] pw = 32'd0;
+                            if (cg < (n_size >> 2))
+                                pw = {
+                                    q_bytes[r * n_size + cg*4 + 3],
+                                    q_bytes[r * n_size + cg*4 + 2],
+                                    q_bytes[r * n_size + cg*4 + 1],
+                                    q_bytes[r * n_size + cg*4 + 0]
+                                };
+                            wr = '{addr: d_base + r * 16 + cg * 4, data: pw, strb: 4'hF};
                             exp.expected_writes.push_back(wr);
-                            exp.completion_result = {{24{pw[31]}}, pw[31:24]};
+                            if (cg < (n_size >> 2)) exp.completion_result = {{24{pw[31]}}, pw[31:24]};
                         end
                     end
                 end else begin
@@ -646,8 +651,9 @@ class ai_golden_model_registry extends uvm_object;
                 end
             end
         end
+        // linearized output counts the four words of every row line
         exp.element_count = fused_lin
-            ? (instances * ((32'(m_size) * 32'(n_size)) >> 2))
+            ? (instances * 32'(m_size) * 32'd4)
             : (instances * 32'(m_size) * 32'(n_size));
         exp.supported     = 1'b1;
         return exp;

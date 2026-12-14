@@ -24,6 +24,9 @@ The old `report_saif_power.tcl` (retired `syn/` flow) is in `asic/legacy/`.
 # 1. SAIF; first run without a window, read the cycle counts in sim.log
 asic/power/saif_sim.sh qdma qdma_full
 NMA_SAIF_START=<c0> NMA_SAIF_STOP=<c1> asic/power/saif_sim.sh qdma qdma_win
+# For a compiler-generated DMA workload containing program.memh and ddr.memh
+NMA_COMPILED_DIR=/path/to/program NMA_COMPILED_AXI_WORDS=2097152 \
+    asic/power/saif_sim.sh compiled decode_full
 # 2. power on a netlist (TT25 by default; NMA_POWER_CORNERS="TT25 FF125")
 NMA_SAIF=asic/out/saif/qdma_win/qdma_win.saif NMA_PERIOD_NS=2.5 asic/run.sh power <run>
 # 3. summary
@@ -67,9 +70,10 @@ filling in default toggle rates.
   from before quoting `memory_mw`.
 - "All nets ≥ 90 %" cannot be met with an RTL SAIF: nets that exist only after
   synthesis get propagated activity. The criterion needs a rewrite.
-- Decode and DeiT workloads are not wired yet: their Makefile targets use
-  8192/16384-word scratchpads and testbench back-door preloads, which must be
-  checked against the ASIC scratchpad (writes into `bank0..3` do not reach the
-  SRAM model) and timed before they are added to `saif_sim.sh`.
+- Use `compiled` with DMA-loaded decode or DeiT images and set
+  `NMA_COMPILED_AXI_WORDS` large enough for the DDR image. Run each workload
+  through the ASIC VCS model, check the golden result and select a steady-state
+  SAIF window. The legacy Makefile fixtures use smaller scratchpads and some
+  back-door preloads. Their bank-array writes do not reach the ASIC SRAM model.
 - Limits of every number: pre-layout, zero wire load, ideal clock (no clock-tree
   power), no IR/EM.

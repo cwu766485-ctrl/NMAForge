@@ -2,12 +2,24 @@ class ccl_base_test extends uvm_test;
     `uvm_component_utils(ccl_base_test)
     ccl_env env;
     bit expect_mismatch = 1'b0;
+    string expect_err_id = "CCL_MISMATCH";
+    int expect_err_engine = -1;
+    bit check_err_addr = 1'b0;
+    bit [31:0] expect_err_addr = 32'h0;
+    int unsigned expect_err_count = 1;
     function new(string name, uvm_component parent); super.new(name, parent); endfunction
 
     function void build_phase(uvm_phase phase);
         int unsigned v;
         env = ccl_env::type_id::create("env", this);
         ccl_mem_pkg::clear();
+        ccl_stimulus_pkg::clear();
+        mut_id = "";
+        void'($value$plusargs("CCL_MUT=%s", mut_id));
+        if (mut_id == "MUT06") ccl_mem_pkg::mut_matrix_addr_off = 32'd4;
+        if (mut_id == "MUT07") ccl_mem_pkg::mut_word_req_glitch = 1'b1;
+        if (mut_id == "MUT16") ccl_mem_pkg::mut_preload_corrupt = 1'b1;
+        if (mut_id == "MUT17") ccl_mem_pkg::mut_rsp_corrupt = 1'b1;
         if ($value$plusargs("CCL_READY_PCT=%d", v)) ccl_mem_pkg::ready_pct = v;
         if ($value$plusargs("CCL_LAT_MIN=%d", v)) ccl_mem_pkg::lat_min = v;
         if ($value$plusargs("CCL_LAT_MAX=%d", v)) ccl_mem_pkg::lat_max = v;
@@ -44,21 +56,42 @@ class ccl_base_test extends uvm_test;
             `uvm_error("CCL_PROTOCOL", $sformatf("%0d SPAD request protocol assertion failures",
                 env.agent.drv.vif.protocol_errors))
         if (expect_mismatch) begin
-            // self-check: exactly the injected corruption must be reported
-            if (env.sb.mismatches == 1 && rs.get_severity_count(UVM_FATAL) == 0) begin
-                rs.set_severity_count(UVM_ERROR, rs.get_severity_count(UVM_ERROR) - 1);
-                `uvm_info("CCL_TEST_PASS", $sformatf("%s scoreboard caught the injected write corruption",
-                    get_type_name()), UVM_NONE)
+            // self-check: exact expected mismatch ID, engine, address, count, and zero extra errors
+            bit match_ok = (rs.get_severity_count(UVM_FATAL) == 0) &&
+                           (rs.get_severity_count(UVM_ERROR) == expect_err_count) &&
+                           (env.sb.mismatches == expect_err_count) &&
+                           (env.sb.mismatch_log.size() == expect_err_count) &&
+                           (env.stim_chk.errors() == 0) &&
+                           (env.mem_chk.errors() == 0) &&
+                           (env.agent.drv.vif.protocol_errors == 0);
+            if (match_ok) begin
+                foreach (env.sb.mismatch_log[i]) begin
+                    if (env.sb.mismatch_log[i].id != expect_err_id) match_ok = 1'b0;
+                    if (expect_err_engine >= 0 && env.sb.mismatch_log[i].engine != expect_err_engine) match_ok = 1'b0;
+                    if (check_err_addr && env.sb.mismatch_log[i].addr != expect_err_addr) match_ok = 1'b0;
+                end
+            end
+            if (match_ok) begin
+                rs.set_severity_count(UVM_ERROR, 0);
+                `uvm_info("CCL_TEST_PASS", $sformatf("%s scoreboard caught exact expected %s eng=%0d addr=0x%08h",
+                    get_type_name(), expect_err_id, expect_err_engine, expect_err_addr), UVM_NONE)
             end else
-                `uvm_error("CCL_TEST_FAIL", $sformatf("%s expected exactly 1 mismatch, saw %0d",
-                    get_type_name(), env.sb.mismatches))
+                `uvm_error("CCL_TEST_FAIL", $sformatf("%s self-check mismatch: expected %0d x %s(eng=%0d addr=0x%08h), saw mismatches=%0d uvm_err=%0d stim_err=%0d mem_err=%0d proto_err=%0d",
+                    get_type_name(), expect_err_count, expect_err_id, expect_err_engine, expect_err_addr,
+                    env.sb.mismatches, rs.get_severity_count(UVM_ERROR), env.stim_chk.errors(),
+                    env.mem_chk.errors(), env.agent.drv.vif.protocol_errors))
         end else if (rs.get_severity_count(UVM_ERROR) == 0 && rs.get_severity_count(UVM_FATAL) == 0 &&
-            env.sb.checked != 0 && env.sb.mismatches == 0)
-            `uvm_info("CCL_TEST_PASS", $sformatf("%s checked=%0d skipped=%0d",
-                get_type_name(), env.sb.checked, env.sb.skipped), UVM_NONE)
+            env.agent.drv.vif.protocol_errors == 0 && env.stim_chk.errors() == 0 &&
+            env.mem_chk.errors() == 0 &&
+            env.stim_chk.observed_count == env.sb.launches && env.sb.all_clean() && env.sb.checked > 0)
+            `uvm_info("CCL_TEST_PASS", $sformatf("%s launches=%0d completions=%0d checked=%0d stim_ok=%0d mem_regions=%0d",
+                get_type_name(), env.sb.launches, env.sb.completions, env.sb.checked,
+                env.stim_chk.observed_count, env.mem_chk.regions_checked), UVM_NONE)
         else
-            `uvm_error("CCL_TEST_FAIL", $sformatf("%s checked=%0d mismatches=%0d",
-                get_type_name(), env.sb.checked, env.sb.mismatches))
+            `uvm_error("CCL_TEST_FAIL", $sformatf("%s launches=%0d completions=%0d checked=%0d skipped=%0d mismatches=%0d stim_err=%0d mem_err=%0d proto_err=%0d uvm_err=%0d",
+                get_type_name(), env.sb.launches, env.sb.completions, env.sb.checked, env.sb.skipped,
+                env.sb.mismatches, env.stim_chk.errors(), env.mem_chk.errors(),
+                env.agent.drv.vif.protocol_errors, rs.get_severity_count(UVM_ERROR)))
     endfunction
 endclass
 
@@ -107,6 +140,11 @@ class ccl_selfcheck_test extends ccl_base_test;
     task run_seq();
         ccl_smoke_seq s = ccl_smoke_seq::type_id::create("selfcheck");
         expect_mismatch = 1'b1;
+        expect_err_id = "CCL_MISMATCH";
+        expect_err_engine = 0;
+        check_err_addr = 1'b1;
+        expect_err_addr = ccl_base_seq::win(0, 3);
+        expect_err_count = 1;
         ccl_mem_pkg::corrupt_next_write = 1'b1;
         s.start(env.agent.sqr);
     endtask
@@ -391,6 +429,17 @@ class ccl_err_sweep_test extends ccl_fault_test_base;
     endtask
 endclass
 
+// TP35: SPAD fault x abort/watchdog priority (SPEC 4.2.2).
+class ccl_prio2_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_prio2_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_prio2_seq s = ccl_prio2_seq::type_id::create("prio2");
+        ccl_mem_pkg::ready_pct = 100; ccl_mem_pkg::lat_min = 2; ccl_mem_pkg::lat_max = 2;
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
 // TP33: functional coverage closure (macro opcodes, op x abort, latency 1).
 class ccl_cov_close_test extends ccl_fault_test_base;
     `uvm_component_utils(ccl_cov_close_test)
@@ -408,6 +457,26 @@ class ccl_fsm_close_test extends ccl_fault_test_base;
     function new(string name, uvm_component parent); super.new(name, parent); endfunction
     task run_fault_seq();
         ccl_fsm_close_seq s = ccl_fsm_close_seq::type_id::create("fsm_close");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// TP36: data and shape edges.
+class ccl_edge_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_edge_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_edge_seq s = ccl_edge_seq::type_id::create("edge");
+        s.start(env.agent.sqr);
+    endtask
+endclass
+
+// NMAForge CCL UVM v1.8.1 P1 directed edge test (same-edge abort, fault+wd, FP32 subnormal).
+class ccl_v181_edge_test extends ccl_fault_test_base;
+    `uvm_component_utils(ccl_v181_edge_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+    task run_fault_seq();
+        ccl_v181_edge_seq s = ccl_v181_edge_seq::type_id::create("v181_edge");
         s.start(env.agent.sqr);
     endtask
 endclass

@@ -1,7 +1,8 @@
-// UVM package of the stand-alone compute-cluster bench.
+// UVM package of the stand-alone compute-cluster bench (NMAForge CCL UVM v1.8.1).
 package ccl_pkg;
     import uvm_pkg::*;
     import ai_accel_uvm_types_pkg::*;
+    import ccl_stimulus_pkg::*;
     `include "uvm_macros.svh"
 
     // Engine of an opcode, as ai_accel_compute_cluster starts it
@@ -24,6 +25,16 @@ package ccl_pkg;
     // complete with (-1: use the golden model). Consumed at launch.
     int expect_error[7] = '{default: -1};
 
+    // TP35: an alternative error code the next launch on an engine may
+    // complete with instead of expect_error (-1: none). Used when a sweep
+    // places the watchdog around an injected SPAD fault; the white-box
+    // priority monitor in tb_ccl_top decides which of the two is correct.
+    int expect_alt[7] = '{default: -1};
+    // TP35/TP37: edges from the launch to the first injected fault the
+    // engine saw, and from the launch to done, of each engine's last
+    // completed launch (0: no fault).
+    longint unsigned last_fault_delta[7], last_done_delta[7];
+
     // Fault class of the next launch per engine and the back-pressure phase,
     // for functional coverage (set by sequences/tests, sampled at launch).
     typedef enum int {F_NONE, F_PROT_RD, F_PROT_WR, F_PARITY, F_WATCHDOG, F_ABORT, F_RESET, F_CONFIG} fault_e;
@@ -33,6 +44,10 @@ package ccl_pkg;
 
     // TP13: the driver scrambles every launch field right after the launch.
     bit scramble_fields = 1'b0;
+
+    // Runtime mutation testing selector (+CCL_MUT=<name>) and stimulus mutation (+CCL_STIM_MUT=M01..M12).
+    string mut_id = "";
+    string stim_mut_id = "";
 
     // Build configuration (TP14). Without CNM, 0x20/0x21 complete with ERR_OP.
     localparam bit CNM_PRESENT = (`CCL_ENABLE_CNM != 0);
@@ -52,9 +67,13 @@ package ccl_pkg;
 
     `include "ccl_launch_item.svh"
     `include "ccl_launch_agent.svh"
+    `include "ccl_stimulus_checker.svh"
+    `include "ccl_mem_integrity_checker.svh"
+    `include "ccl_mutation_suite.svh"
     `include "ccl_scoreboard.svh"
     `include "ccl_coverage.svh"
     `include "ccl_env.svh"
     `include "ccl_sequences.svh"
     `include "ccl_tests.svh"
+    `include "ccl_stimulus_mutation_test.svh"
 endpackage

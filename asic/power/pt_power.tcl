@@ -41,6 +41,23 @@ redirect -file $rpt/check_power.rpt { check_power -verbose }
 update_power
 redirect -file $rpt/switching_activity.rpt { report_switching_activity }
 redirect -file $rpt/not_annotated.rpt      { report_switching_activity -list_not_annotated }
+redirect -file $rpt/not_annotated_seq.rpt  {
+    if {[catch {report_switching_activity -list_not_annotated -type registers} err]} {
+        puts "# fallback (-type registers unsupported: $err)"
+        report_switching_activity -list_not_annotated -hierarchy
+    }
+}
+redirect -file $rpt/sram_activity.rpt {
+    set sram_cells [get_cells -hier -quiet -filter $is_macro]
+    puts "# SRAM macro instances: [sizeof_collection $sram_cells]"
+    set shown 0
+    foreach_in_collection sc $sram_cells {
+        if {$shown >= 16} { break }
+        puts "--- [get_object_name $sc] ([get_attribute $sc ref_name]) ---"
+        report_switching_activity [get_pins -of_objects $sc -quiet]
+        incr shown
+    }
+}
 redirect -file $rpt/power.rpt              { report_power -nosplit -verbose }
 redirect -file $rpt/power_hier.rpt         { report_power -nosplit -hierarchy -levels 3 }
 redirect -file $rpt/power_groups.rpt       { report_power -nosplit -groups {register combinational sequential memory clock_network io_pad black_box} }

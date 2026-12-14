@@ -151,8 +151,12 @@ module ccl_spad_bfm (
                 if (req_write[i]) begin
                     note_write(i, req_start[i]);
                     if (!prot) begin
-                        write_word(word_addr(i), req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write});
-                        for (int b = 0; b < 4; b++) wr_log[i].push_back(word_addr(i) + b);
+                        automatic longint unsigned wa = word_addr(i) + ((i == 3) ? mut_matrix_addr_off : 0) + (mut_wr_addr_off ? 4 : 0);
+                        automatic bit [31:0] wd = req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write} ^ {31'd0, mut_wr_data_corrupt};
+                        write_word(wa, wd);
+                        for (int b = 0; b < 4; b++) wr_log[i].push_back(wa + b);
+                        mut_wr_addr_off = 1'b0;
+                        mut_wr_data_corrupt = 1'b0;
                     end
                     corrupt_next_write = 1'b0;
                     stat_word_writes++;
@@ -214,10 +218,11 @@ module ccl_spad_bfm (
             end
             if (grant[P_LINE] && line_write) note_write(3, req_start[P_LINE]);
             if (grant[P_LINE] && line_write && !denied(line_addr, 16) && !line_raw_error) begin
+                automatic longint unsigned la = {line_addr[31:4], 4'd0} + mut_matrix_addr_off;
                 for (int b = 0; b < 16; b++)
                     if (line_wstrb[b]) begin
-                        mem[{line_addr[31:4], 4'd0} + b] = line_wdata[b*8 +: 8];
-                        wr_log[3].push_back({line_addr[31:4], 4'd0} + b);
+                        mem[la + b] = line_wdata[b*8 +: 8];
+                        wr_log[3].push_back(la + b);
                     end
                 stat_line_writes++;
             end
@@ -235,7 +240,8 @@ module ccl_spad_bfm (
                     automatic word_rsp_t r = word_q[i].pop_front();
                     inflight[i]--;
                     engine_core_rsp_valid[i] <= 1'b1;
-                    engine_core_rsp_rdata[i*32 +: 32] <= r.data;
+                    engine_core_rsp_rdata[i*32 +: 32] <= r.data ^ {31'd0, mut_rsp_corrupt};
+                    mut_rsp_corrupt = 1'b0;
                     engine_core_rsp_error[i] <= r.err;
                     if (r.err) mark_fault(i, edge_count + 1);
                 end
@@ -253,7 +259,12 @@ module ccl_spad_bfm (
                 automatic cnm_rsp_t r = cnm_q.pop_front();
                 inflight[2]--;
                 cnm_rsp_valid <= r.lanes;
-                {cnm_data3, cnm_data2, cnm_data1, cnm_data0} <= {r.d[3], r.d[2], r.d[1], r.d[0]};
+                if (mut_cnm_lane_swap) begin
+                    {cnm_data3, cnm_data2, cnm_data1, cnm_data0} <= {r.d[3], r.d[2], r.d[0], r.d[1]};
+                    mut_cnm_lane_swap = 1'b0;
+                end else begin
+                    {cnm_data3, cnm_data2, cnm_data1, cnm_data0} <= {r.d[3], r.d[2], r.d[1], r.d[0]};
+                end
                 cnm_parity <= r.par;
                 cnm_protection_error <= r.prot;
                 if (r.prot) stat_prot_errors++;

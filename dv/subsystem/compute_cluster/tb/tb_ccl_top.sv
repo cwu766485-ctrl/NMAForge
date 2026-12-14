@@ -55,7 +55,15 @@ module tb_ccl_top;
 
     assign lif.req_valid = {kv_v, conv_v, sfu_v, mx_v, bk_v, fp_v, scalar_v};
     assign lif.req_write = {kv_w, conv_w, sfu_w, mx_w, bk_w, fp_w, scalar_w};
-    assign lif.req_addr  = {kv_a, conv_a, sfu_a, mx_a, bk_a, fp_a, scalar_a};
+    bit mut07_active = 1'b0;
+    always @(posedge aclk) begin
+        if (!lif.aresetn) mut07_active <= 1'b0;
+        else if (ccl_mem_pkg::mut_word_req_glitch && lif.req_valid[0] && !lif.req_ready[0])
+            mut07_active <= 1'b1;
+        else
+            mut07_active <= 1'b0;
+    end
+    assign lif.req_addr  = {kv_a, conv_a, sfu_a, mx_a, bk_a, fp_a, (scalar_a ^ {31'd0, mut07_active})};
     assign lif.req_wdata = {kv_d, conv_d, sfu_d, mx_d, bk_d, fp_d, scalar_d};
     assign lif.req_ready = core_ready;
     assign lif.banked_valid = banked_rv;
@@ -176,26 +184,93 @@ module tb_ccl_top;
                     (dut.conv_linebuffer_u.cycle_count >= dut.conv_linebuffer_u.watchdog_r);
         wd_now[6] = dut.kv_cache_u.watchdog_expired;
     end
-    bit [6:0] ev_seen, coinc;
+    // TP35: the same table with the SPAD error inputs. Event classes per
+    // engine and cycle (bit 0 abort, 1 watchdog, 2 protection - for Mixed FP
+    // read protection -, 3 Mixed FP write protection, 4 parity), taken at the
+    // engine's own SPAD error inputs while it is busy:
+    //   Scalar, CNM, Matrix, SFU: Abort > Watchdog > Protection > Parity
+    //   Mixed FP (nothing pending): Parity > Read prot > Write prot > Abort > Watchdog
+    //   Conv, KV: Watchdog > Abort > SPAD error (protection and parity merged, code 7)
+    // Two or more classes in the first event cycle of a task: the completion
+    // code must follow the table (strict, all engines). A first event alone
+    // followed by other classes in later cycles: the SPEC fixes "first
+    // sampled error wins" for Mixed FP only (strict); the other engines are
+    // counted per outcome for review (observation O2).
+    logic [4:0] ev_now[7];
+    always_comb begin
+        for (int e = 0; e < 7; e++) ev_now[e] = '0;
+        for (int e = 0; e < 7; e++) begin
+            ev_now[e][0] = lif.core_abort;
+            ev_now[e][1] = wd_now[e];
+        end
+        ev_now[0][2] = core_prot[0];
+        ev_now[0][4] = core_rsp_valid[0] && core_rsp_err[0];
+        ev_now[1][2] = core_prot[1] && !fp_w;
+        ev_now[1][3] = core_prot[1] && fp_w;
+        ev_now[1][4] = core_rsp_valid[1] && core_rsp_err[1];
+        ev_now[2][2] = core_prot[2] || ((|cnm_rsp) && cnm_prot);
+        ev_now[2][4] = |(cnm_rsp & cnm_par);
+        ev_now[3][2] = core_prot[3] || banked_prot || line_prot || line_raw;
+        ev_now[3][4] = (core_rsp_valid[3] && core_rsp_err[3]) || (banked_rsp && (|banked_par));
+        ev_now[4][2] = core_prot[4];
+        ev_now[4][4] = core_rsp_valid[4] && core_rsp_err[4];
+        for (int e = 5; e < 7; e++)
+            ev_now[e][2] = core_prot[e] || (core_rsp_valid[e] && core_rsp_err[e]);
+        // REQ-CL-029: the final write-back does not sample abort or the
+        // watchdog (Mixed FP ST_WRITE = 4'd6, SFU stream P_FINISH = 4'd12)
+        if (dut.mixed_precision_dot_core_u.state_r == 4'd6) ev_now[1][1:0] = 2'b00;
+        if (dut.tensor_sfu_u.stream_u.phase_r == 4'd12) ev_now[4][1:0] = 2'b00;
+    end
+    function automatic bit [3:0] prio_want(int e, bit [4:0] m);
+        if (e == 1) return m[4] ? 4'd5 : (m[2] || m[3]) ? 4'd6 : m[0] ? 4'd3 : 4'd4;
+        if (e >= 5) return m[1] ? 4'd4 : m[0] ? 4'd3 : 4'd7;
+        return m[0] ? 4'd3 : m[1] ? 4'd4 : m[2] ? 4'd6 : 4'd5;
+    endfunction
+    bit [6:0] ev_seen;
+    logic [4:0] ev_first[7], ev_later[7];
     int unsigned prio_coincidences[7], prio_errors;
+    int unsigned prio2_same[7], prio2_cross[7], prio2_cross_first[7], prio2_cross_other[7], prio2_raced[7];
+    int unsigned prio2_other_kinds[string];
     always @(posedge aclk) begin
         for (int e = 0; e < 7; e++) begin
-            if (lif.engine_done[e] && coinc[e]) begin
+            if (lif.engine_done[e] && ev_seen[e]) begin
                 automatic bit [3:0] got = lif.engine_error_code[e*4 +: 4];
-                automatic bit [3:0] want = (e == 5 || e == 6) ? 4'd4 : 4'd3;
-                prio_coincidences[e]++;
-                if (!lif.engine_error[e] || got != want) begin
-                    prio_errors++;
-                    uvm_pkg::uvm_report_error("CCL_PRIO", $sformatf(
-                        "engine %0d: abort and watchdog in the same first cycle, completed error=%0b code=%0d, SPEC priority wants %0d",
-                        e, lif.engine_error[e], got, want));
+                automatic bit [3:0] want = prio_want(e, ev_first[e]);
+                automatic bit multi = $countones(ev_first[e]) > 1;
+                if (multi) begin
+                    if (ev_first[e][1:0] == 2'b11) prio_coincidences[e]++;
+                    if (ev_first[e][4:2] != 0) prio2_same[e]++;
+                    if (!lif.engine_error[e] || got != want) begin
+                        prio_errors++;
+                        uvm_pkg::uvm_report_error("CCL_PRIO", $sformatf(
+                            "engine %0d: events %05b (abort,wd,prot,wprot,parity = bits 0..4) in the same first cycle, completed error=%0b code=%0d, SPEC priority wants %0d",
+                            e, ev_first[e], lif.engine_error[e], got, want));
+                    end
+                end else if ((ev_later[e] & ~ev_first[e]) != 0) begin
+                    prio2_cross[e]++;
+                    if (!lif.engine_error[e]) prio2_raced[e]++;
+                    else if (got == want) prio2_cross_first[e]++;
+                    else begin
+                        automatic string k = $sformatf("engine %0d first %05b later %05b code %0d", e, ev_first[e], ev_later[e], got);
+                        prio2_cross_other[e]++;
+                        if (!prio2_other_kinds.exists(k)) prio2_other_kinds[k] = 0;
+                        prio2_other_kinds[k] = prio2_other_kinds[k] + 1;
+                        if (e == 1) begin
+                            prio_errors++;
+                            uvm_pkg::uvm_report_error("CCL_PRIO", $sformatf(
+                                "engine 1 (Mixed FP): first event %05b, later %05b, completed code %0d, SPEC first-sampled error wants %0d",
+                                ev_first[e], ev_later[e], got, want));
+                        end
+                    end
                 end
             end
             if (!lif.engine_busy[e] || lif.engine_done[e]) begin
-                ev_seen[e] <= 1'b0; coinc[e] <= lif.engine_done[e] ? 1'b0 : coinc[e];
-            end else if (!ev_seen[e] && (lif.core_abort || wd_now[e])) begin
+                ev_seen[e] <= 1'b0; ev_first[e] <= '0; ev_later[e] <= '0;
+            end else if (!ev_seen[e] && ev_now[e] != 0) begin
                 ev_seen[e] <= 1'b1;
-                coinc[e] <= lif.core_abort && wd_now[e];
+                ev_first[e] <= ev_now[e];
+            end else if (ev_seen[e]) begin
+                ev_later[e] <= ev_later[e] | ev_now[e];
             end
         end
     end
@@ -203,6 +278,148 @@ module tb_ccl_top;
         $display("CCL_PRIO_SUMMARY coincidences scalar=%0d fp=%0d cnm=%0d matrix=%0d sfu=%0d conv=%0d kv=%0d errors=%0d",
                  prio_coincidences[0], prio_coincidences[1], prio_coincidences[2], prio_coincidences[3],
                  prio_coincidences[4], prio_coincidences[5], prio_coincidences[6], prio_errors);
+        for (int e = 0; e < 7; e++)
+            $display("CCL_PRIO2_SUMMARY engine %0d same_cycle_with_spad=%0d cross_cycle=%0d first_wins=%0d other=%0d clean=%0d",
+                     e, prio2_same[e], prio2_cross[e], prio2_cross_first[e], prio2_cross_other[e], prio2_raced[e]);
+        foreach (prio2_other_kinds[k]) $display("CCL_PRIO2_OTHER %s x%0d", k, prio2_other_kinds[k]);
+        $display("CCL_TILE_FWD consumes=%0d", tile_fwd_consumes);
+    end
+    // TP36: launches that took the Matrix elastic tile-forward consume path
+    int unsigned tile_fwd_consumes;
+    logic tile_fwd_q;
+    always @(posedge aclk) begin
+        tile_fwd_q <= dut.tensor_matrix_u.tile_forward_consume_active_r;
+        if (dut.tensor_matrix_u.tile_forward_consume_active_r && !tile_fwd_q) tile_fwd_consumes++;
+    end
+
+    // Level 3 Transaction & Read Response Integrity Monitor (independent of BFM internals).
+    always @(posedge aclk) begin
+        if (!lif.aresetn) begin
+            ccl_mem_pkg::clear_shadow_queues();
+        end else begin
+            // 1. Sample accepted read requests on DUT-BFM wires
+            for (int e = 0; e < 7; e++) begin
+                if (lif.req_valid[e] && lif.req_ready[e] && !lif.req_write[e]) begin
+                    ccl_mem_pkg::rd_txn_t t;
+                    bit [31:0] a = lif.req_addr[e*32 +: 32];
+                    t.channel = 0; t.engine = e; t.lane_mask = 4'b0001;
+                    t.addr[0] = {a[31:2], 2'd0};
+                    t.exp_data[0] = ccl_mem_pkg::read_word({a[31:2], 2'd0});
+                    t.exp_prot = ccl_mem_pkg::denied(a, 4) || (a[1:0] != 2'd0);
+                    t.req_edge = ccl_mem_pkg::edge_count;
+                    ccl_mem_pkg::word_rd_shadow[e].push_back(t);
+                end
+                if (lif.req_valid[e] && lif.req_ready[e] && lif.req_write[e]) begin
+                    bit [31:0] a = lif.req_addr[e*32 +: 32];
+                    if (!ccl_mem_pkg::denied(a, 4) && a[1:0] == 2'd0) begin
+                        ccl_mem_pkg::ccl_spad_transaction_t wt;
+                        wt.engine = e; wt.write = 1'b1;
+                        wt.addr = {a[31:2], 2'd0};
+                        wt.data = lif.req_wdata[e*32 +: 32];
+                        wt.strb = 4'hf;
+                        wt.accept_cycle = ccl_mem_pkg::edge_count;
+                        wt.response_cycle = 0;
+                        ccl_mem_pkg::spad_txn_log.push_back(wt);
+                        ccl_mem_pkg::spad_wr_txn[e].push_back(wt);
+                    end
+                end
+            end
+            if (line_v && line_ready && line_w && !ccl_mem_pkg::denied(line_a, 16) && !line_raw) begin
+                for (int b = 0; b < 4; b++) begin
+                    if (line_s[b*4 +: 4] != 4'd0) begin
+                        ccl_mem_pkg::ccl_spad_transaction_t wt;
+                        wt.engine = 3; wt.write = 1'b1;
+                        wt.addr = {line_a[31:4], 4'd0} + 4*b;
+                        wt.data = line_d[b*32 +: 32];
+                        wt.strb = line_s[b*4 +: 4];
+                        wt.accept_cycle = ccl_mem_pkg::edge_count;
+                        wt.response_cycle = 0;
+                        ccl_mem_pkg::spad_txn_log.push_back(wt);
+                        ccl_mem_pkg::spad_wr_txn[3].push_back(wt);
+                    end
+                end
+            end
+            if (banked_rv && banked_ready) begin
+                ccl_mem_pkg::rd_txn_t t;
+                t.channel = 1; t.engine = 3; t.lane_mask = 4'b1111;
+                t.exp_prot = ccl_mem_pkg::denied(banked_ra, 16) || (banked_ra[3:0] != 4'd0);
+                for (int b = 0; b < 4; b++) begin
+                    t.addr[b] = {banked_ra[31:4], 4'd0} + 4*b;
+                    t.exp_data[b] = ccl_mem_pkg::read_word(t.addr[b]);
+                end
+                t.req_edge = ccl_mem_pkg::edge_count;
+                ccl_mem_pkg::banked_rd_shadow.push_back(t);
+            end
+            if ((|cnm_v) && (&cnm_ready)) begin
+                ccl_mem_pkg::rd_txn_t t;
+                bit [31:0] ca[4];
+                ca[0] = cnm_a0; ca[1] = cnm_a1; ca[2] = cnm_a2; ca[3] = cnm_a3;
+                t.channel = 2; t.engine = 2; t.lane_mask = cnm_v; t.exp_prot = 1'b0;
+                for (int b = 0; b < 4; b++) begin
+                    t.addr[b] = {ca[b][31:2], 2'd0};
+                    t.exp_data[b] = cnm_v[b] ? ccl_mem_pkg::read_word(t.addr[b]) : 32'd0;
+                    if (cnm_v[b] && (ccl_mem_pkg::denied(ca[b], 4) || (ca[b][1:0] != 2'd0))) t.exp_prot = 1'b1;
+                end
+                t.req_edge = ccl_mem_pkg::edge_count;
+                ccl_mem_pkg::cnm_rd_shadow.push_back(t);
+            end
+
+            // 2. Check read responses against shadow queues
+            for (int e = 0; e < 7; e++) begin
+                if (core_rsp_valid[e]) begin
+                    if (ccl_mem_pkg::word_rd_shadow[e].size() == 0) begin
+                        ccl_mem_pkg::rd_rsp_orphan_errors++;
+                    end else begin
+                        ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::word_rd_shadow[e].pop_front();
+                        bit [31:0] got = core_rsp_rdata[e*32 +: 32];
+                        ccl_mem_pkg::rd_rsp_checked++;
+                        if (ccl_mem_pkg::edge_count < t.req_edge)
+                            ccl_mem_pkg::rd_rsp_order_errors++;
+                        if (!core_rsp_err[e] && !t.exp_prot && got !== t.exp_data[0])
+                            ccl_mem_pkg::rd_rsp_data_errors++;
+                        begin
+                            ccl_mem_pkg::ccl_spad_transaction_t rt;
+                            rt.engine = e; rt.write = 1'b0; rt.addr = t.addr[0][31:0];
+                            rt.data = got; rt.strb = 4'hf;
+                            rt.accept_cycle = t.req_edge; rt.response_cycle = ccl_mem_pkg::edge_count;
+                            ccl_mem_pkg::spad_txn_log.push_back(rt);
+                        end
+                    end
+                end
+            end
+            if (banked_rsp) begin
+                if (ccl_mem_pkg::banked_rd_shadow.size() == 0) begin
+                    ccl_mem_pkg::rd_rsp_orphan_errors++;
+                end else begin
+                    ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::banked_rd_shadow.pop_front();
+                    bit [31:0] bd[4];
+                    bd[0] = bd0; bd[1] = bd1; bd[2] = bd2; bd[3] = bd3;
+                    ccl_mem_pkg::rd_rsp_checked++;
+                    if (ccl_mem_pkg::edge_count < t.req_edge)
+                        ccl_mem_pkg::rd_rsp_order_errors++;
+                    if (!t.exp_prot && (|banked_par) == 1'b0) begin
+                        for (int b = 0; b < 4; b++)
+                            if (bd[b] !== t.exp_data[b]) ccl_mem_pkg::rd_rsp_data_errors++;
+                    end
+                end
+            end
+            if (|cnm_rsp) begin
+                if (ccl_mem_pkg::cnm_rd_shadow.size() == 0) begin
+                    ccl_mem_pkg::rd_rsp_orphan_errors++;
+                end else begin
+                    ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::cnm_rd_shadow.pop_front();
+                    bit [31:0] cd[4];
+                    cd[0] = cd0; cd[1] = cd1; cd[2] = cd2; cd[3] = cd3;
+                    ccl_mem_pkg::rd_rsp_checked++;
+                    if (ccl_mem_pkg::edge_count < t.req_edge)
+                        ccl_mem_pkg::rd_rsp_order_errors++;
+                    if (!t.exp_prot && !cnm_prot && (|cnm_par) == 1'b0) begin
+                        for (int b = 0; b < 4; b++)
+                            if (t.lane_mask[b] && cd[b] !== t.exp_data[b]) ccl_mem_pkg::rd_rsp_data_errors++;
+                    end
+                end
+            end
+        end
     end
 
     initial begin

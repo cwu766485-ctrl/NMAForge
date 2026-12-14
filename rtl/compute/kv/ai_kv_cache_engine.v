@@ -53,6 +53,7 @@ module ai_kv_cache_engine(
   // start cycle, and another engine's launch may change them mid-command.
   reg qk_mode_r;
   reg [4:0] scatter_byte_shift_r;
+
   wire valid_operation = (op_mode == OP_KV_WRITE) || (op_mode == OP_KV_READ);
   wire starts_kv_write = (op_mode == OP_KV_WRITE);
   wire matrix_b_append = (flags == KV_FLAG_MATRIX_B_APPEND);
@@ -163,6 +164,7 @@ module ai_kv_cache_engine(
   wire [31:0] scatter_write_data =
       (data_r & ~(32'h0000_00ff << scatter_byte_shift_r)) |
       ({24'd0,scatter_source_byte} << scatter_byte_shift_r);
+
   always @(*) begin
     spad_valid=0; spad_write=0; spad_addr=0;
     spad_wdata=(state_r == ST_SCATTER_WRITE) ? scatter_write_data : data_r;
@@ -179,6 +181,7 @@ module ai_kv_cache_engine(
       spad_valid=1; spad_write=1; spad_addr=qk_cache_word_addr;
     end
   end
+  
   always @(posedge clk or negedge resetn) begin
     if(!resetn) begin
       state_r<=ST_IDLE; busy<=0; done<=0; error<=0; error_code<=0; result<=0; cycle_count<=0; element_count<=0; index_r<=0;

@@ -46,6 +46,12 @@ smoke: compile
 # Regression: smoke, checker self-check and seeded random/stress runs (see regress.sh).
 REGRESS_SEEDS ?= 1 2 3 4 5
 MIXED_SEEDS ?= 1 2 3 4 5 6 7 8 9 10
-.PHONY: regress
+.PHONY: regress mutation stim_mutation
 regress: compile
 	bash regress.sh "$(REPO)" "$(OUT)" "$(RUN_STAMP)" "$(REGRESS_SEEDS)" "$(MIXED_SEEDS)"
+
+mutation: compile
+	OUT="$(OUT)" VCS="$(VCS)" bash run_mutations.sh
+
+stim_mutation: compile
+	OUT="$(OUT)" bash run_stimulus_mutations.sh

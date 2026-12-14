@@ -12,6 +12,7 @@
 | 文件 | 内容 |
 |---|---|
 | `fm.tcl` | RTL（与 DC 同一份源列表 `asic/syn/scripts/rtl_list.tcl`、同样的 `NMA_PARAMS`、无 define）对 DC 网表，读 DC 写出的 SVF |
+| `fm_hier.tcl` | 分层 / blackbox / 单子模块 LEC 入口（`asic/run.sh lec_hier <run>`），通过 `NMA_FM_HIER_MODE=generate\|run\|blackbox\|subdesign` 控制 |
 
 ## 用法
 

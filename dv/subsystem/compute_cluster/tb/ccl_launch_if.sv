@@ -56,7 +56,7 @@ interface ccl_launch_if(input logic aclk);
 
     clocking mon_cb @(posedge aclk);
         default input #1step;
-        input aresetn, core_start, start_engine, core_abort, launch_op, launch_src0, launch_src1,
+        input aresetn, launch_valid, core_start, start_engine, core_abort, launch_op, launch_src0, launch_src1,
               launch_dst, launch_length, launch_m, launch_n, launch_k,
               launch_shift, launch_activation, launch_bias_base,
               launch_bias_enable, launch_flags, launch_aux0,
