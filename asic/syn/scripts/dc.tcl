@@ -27,8 +27,9 @@ set_app_var hdlin_enable_hier_map true
 
 # Product source list with the memories replaced by their ASIC forms
 # (shared with Formality and the ASIC simulation).
+set rtl_repo [expr {[info exists ::env(NMA_RTL_REPO)] ? $::env(NMA_RTL_REPO) : $repo}]
 source $repo/asic/syn/scripts/rtl_list.tcl
-set rtl [nma_rtl_list $repo]
+set rtl [nma_rtl_list $rtl_repo]
 lappend rtl $::env(NMA_SRAM_WRAPPER)
 redirect -tee -file $out/reports/analyze.rpt {
     if {![analyze -format sverilog -work WORK $rtl]} { puts "NMA_FAIL analyze"; exit 2 }

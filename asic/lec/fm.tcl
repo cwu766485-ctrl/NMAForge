@@ -41,8 +41,9 @@ set_svf $out/netlist/$top.svf
 
 foreach db [concat $::env(NMA_STD_DB_$corner) $::env(NMA_SRAM_DB_$corner)] { read_db $db }
 
+set rtl_repo [expr {[info exists ::env(NMA_RTL_REPO)] ? $::env(NMA_RTL_REPO) : $repo}]
 source $repo/asic/syn/scripts/rtl_list.tcl
-set rtl [nma_rtl_list $repo]
+set rtl [nma_rtl_list $rtl_repo]
 lappend rtl $::env(NMA_SRAM_WRAPPER)
 if {![read_sverilog -r $rtl]} { puts "NMA_FAIL lec: read reference"; exit 3 }
 if {$::env(NMA_PARAMS) eq ""} { set ok [set_top r:/WORK/$top] } \

@@ -47,6 +47,7 @@ redirect -file $rpt/not_annotated_seq.rpt  {
         report_switching_activity -list_not_annotated -hierarchy
     }
 }
+set is_macro [join [lmap m $::env(NMA_SRAM_MACRO) {set _ "ref_name==$m"}] " || "]
 redirect -file $rpt/sram_activity.rpt {
     set sram_cells [get_cells -hier -quiet -filter $is_macro]
     puts "# SRAM macro instances: [sizeof_collection $sram_cells]"
@@ -54,7 +55,13 @@ redirect -file $rpt/sram_activity.rpt {
     foreach_in_collection sc $sram_cells {
         if {$shown >= 16} { break }
         puts "--- [get_object_name $sc] ([get_attribute $sc ref_name]) ---"
-        report_switching_activity [get_pins -of_objects $sc -quiet]
+        if {[catch {report_switching_activity [get_pins -of_objects $sc -quiet]} err]} {
+            foreach_in_collection sp [get_pins -of_objects $sc -quiet] {
+                set tr [get_attribute -quiet $sp toggle_rate]
+                set sp_val [get_attribute -quiet $sp static_probability]
+                puts "  [get_object_name $sp] dir=[get_attribute -quiet $sp direction] toggle_rate=$tr sp=$sp_val"
+            }
+        }
         incr shown
     }
 }
@@ -93,7 +100,6 @@ set d [current_design]
 set total   [get_attribute $d total_power]
 set dynamic [get_attribute $d dynamic_power]
 set leakage [get_attribute $d leakage_power]
-set is_macro [join [lmap m $::env(NMA_SRAM_MACRO) {set _ "ref_name==$m"}] " || "]
 set memory 0.0
 foreach_in_collection c [get_cells -hier -quiet -filter $is_macro] {
     set memory [expr {$memory + [get_attribute $c total_power]}]

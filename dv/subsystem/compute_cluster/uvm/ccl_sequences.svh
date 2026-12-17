@@ -1914,19 +1914,24 @@ class ccl_v181_edge_seq extends ccl_base_seq;
         wait_engine_idle(e);
         fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
         it.length = 16; it.k = 16; it.m = 16; it.n = 16;
+        if (op == 8'h21 && !CNM_PRESENT) expect_error[2] = ERR_OP;
+        if (op == 8'h16) begin it.m = 4; it.n = 4; it.src0_stride = 16; it.dst_stride = 16; end
+        if (op == 8'h43) begin it.aux0 = {16'd1, 16'd1}; it.src0_stride = 16; it.src1_stride = 64; end
         it.abort_same_edge = 1'b1;
         launch(it);
         wait_engine_idle(e);
     endtask
 
-    task fault_plus_watchdog_case(int e, bit parity);
+    task fault_plus_watchdog_case(int e, bit parity, bit [31:0] wd_limit);
         ccl_launch_item it;
-        bit [7:0] op = (e == 0) ? 8'h10 : (e == 1) ? 8'h51 : (e == 3) ? 8'h30 : 8'h40;
-        if (e == 4) op = 8'h32;
+        bit [7:0] op = (e == 0) ? 8'h10 : (e == 1) ? 8'h51 : (e == 3) ? 8'h30 :
+                       (e == 4) ? 8'h32 : (e == 5) ? 8'h16 : 8'h43;
         it = new_item(op, e);
         wait_engine_idle(e);
         fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
         it.length = 16; it.k = 16; it.m = 16; it.n = 16;
+        if (e == 5) begin it.m = 4; it.n = 4; it.src0_stride = 16; it.dst_stride = 16; end
+        if (e == 6) begin it.aux0 = {16'd1, 16'd1}; it.src0_stride = 16; it.src1_stride = 64; end
         if (parity) begin
             ccl_mem_pkg::eparity_arm[e] = 1'b1;
             ccl_mem_pkg::eparity_skip[e] = 0;
@@ -1937,20 +1942,39 @@ class ccl_v181_edge_seq extends ccl_base_seq;
         end
         expect_error[e] = fault_code(e, parity);
         expect_alt[e] = ERR_WATCHDOG;
-        watchdog_next = 32'd2;
+        watchdog_next = wd_limit;
         launch(it);
         watchdog_next = 0;
         wait_engine_idle(e);
     endtask
 
-    task fp_subnormal_boundary(bit fp16);
+    task fp_subnormal_boundary(bit fp16, int variant);
         ccl_launch_item it = new_item(fp16 ? 8'h51 : 8'h50, 1);
         bit [15:0] a[4], b[4];
         wait_engine_idle(1);
-        a = fp16 ? '{16'h0001, 16'h03ff, 16'h8001, 16'h0400} :
-                   '{16'h0001, 16'h007f, 16'h8001, 16'h0080};
-        b = fp16 ? '{16'h3c00, 16'h3c00, 16'h3c00, 16'h3c00} :
-                   '{16'h3f80, 16'h3f80, 16'h3f80, 16'h3f80};
+        case (variant)
+            0: begin
+                // Subnormal extrema + sign
+                a = fp16 ? '{16'h0001, 16'h03ff, 16'h8001, 16'h0400} :
+                           '{16'h0001, 16'h007f, 16'h8001, 16'h0080};
+                b = fp16 ? '{16'h3c00, 16'h3c00, 16'h3c00, 16'h3c00} :
+                           '{16'h3f80, 16'h3f80, 16'h3f80, 16'h3f80};
+            end
+            1: begin
+                // Subnormal-to-normal carry-out across 2^-126 (BF16) / 2^-14 (FP16)
+                a = fp16 ? '{16'h03ff, 16'h0001, 16'h83ff, 16'h8001} :
+                           '{16'h007f, 16'h0001, 16'h807f, 16'h8001};
+                b = fp16 ? '{16'h3c00, 16'h3c00, 16'h3c00, 16'h3c00} :
+                           '{16'h3f80, 16'h3f80, 16'h3f80, 16'h3f80};
+            end
+            default: begin
+                // Tie-to-even subnormal carry
+                a = fp16 ? '{16'h03ff, 16'h0002, 16'h0001, 16'h8001} :
+                           '{16'h1f80, 16'h1f80, 16'h0001, 16'h0000};
+                b = fp16 ? '{16'h3c00, 16'h3c00, 16'h3c00, 16'h3c00} :
+                           '{16'h1fc0, 16'h9f80, 16'h3f80, 16'h0000};
+            end
+        endcase
         it.length = 4; it.k = 4; it.m = 1; it.n = 1;
         for (int i = 0; i < 2; i++) begin
             ccl_mem_pkg::write_intended_word(it.src0 + 4*i, {a[2*i+1], a[2*i]});
@@ -1964,13 +1988,27 @@ class ccl_v181_edge_seq extends ccl_base_seq;
     endtask
 
     task body();
+        // 1. Abort + Launch same-edge across all 7 engines
         abort_same_edge_case(8'h10, 0);
+        abort_same_edge_case(8'h51, 1);
+        abort_same_edge_case(8'h21, 2);
         abort_same_edge_case(8'h30, 3);
         abort_same_edge_case(8'h32, 4);
-        fault_plus_watchdog_case(0, 1'b0);
-        fault_plus_watchdog_case(1, 1'b1);
-        fault_plus_watchdog_case(3, 1'b0);
-        fp_subnormal_boundary(1'b1);
-        fp_subnormal_boundary(1'b0);
+        abort_same_edge_case(8'h16, 5);
+        abort_same_edge_case(8'h43, 6);
+        // 2. Protection/Parity + Watchdog sweep (wd=1..4)
+        for (int wd = 1; wd <= 4; wd++) begin
+            fault_plus_watchdog_case(0, 1'b0, wd);
+            fault_plus_watchdog_case(1, 1'b1, wd);
+            fault_plus_watchdog_case(3, 1'b0, wd);
+            fault_plus_watchdog_case(4, 1'b1, wd);
+            fault_plus_watchdog_case(5, 1'b0, wd);
+            fault_plus_watchdog_case(6, 1'b1, wd);
+        end
+        // 3. FP32 subnormal rounding carry boundaries
+        for (int v = 0; v < 3; v++) begin
+            fp_subnormal_boundary(1'b1, v);
+            fp_subnormal_boundary(1'b0, v);
+        end
     endtask
 endclass

@@ -1,5 +1,42 @@
 # Project update log
 
+## V1.8 Final ASIC LEC & Low-Power Closure (R17–R21) — 2026-12-17
+
+Branch `nmaforge-v1.8-asic-lec-power`; unified pre-layout signoff on frozen `7bad77d1` RTL (`NMA_RTL_REPO=/home/ray/workspace/NMAForge-v19w`, `28nm`, `400 MHz / 2.5 ns`, `ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32`, pre-layout / ideal clock / zero wire load; see [V1.8_ASIC_RELEASE_MANIFEST.md](file:///home/ray/workspace/NMAForge/docs/verification/V1.8_ASIC_RELEASE_MANIFEST.md)):
+
+- **R17 LEC-Friendly Synthesis (`r17_top_2p5ns_lec_friendly_cg` vs fair `r17_top_2p5ns_lec_friendly_base`)**:
+  - Compiled without `-retime` using `-no_autoungroup -no_boundary_optimization` (`DC V-2023.12-SP1`, `2.1 ns`, `SSM40`, `MVT`).
+  - `r17` CG: `2,085` ICGs (`99.09%` flops gated), Total area `1,736,380.8 um^2` (Macro `1,321,077.2 um^2` / 38 macros, Comb `250,864.5 um^2`, Seq `164,439.1 um^2`), `583,392` leaf cells, DC WNS `0.000 ns`.
+  - `r17` Base (`NMA_CLOCK_GATING=0`): Total area `1,783,566.0 um^2`, `680,327` leaf cells, DC WNS `0.001 ns`.
+- **R18 Formality LEC (`r17_top_2p5ns_lec_friendly_cg`, `V-2023.12-SP3`)**:
+  - 100% SVF processed (`8,054` Accepted / `13` Rejected / `0` Unsupported / `0` Unprocessed; `213` `boundary` commands matched `1:1` with `213` internal `datapath` blocks).
+  - Full-chip matching: `95,953` compare points matched by name, `0` unmatched primary/blackbox ports (`64` Ref dead-storage DFFs in `tensor_matrix_u/{a,b}_stage_words_r_reg`, `2,085` Impl ICG latches).
+  - Hierarchical verification: **95 / 96** subdesigns + **Full Top `ai_accel_top`** (`14,425P / 0F / 0A / 0U`) **`Verification SUCCEEDED`**. `ai_tensor_matrix_core_0` closed `0F / 0A` across all runs (`28,348P / 432U` 98% in 4-core hierarchical; `26,418P / 2,362U` in 45m `s6`).
+- **R19 Five-Corner STA & ICG Audit (`r17` CG @ `2.5 ns`, `PT V-2023.12-SP2`)**:
+  - `0` Setup / Out-Setup / Recovery / Min-Period / Min-Pulse-Width / Max-Trans / Max-Cap / Unconstrained violations across all 5 corners (`SS125`, `SSM40`, `TT25`, `FFM40`, `FF125`) at both `1.0x` (`SSM40 +0.481560 ns`) and `1.1x` (`SSM40 +0.444717 ns`) derate.
+  - Pre-CTS ideal-clock hold (`-0.008` to `-0.034 ns`) and async-reset `CDN` removal (`-0.019 ns` at `SS125`) tracked for APR CTS/reset-tree closure.
+  - 5-corner `sta_audit`: `2,085` ICGs, `2,085/4,170` Met (`0` Violated) for `clock_gating_setup` and `clock_gating_hold`; `2,085` `TE` `constant_disabled` checks registered for DFT Test Mode.
+- **R20 Fair PrimePower Comparison (`r17` CG vs `r17` Base @ `400 MHz`, `saif_map=1`)**:
+  - `decode` (`1,144,336` cycles): `TT25` `49.540 mW` (`46.336` dyn, `141.726 uJ`) vs Base `156.087 mW` (**-68.3% total / -69.7% dynamic**); `FF125` `333.233 mW` vs `522.863 mW`.
+  - `qdma` (`79,749` cycles): `TT25` `19.025 mW` (`15.842` dyn, `3.793 uJ`) vs Base `136.136 mW` (**-86.0% total / -88.1% dynamic**); `FF125` `287.724 mW` vs `495.609 mW`.
+  - Sequential SAIF annotation: `83.96%` direct + `16.04%` propagated (`0.00%` default/unannotated).
+- **R21 Functional Regression & Closure**:
+  - `ai_no_cnm_check` (`AI_NO_CNM_PASS cap2=0x7ff vdot=ERR_OP gemv=ERR_OP`), `asic/syn/tb/run_spad_checks.sh` (`SPAD_ASIC_CHECKS_PASS`, behavioral + foundry macro), `decode` (`1,144,273` cycles), and `qdma` (`79,686` cycles) all PASS on `7bad77d1`. V1.8 closed; ready for simplified functional GLS.
+
+## V1.8 ASIC STA clock-gating audit, decode SAIF power & hierarchical LEC triage — 2026-12-15
+
+Branch `nmaforge-v1.8-asic-lec-power`; runs on `7bad77d1` (`r15_top_2p5ns_dc2p1_v19cg` vs `r16_top_2p5ns_dc2p1_v19base`, pre-layout / ideal clock / zero wire load):
+
+- **STA `sta_audit` (`r15`, SS125, 2.5 ns)**: `icg_cells=2082`; all 2,082 functional `E`-pin setup and 2,082 hold checks Met (0 violated). All 4,164 untested checks are `TE`-pin `constant_disabled` (`TE=0` in functional mode).
+- **Real INT4 `decode_stream` (`prog_i4`, 290 descriptors, 1,144,336 cycles) ASIC SAIF + PrimePower (`saif_map=1`)**:
+  - `TT25`: `r15` **55.984 mW** (`160.161 µJ`, dynamic `52.819`, leakage `3.166`, memory `23.731`) vs `r16` **155.417 mW** (`444.623 µJ`, dynamic `152.206`, leakage `3.211`, memory `23.668`) — **−64.0%** total power with clock gating.
+  - `FF125`: `r15` **340.039 mW** (leakage `262.446`) vs `r16` **517.018 mW** (leakage `266.342`).
+  - `qdma` (`TT25`, 79,749 cycles): `r15` **24.863 mW** vs `r16` **135.856 mW** (**−81.7%**). Sequential annotation: 83.95% SAIF + 16.05% propagated (0% default/unannotated); SRAM input pins carry real SAIF/propagated toggle rates.
+- **Hierarchical Formality LEC (`r15` vs `7bad77d1`)**:
+  - `blackbox` (`ai_tensor_matrix_core*` + `ai_tensor_sfu_core`, 20m timeout): `FAILED` (`passing=10220 failing=2901 aborted=0 unverified=31387`).
+  - `subdesign` (`ai_tensor_sfu_core`, 15m timeout): `FAILED` (`passing=829 failing=34 aborted=0 unverified=6598`).
+  - `generate` (`write_hierarchical_verification_script`): stalled at 81% SVF (7.0 GB RSS, >1h) due to DC `-retime` SVF guides; also identified Matrix parameter is `ENABLE_GEMM_B_TILE_CACHE=0` and standalone subdesign lacks 213 cross-boundary constraints. A clean non-`-retime` compile (`-no_autoungroup -no_boundary_optimization`) is recommended for full Formality `SUCCEEDED`.
+
 ## V1.8 ASIC LEC, SAIF power and DC clock gating — 2026-12-11
 
 Branch `nmaforge-v1.8-asic-lec-power`; runs on RTL `7bad77d1` (V1.9). DC

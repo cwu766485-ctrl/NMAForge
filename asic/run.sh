@@ -60,7 +60,11 @@ fi
 
 if [[ $NMA_STAGE == libs ]]; then
     mkdir -p "$NMA_SRAM_DB_DIR"
-    cd "$NMA_OUT" && lc_shell -f "$NMA_REPO/asic/syn/scripts/sram_lib2db.tcl" | tee lc.log
+    if [[ $NMA_STAGE == power ]]; then
+    export NMA_SAIF="$(readlink -f "${NMA_SAIF:?NMA_SAIF=<file.saif> is required}")"
+    [[ -f $NMA_SAIF ]] || { echo "no SAIF $NMA_SAIF" >&2; exit 2; }
+fi
+cd "$NMA_OUT" && lc_shell -f "$NMA_REPO/asic/syn/scripts/sram_lib2db.tcl" | tee lc.log
     exit
 fi
 if [[ $NMA_STAGE == gls ]]; then
@@ -70,6 +74,10 @@ for v in NMA_STD_DB_$NMA_DC_CORNER NMA_SRAM_DB_$NMA_DC_CORNER NMA_SRAM_WRAPPER N
     [[ -n ${!v:-} ]] || { echo "BLOCKED_ENV: $v is unset" >&2; exit 127; }
     for f in ${!v}; do [[ -f $f ]] || { echo "BLOCKED_ENV: $v: no file $f" >&2; exit 127; }; done
 done
+if [[ $NMA_STAGE == power ]]; then
+    export NMA_SAIF="$(readlink -f "${NMA_SAIF:?NMA_SAIF=<file.saif> is required}")"
+    [[ -f $NMA_SAIF ]] || { echo "no SAIF $NMA_SAIF" >&2; exit 2; }
+fi
 cd "$NMA_OUT"
 if [[ $NMA_STAGE == sta ]]; then
     for c in ${NMA_PT_CORNERS:-SS125 SSM40 TT25 FFM40 FF125}; do
@@ -102,8 +110,6 @@ if [[ $NMA_STAGE == lec_hier ]]; then
     exit
 fi
 if [[ $NMA_STAGE == power ]]; then
-    export NMA_SAIF="$(readlink -f "${NMA_SAIF:?NMA_SAIF=<file.saif> is required}")"
-    [[ -f $NMA_SAIF ]] || { echo "no SAIF $NMA_SAIF" >&2; exit 2; }
     export NMA_WORKLOAD="${NMA_WORKLOAD:-$(basename "$NMA_SAIF" .saif)}"
     export NMA_SAIF_STRIP="${NMA_SAIF_STRIP:-tb_ai_accel_smoke/dut}"
     w="${NMA_SAIF%.saif}.window"
@@ -115,9 +121,10 @@ if [[ $NMA_STAGE == power ]]; then
     exit
 fi
 {
-    echo "commit=$(git -C "$NMA_REPO" rev-parse HEAD)"
-    echo "rtl_dirty=$(git -C "$NMA_REPO" status --porcelain -- rtl | grep -cE '\.(v|sv|svh)$' || true)"
-    echo "rtl_sha256=$(cd "$NMA_REPO" && cat $(sed -n 's#^\.\./\.\./##p' dv/spyglass/a8_rtl.f) asic/syn/rtl/ai_*_asic.v | sha256sum | cut -d' ' -f1)"
+    rtl_repo="${NMA_RTL_REPO:-$NMA_REPO}"
+    echo "commit=$(git -C "$rtl_repo" rev-parse HEAD)"
+    echo "rtl_dirty=$(git -C "$rtl_repo" status --porcelain -- rtl | grep -cE '\.(v|sv|svh)$' || true)"
+    echo "rtl_sha256=$(cd "$rtl_repo" && cat $(sed -n 's#^\.\./\.\./##p' "$NMA_REPO/dv/spyglass/a8_rtl.f") "$NMA_REPO/asic/syn/rtl"/ai_*_asic.v | sha256sum | cut -d' ' -f1)"
     echo "stage=$NMA_STAGE top=$NMA_TOP params=$NMA_PARAMS period_ns=$NMA_PERIOD_NS corner=$NMA_DC_CORNER vt=${NMA_VT:-SVT} compile_opts=$NMA_COMPILE_OPTS clock_gating=$NMA_CLOCK_GATING cg_min_bits=$NMA_CG_MIN_BITS cg_max_fanout=$NMA_CG_MAX_FANOUT"
     echo "tool=$(readlink -f "$(command -v dc_shell)" | grep -oE '[A-Z]-20[0-9.]+(-SP[0-9]+)?' | head -1)"
     echo "started=$(date -u +%FT%TZ)"

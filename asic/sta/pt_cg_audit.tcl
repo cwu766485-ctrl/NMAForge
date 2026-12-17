@@ -37,7 +37,7 @@ foreach_in_collection c $icgs {
         set pdir [get_attribute -quiet $p direction]
         set pconst [get_attribute -quiet $p constant_value]
         if {[regexp -nocase {(se|te|test|scan)} $pname]} {
-            append te_info " $pname(dir=$pdir,const=$pconst)"
+            append te_info " ${pname}(dir=$pdir,const=$pconst)"
         }
     }
     if {$shown < 200} {

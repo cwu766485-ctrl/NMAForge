@@ -30,9 +30,15 @@ def run_builtin_vectors():
     # 1.5*2^-128 - 2^-128 -> FP32 subnormal (0.5 * 2^-128 = 2^-129)
     sub_bits = fp_dot_fp32([0x1F80, 0x1F80], [0x1FC0, 0x9F80], fp16=False)
     assert sub_bits != 0 and (sub_bits & 0x7F800000) == 0
+    # Subnormal-to-normal carry-out across 2^-126: (127*2^-133) + (1*2^-133) = 2^-126 (normal exp=1)
+    norm_carry = fp_dot_fp32([0x007F, 0x0001], [0x3F80, 0x3F80], fp16=False)
+    assert norm_carry == 0x00800000
+    # Negative subnormal-to-normal carry-out: -2^-126
+    neg_carry = fp_dot_fp32([0x807F, 0x8001], [0x3F80, 0x3F80], fp16=False)
+    assert neg_carry == 0x80800000
     # 1 - 2^-24 + 1 -> 2.0 (rounding carry)
     assert fp_dot_fp32([0x3F80, 0x3380, 0x3F80], [0x3F80, 0xBF80, 0x3F80], fp16=False) == float_to_fp32_bits(2.0)
-    return 11
+    return 13
 
 
 def cross_check_trace(trace_path):

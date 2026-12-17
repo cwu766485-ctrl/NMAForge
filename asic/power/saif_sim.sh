@@ -54,8 +54,10 @@ esac
 mkdir -p "$out"; cd "$out"
 
 # Source list: the DC list with the scratchpad replaced by its mirrored copy.
-python3 "$repo/asic/syn/tb/mirror_scratchpad.py" "$repo/asic/syn/rtl/ai_scratchpad_asic.v" mirror_scratchpad.v
-tclsh "$repo/asic/syn/scripts/rtl_list.tcl" "$repo" \
+py="${NMA_PYTHON:-python3}"
+rtl_repo="${NMA_RTL_REPO:-$repo}"
+"$py" "$repo/asic/syn/tb/mirror_scratchpad.py" "$repo/asic/syn/rtl/ai_scratchpad_asic.v" mirror_scratchpad.v
+tclsh "$repo/asic/syn/scripts/rtl_list.tcl" "$rtl_repo" \
     | sed "s#^.*/asic/syn/rtl/ai_scratchpad_asic.v\$#$out/mirror_scratchpad.v#" > rtl.f
 grep -q mirror_scratchpad.v rtl.f || { echo "scratchpad not found in the ASIC list" >&2; exit 1; }
 echo "$NMA_SRAM_WRAPPER" >> rtl.f
@@ -70,7 +72,7 @@ vcs_args=(vcs -full64 -sverilog -timescale=1ns/1ps -debug_access+all +memcbk +de
     "+incdir+$out" "+incdir+$repo/dv/block/control/agent" "+incdir+$repo/dv/block/dma/agent"
     "+incdir+$sim/fixtures" -top tb_ai_accel_smoke)
 # The testbench includes the mapper fixture; generate it here, not in the source tree.
-python3 "$repo/sw/tools/cimforge_mapper.py" --svh "$out/ai_transformer_workload.svh" \
+"$py" "$repo/sw/tools/cimforge_mapper.py" --svh "$out/ai_transformer_workload.svh" \
     --manifest "$out/transformer_manifest.json" \
     --decode-mapping-policy gemm --spad-bytes $((16*32768)) > mapper.log
 window=()
@@ -78,7 +80,7 @@ window=()
 [[ -n ${NMA_SAIF_STOP:-} ]] && window+=("+SAIF_STOP_CYCLE=$NMA_SAIF_STOP")
 
 if [[ $workload == qdma ]]; then
-    python3 "$repo/sw/compiler/qdma_selftest.py" --out "$program_dir" > qdma_gen.log 2>&1
+    "$py" "$repo/sw/compiler/qdma_selftest.py" --out "$program_dir" > qdma_gen.log 2>&1
 fi
 # Keep the plusarg short because the testbench uses fixed-width file paths.
 ln -s "$program_dir" program

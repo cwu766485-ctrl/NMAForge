@@ -17,6 +17,7 @@ package ai_accel_tests_pkg;
     `include "sequences/ai_compute_cluster_spad_map.svh"
     `include "sequences/ai_compute_cluster_e2e_seq.svh"
     `include "sequences/ai_v17_matrix_sfu_qdma_e2e_seq.svh"
+    `include "sequences/ai_v181_arb_dma_ccl_e2e_seq.svh"
     `include "base/ai_base_test.svh"
     `include "smoke/ai_version_smoke_test.svh"
     `include "smoke/ai_ral_sanity_test.svh"
@@ -27,4 +28,5 @@ package ai_accel_tests_pkg;
     `include "e2e/ai_external_macro_ddr_e2e_test.svh"
     `include "e2e/ai_compute_cluster_e2e_test.svh"
     `include "e2e/ai_v17_matrix_sfu_qdma_e2e_test.svh"
+    `include "e2e/ai_v181_arb_dma_ccl_e2e_test.svh"
 endpackage

@@ -124,6 +124,10 @@ uvm_mixed_precision_ddr_e2e:
 	@grep -q '\[MIXED_E2E_FP_WATCHDOG_PASS\]' uvm_run_ai_mixed_precision_ddr_e2e_test.log || { echo "ERROR: real FP watchdog-to-completion check missing from uvm_run_ai_mixed_precision_ddr_e2e_test.log"; exit 1; }
 	@grep -q '\[MIXED_E2E_FP_ABORT_PASS\]' uvm_run_ai_mixed_precision_ddr_e2e_test.log || { echo "ERROR: real FP software-abort-to-completion check missing from uvm_run_ai_mixed_precision_ddr_e2e_test.log"; exit 1; }
 
+uvm_run_v181_arb_dma_ccl:
+	$(MAKE) uvm_run UVM_TEST=ai_v181_arb_dma_ccl_e2e_test
+	@grep -q '\[V181_ARB_DMA_CCL_PASS\]' uvm_run_ai_v181_arb_dma_ccl_e2e_test.log || { echo "ERROR: V181_ARB_DMA_CCL_PASS missing from uvm_run_ai_v181_arb_dma_ccl_e2e_test.log"; exit 1; }
+
 uvm_external_macro_ddr_e2e:
 	$(MAKE) uvm_run UVM_TEST=ai_external_macro_ddr_e2e_test
 	@grep -q '\[MACRO_EXTERNAL_DDR_E2E_PASS\]' uvm_run_ai_external_macro_ddr_e2e_test.log || { echo "ERROR: external macro DDR E2E completion check missing"; exit 1; }

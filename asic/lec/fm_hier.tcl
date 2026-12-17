@@ -55,16 +55,30 @@ set_svf $out/netlist/$top.svf
 
 foreach db [concat $::env(NMA_STD_DB_$corner) $::env(NMA_SRAM_DB_$corner)] { read_db $db }
 
+set rtl_repo [expr {[info exists ::env(NMA_RTL_REPO)] ? $::env(NMA_RTL_REPO) : $repo}]
 source $repo/asic/syn/scripts/rtl_list.tcl
-set rtl [nma_rtl_list $repo]
+set rtl [nma_rtl_list $rtl_repo]
 lappend rtl $::env(NMA_SRAM_WRAPPER)
 if {![read_sverilog -r $rtl]} { puts "NMA_FAIL lec_hier: read reference"; exit 3 }
-if {$::env(NMA_PARAMS) eq ""} { set ok [set_top r:/WORK/$top] } \
-else { set ok [set_top r:/WORK/$top -parameter $::env(NMA_PARAMS)] }
-if {!$ok} { puts "NMA_FAIL lec_hier: elaborate reference"; exit 3 }
+if {$mode ne "subdesign"} {
+    if {$::env(NMA_PARAMS) eq ""} { set ok [set_top r:/WORK/$top] } \
+    else { set ok [set_top r:/WORK/$top -parameter $::env(NMA_PARAMS)] }
+    if {!$ok} { puts "NMA_FAIL lec_hier: elaborate reference"; exit 3 }
 
-if {![read_verilog -i $out/netlist/$top.v]} { puts "NMA_FAIL lec_hier: read netlist"; exit 4 }
-if {![set_top i:/WORK/$top]} { puts "NMA_FAIL lec_hier: link netlist"; exit 4 }
+    if {![read_verilog -i $out/netlist/$top.v]} { puts "NMA_FAIL lec_hier: read netlist"; exit 4 }
+    if {![set_top i:/WORK/$top]} { puts "NMA_FAIL lec_hier: link netlist"; exit 4 }
+} else {
+    set sub_params [expr {[info exists ::env(NMA_FM_SUB_PARAMS)] ? $::env(NMA_FM_SUB_PARAMS) : ""}]
+    if {$sub_params eq ""} { set ok [set_top r:/WORK/$sub] } \
+    else { set ok [set_top r:/WORK/$sub -parameter $sub_params] }
+    if {!$ok} { puts "NMA_FAIL lec_hier: set_top r:/WORK/$sub"; exit 5 }
+
+    if {![read_verilog -i $out/netlist/$top.v]} { puts "NMA_FAIL lec_hier: read netlist"; exit 4 }
+    set i_sub [get_designs -quiet i:/WORK/${sub}*]
+    if {[sizeof_collection $i_sub] == 0 || ![set_top [index_collection $i_sub 0]]} {
+        puts "NMA_FAIL lec_hier: set_top i:/WORK/$sub"; exit 5
+    }
+}
 
 proc row_total {text label} {
     foreach line [split $text \n] {
@@ -115,8 +129,11 @@ if {$mode eq "generate" || $mode eq "run"} {
 } elseif {$mode eq "blackbox"} {
     set bblist [expr {[info exists ::env(NMA_FM_BLACKBOX)] ? $::env(NMA_FM_BLACKBOX) : "ai_tensor_matrix_core ai_tensor_sfu_core"}]
     foreach m $bblist {
-        catch { set_black_box r:/WORK/$m }
-        catch { set_black_box i:/WORK/$m }
+        foreach side {r i} {
+            foreach_in_collection d [get_designs -quiet ${side}:/WORK/${m}*] {
+                catch { set_black_box $d }
+            }
+        }
     }
     redirect -file $rpt/black_boxes.rpt { report_black_boxes }
     redirect -file $rpt/guidance.rpt    { report_guidance -summary }
@@ -134,8 +151,6 @@ if {$mode eq "generate" || $mode eq "run"} {
     if {$res ne "SUCCEEDED"} { save_session -replace $rpt/fm_bb }
     exit
 } elseif {$mode eq "subdesign"} {
-    if {![set_top r:/WORK/$sub]} { puts "NMA_FAIL lec_hier: set_top r:/WORK/$sub"; exit 5 }
-    if {![set_top i:/WORK/$sub]} { puts "NMA_FAIL lec_hier: set_top i:/WORK/$sub"; exit 5 }
     redirect -file $rpt/black_boxes.rpt { report_black_boxes }
     redirect -file $rpt/guidance.rpt    { report_guidance -summary }
     redirect -file $rpt/match.log       { match }
