@@ -1,0 +1,25 @@
+{
+  "release_id": "nmaforge_v1.9_asic_gls_final_release",
+  "baseline_run": "r17_top_2p5ns_lec_friendly_cg",
+  "netlist_sha256": "b7dc91be72f06c921cc893a17e1f0b7cbfd116731fd2aa7ff4ab5d0cc40b8824",
+  "netlist_sha256_match": true,
+  "netlist_submodules": 2181,
+  "unique_external_leaf_cells": 369,
+  "total_external_leaf_instances": 583392,
+  "cell_types_by_class": {
+    "STDCELL_RVT": 120,
+    "STDCELL_LVT_SHIM": 245,
+    "ICG_CELL": 1,
+    "SRAM_MACRO": 3,
+    "MISSING": 0
+  },
+  "cell_instances_by_class": {
+    "STDCELL_RVT": 415937,
+    "STDCELL_LVT_SHIM": 165332,
+    "ICG_CELL": 2085,
+    "SRAM_MACRO": 38,
+    "MISSING": 0
+  },
+  "missing_count": 0,
+  "status": "PASS"
+}

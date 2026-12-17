@@ -1,0 +1,47 @@
+{
+  "release_id": "nmaforge_v1.9_asic_gls_final_release",
+  "release_title": "NMAForge V1.9 — Pre-layout ASIC Functional Verification Release",
+  "release_tag": "nmaforge-v1.9-asic-functional-release",
+  "baseline_run": "r17_top_2p5ns_lec_friendly_cg",
+  "fair_comparator_run": "r17_top_2p5ns_lec_friendly_base",
+  "rtl_commit": "7bad77d101bf7df361c6ca6e7816c87b56a0c4c2",
+  "rtl_sha256": "dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c",
+  "branch_head_rtl_sha256": "63e446ebe4839a993d8ad02c1183920605e20ca57d7d36540edc5a08a3945f98",
+  "rtl_baseline_note": "r17 netlist, 5-corner STA, Formality LEC, PrimePower, and V1.9 RTL-vs-GLS differential reference all anchor strictly to frozen 7bad77d1 RTL. Branch HEAD ce1b7af7 differs in 5 rtl/ files (14-line SFU SiLU/64b cleanup, Matrix first-error trap, Validator/KV cleanup) and was not resynthesized.",
+  "netlist_sha256": "b7dc91be72f06c921cc893a17e1f0b7cbfd116731fd2aa7ff4ab5d0cc40b8824",
+  "top_module": "ai_accel_top",
+  "technology": "28nm_mvt",
+  "period_ns": 2.5,
+  "target_freq_mhz": 400,
+  "parameters": {
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "SPAD_WORDS_PER_BANK": 32768
+  },
+  "gls_mode": "functional_gls_without_sdf_annotation",
+  "unit_delay_audit": "VCS compiled with +nospecify +notimingchecks +define+UNIT_DELAY. SRAM behavioral Verilog uses `ifdef UNIT_DELAY for fast functional mode; RVT stdcell Verilog does not reference UNIT_DELAY.",
+  "icg_count": 2085,
+  "sram_macro_instances": 38,
+  "coverage_counters": {
+    "enabled_compute_engine_count": 6,
+    "icg_probe_count": 7,
+    "tested_opcode_count": 22
+  },
+  "enabled_engines": [
+    "tensor_matrix_u",
+    "core_u",
+    "mixed_precision_dot_core_u",
+    "tensor_sfu_u",
+    "conv_linebuffer_u",
+    "kv_cache_u"
+  ],
+  "dma_engine": "dma_u",
+  "disabled_engines": [
+    "banked_cnm_u"
+  ],
+  "expected_version_reg": "0x1000000a",
+  "expected_cap2_reg": "0x000007ff",
+  "sdf_signoff_status": "deferred_to_apr",
+  "sdf_signoff_reason": "Pre-CTS ideal clock (pre-layout hold -0.008 to -0.034 ns) and foundry LVT Verilog timing model not present in local PDK overlay."
+}

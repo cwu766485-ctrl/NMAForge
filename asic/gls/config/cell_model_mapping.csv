@@ -1,0 +1,7 @@
+cell_class,vt_flavor,model_dir,functional_model_status,timing_model_status,notes
+STDCELL_RVT,RVT,models/stdcell,present_local_pdk,present_local_pdk,Foundry RVT standard-cell behavioral and timing Verilog staged via local symlink
+STDCELL_LVT_COMPAT,LVT,models/lvt_compat,present_functional_shim,missing_foundry_lvt_vlg,Private LVT-to-RVT functional shim for zero-delay GLS; true LVT timing requires foundry LVT Verilog
+ICG_CELL,RVT,models/stdcell,present_local_pdk,present_local_pdk,Integrated clock-gating latch cell (2085 instances; TE tied off in functional netlist)
+SRAM_4096X32_DATA_PARITY,SRAM_1RW,models/sram,present_local_pdk,present_local_pdk,36 instances (4 banks x 8 data + 1 parity); time 0.0 shutdown-exit CEB warning waived at t=0 only
+SRAM_2048X32_SFU_X,SRAM_1RW,models/sram,present_local_pdk,present_local_pdk,1 instance in SFU stream buffer; time 0.0 shutdown-exit CEB warning waived at t=0 only
+SRAM_2048X64_SFU_GB,SRAM_1RW,models/sram,present_local_pdk,present_local_pdk,1 instance in SFU stream buffer; time 0.0 shutdown-exit CEB warning waived at t=0 only

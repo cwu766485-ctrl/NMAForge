@@ -1,0 +1,94 @@
+{
+  "release_id": "nmaforge_v1.9_asic_gls_final_release",
+  "release_title": "NMAForge V1.9 — Pre-layout ASIC Functional Verification Release",
+  "release_tag": "nmaforge-v1.9-asic-functional-release",
+  "status": "PRE_LAYOUT_FUNCTIONAL_VERIFICATION_RELEASED",
+  "baseline_run": "r17_top_2p5ns_lec_friendly_cg",
+  "fair_comparator_run": "r17_top_2p5ns_lec_friendly_base",
+  "rtl_commit_frozen_r17": "7bad77d101bf7df361c6ca6e7816c87b56a0c4c2",
+  "rtl_sha256_frozen_r17": "dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c",
+  "rtl_sha256_branch_head": "63e446ebe4839a993d8ad02c1183920605e20ca57d7d36540edc5a08a3945f98",
+  "netlist_sha256": "b7dc91be72f06c921cc893a17e1f0b7cbfd116731fd2aa7ff4ab5d0cc40b8824",
+  "profile": "asic_product",
+  "parameters": {
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "SPAD_WORDS_PER_BANK": 32768
+  },
+  "target_period_ns": 2.5,
+  "target_freq_mhz": 400,
+  "synthesis": {
+    "scope": "full_npu",
+    "tool": "Design Compiler V-2023.12-SP1",
+    "dc_target_period_ns": 2.1,
+    "dc_corner": "SSM40",
+    "vt": "MVT",
+    "total_cell_area_um2": 1736380.811,
+    "macro_area_um2": 1321077.193,
+    "leaf_cell_count": 583392,
+    "icg_count": 2085,
+    "sram_macro_instances": 38
+  },
+  "sta": {
+    "scope": "full_npu_pre_layout_ideal_clock",
+    "tool": "PrimeTime V-2023.12-SP2",
+    "corners": ["SS125", "SSM40", "TT25", "FFM40", "FF125"],
+    "setup_violations_1p0x": 0,
+    "setup_violations_1p1x": 0,
+    "worst_setup_wns_1p0x_ns": 0.481560,
+    "worst_setup_wns_1p1x_ns": 0.444717,
+    "icg_functional_audit": "2085/2085 Met (0 Violated)",
+    "pre_cts_hold_range_ns": [-0.033958, -0.007960],
+    "pre_cts_removal_worst_ns": -0.019
+  },
+  "lec": {
+    "scope": "full_npu",
+    "tool": "Formality V-2023.12-SP3",
+    "svf_accepted": 8054,
+    "svf_unprocessed": 0,
+    "top_and_subdesigns": "95/96 subdesigns + Full Top ai_accel_top Verification SUCCEEDED",
+    "matrix_core_status": "0 Failing / 0 Aborted (28348 Passing / 432 Unverified)"
+  },
+  "power": {
+    "scope": "full_npu_pre_layout_saif",
+    "tool": "PrimePower V-2023.12-SP2",
+    "decode_tt25_cg_mw": 49.540,
+    "decode_tt25_base_mw": 156.087,
+    "qdma_tt25_cg_mw": 19.025,
+    "qdma_tt25_base_mw": 136.136
+  },
+  "gls": {
+    "scope": "full_npu",
+    "tool": "VCS V-2023.12-SP1_Full64",
+    "mode": "functional_gls_without_sdf_annotation",
+    "model_audit": "369 leaf types / 583392 instances / 0 missing",
+    "regression_runs": "300/300 PASS (Gate1=30, Gate2=60, Gate3=15, Gate4=45, Gate5=150)",
+    "total_gls_transactions_checked": 1380,
+    "rtl_differential_comparison": "300/300 runs / 1380 transactions / 0 mismatches (against 7bad77d1 RTL)",
+    "coverage_counters": {
+      "enabled_compute_engine_count": 6,
+      "icg_probe_count": 7,
+      "tested_opcode_count": 22
+    },
+    "checker_selftest": "7/7 PASS",
+    "xz_and_icg_glitches": 0
+  },
+  "dft_module_poc": {
+    "scope": "module_level_only",
+    "target_block": "ai_int8_compute_core",
+    "scan_cells": 588,
+    "icg_te_hookup": "14/14 connected to test_se",
+    "post_dft_drc_violations": 0,
+    "atpg_stuck_at_coverage_pct": 99.19,
+    "atpg_patterns": 541,
+    "full_npu_dft_drc_violations": 4208
+  },
+  "deferred_and_out_of_scope": [
+    "Matrix LEC residual 432 unverified points in ai_tensor_matrix_core_0",
+    "Full-NPU DFT scan insertion, 2085 ICG TE hookup, and DFT Test Mode STA",
+    "True foundry LVT Verilog timing models (LVT-to-RVT functional shim used for no-SDF GLS)",
+    "Timing-annotated SDF GLS",
+    "APR, CTS, Hold closure (-0.008 to -0.034 ns), async-reset CDN removal closure, and post-layout STA/SDF GLS"
+  ]
+}

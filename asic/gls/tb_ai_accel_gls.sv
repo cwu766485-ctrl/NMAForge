@@ -291,6 +291,59 @@ module tb_ai_accel_gls;
         if (mem_u.mem[16] !== 32'd20 || mem_u.mem[17] !== 32'd10)
             fail($sformatf("DMA store DDR mismatch: mem[16]=%0d mem[17]=%0d", mem_u.mem[16], mem_u.mem[17]));
 
+        // 7. 4x4 Matrix GEMM (0x30, M=4, N=4, K_words=1) on gate-level netlist
+        //    A = [[1,0,0,0],[0,2,0,0],[0,0,3,0],[0,0,0,4]] (tile-major: 4 words)
+        //    B = [[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,1]] (tile-major: 4 words)
+        axil_write(SPAD_BASE + 32'h0800, 32'h0000_0001);
+        axil_write(SPAD_BASE + 32'h0804, 32'h0000_0200);
+        axil_write(SPAD_BASE + 32'h0808, 32'h0003_0000);
+        axil_write(SPAD_BASE + 32'h080c, 32'h0400_0000);
+        axil_write(SPAD_BASE + 32'h0810, 32'h0101_0101);
+        axil_write(SPAD_BASE + 32'h0814, 32'h0101_0101);
+        axil_write(SPAD_BASE + 32'h0818, 32'h0101_0101);
+        axil_write(SPAD_BASE + 32'h081c, 32'h0101_0101);
+        axil_write(REG_STATUS, 32'h0000_0006);
+        axil_write(REG_IRQ_STATUS, 32'h1);
+        axil_write(REG_OP_MODE, 32'h0000_0030);
+        axil_write(REG_SRC0_BASE, 32'h0000_0800);
+        axil_write(REG_SRC1_BASE, 32'h0000_0810);
+        axil_write(REG_DST_BASE, 32'h0000_0900);
+        axil_write(REG_LENGTH, 32'd1);
+        axil_write(REG_M_SIZE, 32'd4);
+        axil_write(REG_N_SIZE, 32'd4);
+        axil_write(REG_K_WORDS, 32'd1);
+        axil_write(REG_QUANT_ACT, 32'd0);
+        axil_write(REG_CTRL, 32'd1);
+        guard = 0;
+        do begin
+            repeat (5) @(posedge aclk);
+            axil_read(REG_STATUS, rd);
+            if (++guard > 5000) fail("matrix_gemm timeout");
+        end while (rd[0] === 1'b1 || rd[1] !== 1'b1);
+        if (rd[2] !== 1'b0) fail($sformatf("matrix_gemm error status=%08h", rd));
+        for (int r = 0; r < 4; r++) begin
+            for (int c = 0; c < 4; c++) begin
+                axil_read(SPAD_BASE + 32'h0900 + ((r * 4 + c) * 4), rd);
+                if (rd !== (r + 1))
+                    fail($sformatf("GEMM[%0d,%0d]=%0d expected %0d", r, c, rd, r + 1));
+            end
+        end
+        $display("GLS_MATRIX_4X4_PASS");
+
+        // 8. Mid-run hard reset recovery check
+        aresetn = 1'b0;
+        repeat (10) @(posedge aclk);
+        aresetn = 1'b1;
+        repeat (10) @(posedge aclk);
+        axil_read(REG_VERSION, rd);
+        if (rd !== 32'h1000_000a)
+            fail($sformatf("post-reset REG_VERSION mismatch: 0x%08h", rd));
+        axil_write(SPAD_BASE + 32'h0a00, 32'h0403_0201);
+        axil_write(SPAD_BASE + 32'h0a04, 32'h0101_0101);
+        run_scalar_vdot(32'h0000_0a00, 32'h0000_0a04, 32'h0000_0a20, 32'd1, rd);
+        if (rd !== 32'd10) fail($sformatf("post-reset VDOT result=%0d expected 10", rd));
+        $display("GLS_RESET_RECOVERY_PASS");
+
         $display("GLS_PASS");
         $finish;
     end

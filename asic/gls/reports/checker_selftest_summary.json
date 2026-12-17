@@ -1,0 +1,50 @@
+{
+  "total": 7,
+  "passed": 7,
+  "failed": 0,
+  "status": "PASS",
+  "cases": [
+    {
+      "id": "EI01_SCOREBOARD_DATA_CORRUPT",
+      "description": "Flip 1 bit of compute result before golden check",
+      "passed": true,
+      "detail": "has_GLS_FAIL=True has_GLS_PASS=False"
+    },
+    {
+      "id": "EI02_DIFF_TRACE_CORRUPT",
+      "description": "Tamper 1 line in RTL trace and run compare_trace.py",
+      "passed": true,
+      "detail": "rc=1 out=TRACE_COMPARE status=FAIL compared=1 mismatches=1 |   line 1: RTL=[TRACE op=20 tid=0101 st=00000022 res=deadbeef elems=0 csum=00000000] != GLS=[TRACE op=20 tid=0101 st=00000022 res=00000000 elems=0 csum=00000000]"
+    },
+    {
+      "id": "EI03_XZ_MONITOR_INJECT",
+      "description": "Inject X onto sampled output in gls_top_monitor",
+      "passed": true,
+      "detail": "has_GLS_XZ_ERROR=True has_GLS_FAIL=True"
+    },
+    {
+      "id": "EI04_AXI_PROTO_STALL_INJECT",
+      "description": "Inject m_axi_arvalid drop during stall",
+      "passed": true,
+      "detail": "has_GLS_PROTO_ERROR=True has_GLS_FAIL=True"
+    },
+    {
+      "id": "EI05_ICG_GLITCH_INJECT",
+      "description": "Inject gated ENCLK=1 pulse during ICG sleep",
+      "passed": true,
+      "detail": "has_GLS_ICG_GLITCH=True has_GLS_FAIL=True"
+    },
+    {
+      "id": "EI06_NETLIST_SHA256_TAMPER",
+      "description": "Tamper expected netlist_sha256 in manifest",
+      "passed": true,
+      "detail": "rc=1 out=NMA_GLS_MODEL_CHECK status=FAIL sha_match=False leaf_types=369 leaf_insts=583392 missing=0"
+    },
+    {
+      "id": "EI07_MISSING_MODEL_AUDIT",
+      "description": "Omit LVT shim from NMA_STD_VLG and run check_models.py",
+      "passed": true,
+      "detail": "rc=1 out=NMA_GLS_MODEL_CHECK status=FAIL sha_match=True leaf_types=369 leaf_insts=583392 missing=245"
+    }
+  ]
+}

@@ -140,3 +140,13 @@ novas.rc
 /.vcstPref
 /vcst_rtdb/
 /vcst_session.log*
+
+# V1.9 GLS local staged netlists, PDK models, SDFs, workdirs and private audits
+asic/gls/netlist/*.v
+asic/gls/models/stdcell/*.v
+asic/gls/models/lvt_compat/*.v
+asic/gls/models/sram/*.v
+asic/gls/sdf/*.sdf
+asic/gls/work/
+asic/gls/reports/*_private.*
+asic/gls/reports/*.trace

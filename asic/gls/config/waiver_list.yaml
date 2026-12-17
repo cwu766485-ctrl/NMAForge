@@ -1,0 +1,34 @@
+{
+  "waivers": [
+    {
+      "id": "W01_TFIPC",
+      "stage": "compile",
+      "regex": "Warning-\\[TFIPC\\] Too few instance port connections",
+      "scope": "netlist_synthesis_artifacts",
+      "justification": "DC-generated netlist leaves unused CO/S outputs on half/full adders and unused sub-module output ports unconnected."
+    },
+    {
+      "id": "W02_SRAM_T0_WAKEUP",
+      "stage": "sim",
+      "regex": "Warning .*\\.u_macro : Invalid Wake Up Sequence\\. Input CEB is 0/unknown/high-Z while exiting shut down mode at simulation time 0\\.0$",
+      "scope": "sram_power_on_t0",
+      "justification": "Foundry SRAM behavioral model checks CEB at t=0.0 before initial reset stabilization; strictly waived at simulation time 0.0 only."
+    },
+    {
+      "id": "W03_VCS_ASLR",
+      "stage": "sim",
+      "regex": "Info: \\[VCS_SAVE_RESTORE_INFO\\] ASLR",
+      "scope": "vcs_runtime_notice",
+      "justification": "VCS save/restore ASLR informational message on Linux hosts."
+    }
+  ],
+  "never_waive": [
+    "GLS_FAIL",
+    "GLS_XZ_ERROR",
+    "GLS_ICG_GLITCH",
+    "Invalid Wake Up Sequence.*simulation time [^0]",
+    "Error-\\[",
+    "Fatal",
+    "Timeout"
+  ]
+}

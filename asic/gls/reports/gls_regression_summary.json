@@ -1,0 +1,149 @@
+{
+  "profile": "full300",
+  "mode": "func",
+  "gls_mode_label": "Functional GLS without SDF Annotation",
+  "period_ns": 2.5,
+  "total_runs": 300,
+  "passed_runs": 300,
+  "failed_runs": 0,
+  "unique_test_seed_pairs": 300,
+  "total_gls_transactions_checked": 1380,
+  "zero_transaction_runs": 0,
+  "wall_seconds": 45.33,
+  "gate_breakdown": {
+    "Gate1": {
+      "total": 30,
+      "passed": 30,
+      "failed": 0,
+      "transactions": 30
+    },
+    "Gate2": {
+      "total": 60,
+      "passed": 60,
+      "failed": 0,
+      "transactions": 250
+    },
+    "Gate3": {
+      "total": 15,
+      "passed": 15,
+      "failed": 0,
+      "transactions": 15
+    },
+    "Gate4": {
+      "total": 45,
+      "passed": 45,
+      "failed": 0,
+      "transactions": 55
+    },
+    "Gate5": {
+      "total": 150,
+      "passed": 150,
+      "failed": 0,
+      "transactions": 1030
+    }
+  },
+  "coverage_counters": {
+    "enabled_compute_engine_count": 6,
+    "icg_probe_count": 7,
+    "tested_opcode_count": 22
+  },
+  "tested_opcodes": {
+    "0x05": 10,
+    "0x10": 200,
+    "0x11": 10,
+    "0x16": 154,
+    "0x17": 10,
+    "0x20": 10,
+    "0x30": 161,
+    "0x32": 10,
+    "0x33": 10,
+    "0x34": 10,
+    "0x35": 66,
+    "0x36": 20,
+    "0x37": 73,
+    "0x38": 10,
+    "0x39": 10,
+    "0x43": 133,
+    "0x44": 10,
+    "0x50": 148,
+    "0x51": 156,
+    "0x52": 10,
+    "0x60": 129,
+    "0xff": 30
+  },
+  "sram_t0_waived_warnings": 11400,
+  "sram_gt0_warnings": 0,
+  "icg_monitor_totals": {
+    "matrix_ctrl": {
+      "active": 3727,
+      "sleep": 1339293,
+      "wake_edges": 2322,
+      "sleep_edges": 2319,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "matrix_acc": {
+      "active": 40,
+      "sleep": 1342980,
+      "wake_edges": 40,
+      "sleep_edges": 40,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "scalar_int8": {
+      "active": 4368,
+      "sleep": 1338652,
+      "wake_edges": 1656,
+      "sleep_edges": 1656,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "fpu_dot": {
+      "active": 1324,
+      "sleep": 1341696,
+      "wake_edges": 993,
+      "sleep_edges": 993,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "sfu": {
+      "active": 1572,
+      "sleep": 1341448,
+      "wake_edges": 661,
+      "sleep_edges": 661,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "cnn_lb": {
+      "active": 18543,
+      "sleep": 1324477,
+      "wake_edges": 6219,
+      "sleep_edges": 6219,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    },
+    "kv_cache": {
+      "active": 2680,
+      "sleep": 1340340,
+      "wake_edges": 1000,
+      "sleep_edges": 1000,
+      "te_high": 0,
+      "en_xz": 0,
+      "glitch": 0
+    }
+  },
+  "rtl_trace_cross_check": {
+    "enabled": true,
+    "rtl_max_per_test": 0,
+    "runs_compared": 300,
+    "transactions_compared": 1380,
+    "mismatches": 0
+  },
+  "status": "PASS"
+}
