@@ -5,6 +5,7 @@ static int dpi_read32_checked(void *vctx, uint32_t offset, uint32_t *val)
 {
     nma_dpi_ctx_t *c = (nma_dpi_ctx_t *)vctx;
     uint32_t resp = 0u;
+    if (c) c->mmio_reads++;
     nma_dpi_sv_reg_read(offset, val, &resp);
     if (c)
         c->last_resp = resp;
@@ -22,6 +23,7 @@ static int dpi_write32_checked(void *vctx, uint32_t offset, uint32_t val)
 {
     nma_dpi_ctx_t *c = (nma_dpi_ctx_t *)vctx;
     uint32_t resp = 0u;
+    if (c) c->mmio_writes++;
     nma_dpi_sv_reg_write(offset, val, &resp);
     if (c)
         c->last_resp = resp;
@@ -43,7 +45,8 @@ static uint64_t dpi_get_time(void *vctx)
 
 static void dpi_delay_ticks(void *vctx, uint32_t ticks)
 {
-    (void)vctx;
+    nma_dpi_ctx_t *c = (nma_dpi_ctx_t *)vctx;
+    if (c) c->poll_delay_cycles += ticks ? ticks : 1u;
     nma_dpi_sv_wait_cycles(ticks ? ticks : 1u);
 }
 
@@ -53,7 +56,9 @@ static int dpi_ddr_write(void *vctx, uint64_t addr, const void *src, size_t byte
     const uint8_t *p = (const uint8_t *)src;
     size_t i;
     (void)vctx;
-    if ((addr & 3u) != 0u || (bytes & 3u) != 0u)
+    if ((addr & 3u) != 0u || (bytes & 3u) != 0u ||
+        (addr >> 32) > 1u || (uint32_t)addr > 0x80000u ||
+        bytes > 0x80000u - (uint32_t)addr)
         return -1;
     for (i = 0u; i < bytes; i += 4u) {
         uint32_t w = (uint32_t)p[i] |
@@ -71,7 +76,9 @@ static int dpi_ddr_read(void *vctx, uint64_t addr, void *dst, size_t bytes)
     uint8_t *p = (uint8_t *)dst;
     size_t i;
     (void)vctx;
-    if ((addr & 3u) != 0u || (bytes & 3u) != 0u)
+    if ((addr & 3u) != 0u || (bytes & 3u) != 0u ||
+        (addr >> 32) > 1u || (uint32_t)addr > 0x80000u ||
+        bytes > 0x80000u - (uint32_t)addr)
         return -1;
     for (i = 0u; i < bytes; i += 4u) {
         uint32_t w = 0u;

@@ -103,6 +103,8 @@ class ai_compute_cluster_scoreboard extends uvm_component;
     int unsigned completion_tail_wait_cycles;
     int unsigned active_completion_issue_sequence;
     bit [6:0] active_engine_seen;
+    bit cnm_enabled = 1;
+    bit cnm_reject_pending;
     bit reset_active_previous;
     string mutation_kind;
     bit mutation_caught;
@@ -131,6 +133,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         mutation_caught = 1'b0;
         void'($value$plusargs("CL_MUTATION=%s", mutation_kind));
         void'(uvm_config_db#(bit)::get(this, "", "strict_golden_mode", strict_golden_mode));
+        void'(uvm_config_db#(bit)::get(this, "", "cnm_enabled", cnm_enabled));
     endfunction
 
     function void note_mutation_caught(input string checker_name);
@@ -696,6 +699,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             if (!reset_active_previous) task_epoch++;
             reset_active_previous = 1'b1;
             active_engine_seen = 7'd0;
+            cnm_reject_pending = 0;
             task_resets_abandoned += task_queue.size();
             if (completion_record_active && completion_word_index < 4)
                 task_partial_completions_reset++;
@@ -730,6 +734,16 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         check_task_tail_commit(obs);
 
         invalid_done_mask = obs.engine_done & ~(active_engine_seen | obs.engine_busy);
+        // The disabled CNM stub rejects a launch without asserting busy.
+        // Require an observed request and an error response for this path.
+        if (!cnm_enabled) begin
+            if (obs.launch_valid && obs.launch_op inside {8'h20, 8'h21})
+                cnm_reject_pending = 1;
+            if (obs.engine_done[2] && cnm_reject_pending && obs.engine_error[2]) begin
+                invalid_done_mask[2] = 0;
+                cnm_reject_pending = 0;
+            end
+        end
         if (invalid_done_mask != 0) begin
             invalid_engine_done++;
             note_mutation_caught("engine_done_lifecycle");

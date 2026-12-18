@@ -7,6 +7,8 @@ interface ai_compute_cluster_if(input logic aclk);
     logic aresetn;
     logic core_busy;
     logic processor_busy;
+    logic cplq_full, dma_busy, axi_backpressure;
+    logic [31:0] cmdq_depth;
     logic launch_valid;
     logic [7:0] launch_op;
     logic [31:0] launch_src0, launch_src1, launch_dst;

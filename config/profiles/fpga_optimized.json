@@ -1,0 +1,13 @@
+{
+  "profile": "fpga_optimized",
+  "description": "XCZU15EG baseline geometry and feature configuration used by the existing FPGA build scripts; implementation and board timing require separate evidence.",
+  "parameters": {
+    "ENABLE_CNM": 1,
+    "ENABLE_MATRIX_B_CACHE": 1,
+    "DMA_MAX_BURST_BEATS": 16,
+    "SPAD_WORDS_PER_BANK": 8192
+  },
+  "fpga": {
+    "part": "xczu15eg-ffvb1156-2-i"
+  }
+}

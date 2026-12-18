@@ -102,7 +102,9 @@ if {$ENABLE_ILA} {
 # ai_accel_top carries explicit X_INTERFACE metadata, so Vivado exposes S_AXI
 # and M_AXI as module-reference interfaces.
 set accel [create_bd_cell -type module -reference ai_accel_top accel_0]
-set_property CONFIG.SPAD_WORDS_PER_BANK $SPAD_WORDS_PER_BANK $accel
+set_property -dict [list CONFIG.SPAD_WORDS_PER_BANK $SPAD_WORDS_PER_BANK \
+    CONFIG.ENABLE_CNM $ENABLE_CNM CONFIG.ENABLE_MATRIX_B_CACHE $ENABLE_MATRIX_B_CACHE \
+    CONFIG.DMA_MAX_BURST_BEATS $DMA_MAX_BURST_BEATS] $accel
 
 connect_bd_intf_net [get_bd_intf_pins ps8/M_AXI_HPM0_FPD] [get_bd_intf_pins ctrl_ic/S00_AXI]
 connect_bd_intf_net -intf_net ctrl_axi_lite \
@@ -211,6 +213,9 @@ set sum_fd [open "$REPORT_DIR/board_summary.txt" w]
 puts $sum_fd "PART=$PART_NAME"
 puts $sum_fd "PL_FREQ_MHZ=$PL_FREQ_MHZ"
 puts $sum_fd "SPAD_WORDS_PER_BANK=$SPAD_WORDS_PER_BANK"
+puts $sum_fd "ENABLE_CNM=$ENABLE_CNM"
+puts $sum_fd "ENABLE_MATRIX_B_CACHE=$ENABLE_MATRIX_B_CACHE"
+puts $sum_fd "DMA_MAX_BURST_BEATS=$DMA_MAX_BURST_BEATS"
 puts $sum_fd "SPAD_BYTES=$SPAD_BYTES"
 puts $sum_fd "ENABLE_ILA=$ENABLE_ILA"
 puts $sum_fd "SETUP_SLACK_NS=$setup_slack"

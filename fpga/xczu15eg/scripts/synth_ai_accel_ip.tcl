@@ -26,7 +26,7 @@ foreach rtl_file $AI_ACCEL_RTL_FILES {
 }
 
 synth_design -top ai_accel_top -part $FPGA_PART -mode out_of_context \
-             -flatten_hierarchy rebuilt -generic SPAD_WORDS_PER_BANK=$SPAD_WORDS_PER_BANK
+             -flatten_hierarchy rebuilt -generic $NMA_FPGA_GENERICS
 create_clock -name aclk -period $CLOCK_PERIOD_NS [get_ports aclk]
 set_false_path -from [get_ports aresetn]
 

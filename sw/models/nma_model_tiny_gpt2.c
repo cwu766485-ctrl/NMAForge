@@ -181,9 +181,9 @@ static void scatter_head_ctx(const int8_t *head_ctx, int8_t *concat_out,
     }
 }
 
-nma_status_t nma_model_tiny_gpt2_forward(
+nma_status_t nma_model_tiny_gpt2_forward_layers(
     nma_rt_ctx_t *rt, const nma_gpt2_weights_t *w,
-    const uint32_t *tokens, int32_t *logits_out, nma_model_report_t *report)
+    const uint32_t *tokens, int32_t *logits_out, nma_model_report_t *report, int32_t *layer_outputs)
 {
     const nma_gpt2_cfg_t *c;
     uint32_t seq, dm, nh, dh, dff, vs, l, s, h, d;
@@ -193,11 +193,12 @@ nma_status_t nma_model_tiny_gpt2_forward(
     int8_t  *qh = NULL, *kh_t = NULL, *vh = NULL, *prob_i8 = NULL;
     int8_t  *ctx_h = NULL, *concat_i8 = NULL, *ffn_i8 = NULL;
     uint32_t *kv_words = NULL;
-    uint32_t kv_spad_base = 0u;
+    uint32_t kv_spad_base = 0u, kv_alloc_base = 0u, kv_end = 0u;
+    uint32_t canary = 0x7ac01eafU, observed_canary = 0u;
     uint32_t mark;
     nma_status_t st = NMA_OK;
     uint32_t hw_ops_start, cpu_ops = 0u;
-    uint64_t hw_macs = 0ULL;
+    uint64_t hw_macs_start, cpu_macs_start;
     uint64_t t0, t1;
 
     if (!rt || !w || !tokens || !logits_out)
@@ -237,12 +238,21 @@ nma_status_t nma_model_tiny_gpt2_forward(
     }
 
     mark = nma_spad_alloc_mark(&rt->spad);
-    if (nma_spad_alloc_bytes(&rt->spad, dm * 2u + 64u, 16u, &kv_spad_base) != NMA_OK) {
+    if ((uint64_t)dm * c->n_layers + 32u > UINT32_MAX ||
+        nma_spad_alloc_bytes(&rt->spad, dm * c->n_layers + 32u, 16u, &kv_alloc_base) != NMA_OK) {
         st = NMA_ERR_RANGE;
         goto cleanup;
     }
 
+    kv_spad_base = kv_alloc_base + 16u;
+    kv_end = kv_spad_base + dm * c->n_layers;
+    st = nma_spad_write32(rt->dev, kv_spad_base - 4u, canary);
+    if (st == NMA_OK) st = nma_spad_write32(rt->dev, kv_end, canary);
+    if (st != NMA_OK) goto cleanup_spad;
+
     hw_ops_start = rt->stats.hw_ops;
+    hw_macs_start = rt->stats.gemm_hw_macs;
+    cpu_macs_start = rt->stats.gemm_cpu_macs;
     t0 = rt->dev->hal->get_time(rt->dev->hal->ctx);
 
     /* 1. Token + Position embedding lookup (CPU) */
@@ -280,19 +290,19 @@ nma_status_t nma_model_tiny_gpt2_forward(
         if (st != NMA_OK) goto cleanup_spad;
         st = nma_op_sfu_requant(rt, tmp_m, q_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dm * dm;
+
 
         st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup_spad;
         st = nma_op_sfu_requant(rt, tmp_m, k_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dm * dm;
+
 
         st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup_spad;
         st = nma_op_sfu_requant(rt, tmp_m, v_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dm * dm;
+
 
         /* KV Cache write + read round-trip check for token 0 of this layer */
         memcpy(kv_words, k_i8, dm);
@@ -302,6 +312,21 @@ nma_status_t nma_model_tiny_gpt2_forward(
         st = nma_op_kv_read(rt, kv_spad_base, kv_words, 0u, (uint16_t)l,
                             (uint16_t)(dm / 4u), dm, dm * 8u);
         if (st != NMA_OK) goto cleanup_spad;
+
+        if (memcmp(kv_words, k_i8, dm) != 0) {
+            st = NMA_ERR_HW_ERROR;
+            goto cleanup_spad;
+        }
+        st = nma_spad_read32(rt->dev, kv_spad_base - 4u, &observed_canary);
+        if (st != NMA_OK || observed_canary != canary) {
+            st = NMA_ERR_HW_ERROR;
+            goto cleanup_spad;
+        }
+        st = nma_spad_read32(rt->dev, kv_end, &observed_canary);
+        if (st != NMA_OK || observed_canary != canary || rt->spad.cursor != kv_end + 16u) {
+            st = NMA_ERR_HW_ERROR;
+            goto cleanup_spad;
+        }
 
         /* Multi-head causal attention */
         for (h = 0u; h < nh; ++h) {
@@ -313,7 +338,7 @@ nma_status_t nma_model_tiny_gpt2_forward(
             st = nma_op_int8_gemm(rt, qh, kh_t, NULL, scores_i32,
                                   seq, seq, dh, 0u, NMA_ACT_NONE, 0);
             if (st != NMA_OK) goto cleanup_spad;
-            hw_macs += (uint64_t)seq * seq * dh;
+
 
             for (s = 0u; s < seq; ++s) {
                 st = nma_op_sfu_causal_softmax(rt, &scores_i32[s * seq],
@@ -326,7 +351,7 @@ nma_status_t nma_model_tiny_gpt2_forward(
             st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
                                   seq, dh, seq, 0u, NMA_ACT_NONE, 0);
             if (st != NMA_OK) goto cleanup_spad;
-            hw_macs += (uint64_t)seq * dh * seq;
+
 
             st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, seq * dh, c->av_shift, 1);
             if (st != NMA_OK) goto cleanup_spad;
@@ -338,7 +363,7 @@ nma_status_t nma_model_tiny_gpt2_forward(
         st = nma_op_int8_gemm(rt, concat_i8, wo, NULL, tmp_m,
                               seq, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dm * dm;
+
 
         st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, seq * dm, c->out_shift);
         if (st != NMA_OK) goto cleanup_spad;
@@ -354,7 +379,7 @@ nma_status_t nma_model_tiny_gpt2_forward(
         st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
                               seq, dff, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dff * dm;
+
 
         for (s = 0u; s < seq; ++s) {
             st = nma_op_sfu_gelu(rt, &ffn_up_i32[s * dff], &ffn_up_i32[s * dff], dff);
@@ -367,10 +392,15 @@ nma_status_t nma_model_tiny_gpt2_forward(
         st = nma_op_int8_gemm(rt, ffn_i8, wd, NULL, tmp_m,
                               seq, dm, dff, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup_spad;
-        hw_macs += (uint64_t)seq * dm * dff;
+
 
         st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, seq * dm, c->down_shift);
         if (st != NMA_OK) goto cleanup_spad;
+        if (rt->spad.cursor != kv_end + 16u) {
+            st = NMA_ERR_HW_ERROR;
+            goto cleanup_spad;
+        }
+        if (layer_outputs) memcpy(layer_outputs + (size_t)l * seq * dm, x_i32, (size_t)seq * dm * sizeof(int32_t));
     }
 
     /* Final LayerNorm + Requant + LM Head */
@@ -385,7 +415,7 @@ nma_status_t nma_model_tiny_gpt2_forward(
     st = nma_op_int8_gemm(rt, x_i8, w->lm_head, NULL, logits_out,
                           seq, vs, dm, 0u, NMA_ACT_NONE, 0);
     if (st != NMA_OK) goto cleanup_spad;
-    hw_macs += (uint64_t)seq * vs * dm;
+
 
     t1 = rt->dev->hal->get_time(rt->dev->hal->ctx);
     if (report) {
@@ -398,10 +428,11 @@ nma_status_t nma_model_tiny_gpt2_forward(
                                        ? (100.0 * (double)hw_ops / (double)report->total_ops)
                                        : 0.0;
         report->cpu_op_ratio_pct = 100.0 - report->hw_op_ratio_pct;
-        report->hw_macs          = hw_macs;
-        report->cpu_macs         = 0ULL;
-        report->total_macs       = hw_macs;
-        report->hw_mac_ratio_pct = (hw_macs > 0ULL) ? 100.0 : 0.0;
+        report->hw_macs          = rt->stats.gemm_hw_macs - hw_macs_start;
+        report->cpu_macs         = rt->stats.gemm_cpu_macs - cpu_macs_start;
+        report->total_macs       = report->hw_macs + report->cpu_macs;
+        report->hw_mac_ratio_pct = report->total_macs ?
+            100.0 * (double)report->hw_macs / (double)report->total_macs : 0.0;
         report->npu_total_ticks  = t1 - t0;
     }
 
@@ -416,9 +447,9 @@ cleanup:
     return st;
 }
 
-void nma_model_tiny_gpt2_cpu_ref(const nma_gpt2_weights_t *w,
+void nma_model_tiny_gpt2_cpu_ref_layers(const nma_gpt2_weights_t *w,
                                  const uint32_t *tokens,
-                                 int32_t *logits_out)
+                                 int32_t *logits_out, int32_t *layer_outputs)
 {
     const nma_gpt2_cfg_t *c = &w->cfg;
     uint32_t seq = c->seq_len, dm = c->d_model, nh = c->n_heads;
@@ -497,6 +528,7 @@ void nma_model_tiny_gpt2_cpu_ref(const nma_gpt2_weights_t *w,
         nma_golden_requant_i8(ffn_up_i32, ffn_i8, seq * dff, c->req_shift, 1);
         nma_cpu_gemm_i8(ffn_i8, wd, NULL, tmp_m, seq, dm, dff, 0u, NMA_ACT_NONE, 0, NULL);
         nma_golden_residual_i32(x_i32, tmp_m, x_i32, seq * dm, c->down_shift);
+        if (layer_outputs) memcpy(layer_outputs + (size_t)l * seq * dm, x_i32, (size_t)seq * dm * sizeof(int32_t));
     }
 
     for (s = 0u; s < seq; ++s)
@@ -552,4 +584,18 @@ void nma_model_compare_logits(const int32_t *hw_logits, const int32_t *ref_logit
     report->top1_hw           = (int32_t)best_hw_idx;
     report->top1_ref          = (int32_t)best_ref_idx;
     report->top1_match        = (best_hw_idx == best_ref_idx) ? 1 : 0;
+}
+
+nma_status_t nma_model_tiny_gpt2_forward(
+    nma_rt_ctx_t *rt, const nma_gpt2_weights_t *w,
+    const uint32_t *tokens, int32_t *logits_out, nma_model_report_t *report)
+{
+    return nma_model_tiny_gpt2_forward_layers(rt, w, tokens, logits_out, report, NULL);
+}
+
+void nma_model_tiny_gpt2_cpu_ref(const nma_gpt2_weights_t *w,
+                                 const uint32_t *tokens,
+                                 int32_t *logits_out)
+{
+    nma_model_tiny_gpt2_cpu_ref_layers(w, tokens, logits_out, NULL);
 }

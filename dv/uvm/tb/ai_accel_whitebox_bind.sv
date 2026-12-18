@@ -3,7 +3,7 @@
 // Keeps tb_ai_accel_uvm strictly on the standard chip-IP port boundary so
 // gate-level netlist simulations can compile cleanly with +define+GATE_SIM.
 `ifndef GATE_SIM
-module ai_accel_whitebox_probe(
+module ai_accel_whitebox_probe #(parameter integer ENABLE_CNM = 1, DMA_MAX_BURST_BEATS = 16) (
     input logic aclk,
     input logic aresetn
 );
@@ -14,6 +14,16 @@ module ai_accel_whitebox_probe(
     assign compute_obs.aresetn = aresetn;
     assign compute_obs.core_busy = ai_accel_top.core_busy;
     assign compute_obs.processor_busy = ai_accel_top.processor_busy;
+    assign compute_obs.cplq_full = ai_accel_top.regs_u.cpl_full;
+    assign compute_obs.dma_busy = ai_accel_top.dma_busy;
+    assign compute_obs.axi_backpressure =
+        (ai_accel_top.m_axi_arvalid && !ai_accel_top.m_axi_arready) ||
+        (ai_accel_top.m_axi_awvalid && !ai_accel_top.m_axi_awready) ||
+        (ai_accel_top.m_axi_wvalid && !ai_accel_top.m_axi_wready);
+    assign compute_obs.cmdq_depth =
+        (ai_accel_top.cmdq_tail >= ai_accel_top.processor_cmdq_head) ?
+        ai_accel_top.cmdq_tail - ai_accel_top.processor_cmdq_head :
+        ai_accel_top.cmdq_size - ai_accel_top.processor_cmdq_head + ai_accel_top.cmdq_tail;
     assign compute_obs.launch_valid = ai_accel_top.launch_valid;
     assign compute_obs.launch_op = ai_accel_top.launch_op;
     assign compute_obs.launch_src0 = ai_accel_top.launch_src0;
@@ -56,13 +66,18 @@ module ai_accel_whitebox_probe(
     assign compute_obs.cnm_request_valid = ai_accel_top.cnm_read_valid;
     assign compute_obs.cnm_request_ready = ai_accel_top.arb_cnm_ready;
     assign compute_obs.matrix_request_valid = ai_accel_top.banked_read_valid;
-    assign compute_obs.cnm_core_state = ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.state_r;
-    assign compute_obs.cnm_lane_state = {
-        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc3.state_r,
-        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc2.state_r,
-        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc1.state_r,
-        ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc0.state_r
-    };
+    if (ENABLE_CNM) begin : cnm_state_probe
+        assign compute_obs.cnm_core_state = ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.state_r;
+        assign compute_obs.cnm_lane_state = {
+            ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc3.state_r,
+            ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc2.state_r,
+            ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc1.state_r,
+            ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.lc0.state_r
+        };
+    end else begin : no_cnm_state_probe
+        assign compute_obs.cnm_core_state = 0;
+        assign compute_obs.cnm_lane_state = 0;
+    end
     assign compute_obs.matrix_banked_req_addr = ai_accel_top.banked_read_addr;
     assign compute_obs.cnm_req_addr[0] = ai_accel_top.cnm_read_addr0;
     assign compute_obs.cnm_req_addr[1] = ai_accel_top.cnm_read_addr1;
@@ -218,15 +233,17 @@ module ai_accel_whitebox_probe(
         .element_count(ai_accel_top.compute_cluster_u.core_u.element_count)
     );
 
-    ai_compute_activity_sva banked_cnm_activity_sva (
-        .clk(aclk), .resetn(aresetn), .wake(ai_accel_top.core_start && ai_accel_top.banked_op),
-        .busy(ai_accel_top.banked_busy), .done(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.done),
-        .error(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.error),
-        .spad_valid(ai_accel_top.banked_spad_valid || (|ai_accel_top.cnm_read_valid)),
-        .cycle_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.cycle_count),
-        .element_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.element_count)
-    );
+    if (ENABLE_CNM) begin : cnm_activity_probe
+        ai_compute_activity_sva banked_cnm_activity_sva (
+            .clk(aclk), .resetn(aresetn), .wake(ai_accel_top.core_start && ai_accel_top.banked_op),
+            .busy(ai_accel_top.banked_busy), .done(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.done),
+            .error(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.error),
+            .spad_valid(ai_accel_top.banked_spad_valid || (|ai_accel_top.cnm_read_valid)),
+            .cycle_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.cycle_count),
+            .element_count(ai_accel_top.compute_cluster_u.g_cnm.banked_core_u.element_count)
+        );
 
+    end
     ai_compute_activity_sva matrix_activity_sva (
         .clk(aclk), .resetn(aresetn), .wake(ai_accel_top.core_start && ai_accel_top.tensor_matrix_op),
         .busy(ai_accel_top.matrix_busy), .done(ai_accel_top.compute_cluster_u.tensor_matrix_u.done),
@@ -270,11 +287,13 @@ module ai_accel_whitebox_probe(
     );
 
     initial begin
+        uvm_config_db#(int unsigned)::set(null, "*", "dma_max_burst_beats", DMA_MAX_BURST_BEATS);
+        uvm_config_db#(bit)::set(null, "*", "cnm_enabled", ENABLE_CNM != 0);
         uvm_config_db#(virtual ai_compute_cluster_if)::set(null, "*", "compute_vif", compute_obs);
     end
 endmodule
 
-bind ai_accel_top ai_accel_whitebox_probe u_whitebox_probe(
+bind ai_accel_top ai_accel_whitebox_probe #(.ENABLE_CNM(ENABLE_CNM), .DMA_MAX_BURST_BEATS(DMA_MAX_BURST_BEATS)) u_whitebox_probe(
     .aclk(aclk),
     .aresetn(aresetn)
 );

@@ -5,7 +5,8 @@ set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
 set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
 
-set SPAD_WORDS_PER_BANK [expr {[info exists ::env(SPAD_WORDS_PER_BANK)] ? $::env(SPAD_WORDS_PER_BANK) : 32768}]
+if {![info exists ::env(SPAD_WORDS_PER_BANK)]} {set ::env(SPAD_WORDS_PER_BANK) 32768}
+source "$SCRIPT_DIR/spad_config.tcl"
 set FPGA_PART [expr {[info exists ::env(FPGA_PART)] ? $::env(FPGA_PART) : "xczu15eg-ffvb1156-2-i"}]
 set FREQ_LIST [expr {[info exists ::env(NMAFORGE_FREQ_LIST)] ? $::env(NMAFORGE_FREQ_LIST) : {100 150 200 250}}]
 set SWEEP_DIR "$FPGA_DIR/build/freq_sweep"
@@ -38,7 +39,7 @@ foreach freq_mhz $FREQ_LIST {
     }
 
     synth_design -top ai_accel_top -part $FPGA_PART -mode out_of_context \
-                 -flatten_hierarchy rebuilt -generic SPAD_WORDS_PER_BANK=$SPAD_WORDS_PER_BANK
+                 -flatten_hierarchy rebuilt -generic $NMA_FPGA_GENERICS
     create_clock -name aclk -period $period_ns [get_ports aclk]
     set_false_path -from [get_ports aresetn]
 

@@ -49,6 +49,7 @@ class ai_compute_cluster_monitor extends uvm_component;
             if (!vif.aresetn || vif.host_valid || vif.selected_spad_valid ||
                 vif.selected_line_valid || vif.selected_banked_valid ||
                 (|vif.selected_cnm_valid) || vif.launch_valid || (|vif.engine_busy) ||
+                vif.cplq_full || vif.dma_busy || vif.dut_abort_active || vif.axi_backpressure ||
                 vif.cpl_valid || vif.descriptor_done || vif.completion_start ||
                 vif.completion_done || vif.event_valid || cplq_tail_changed ||
                 (|vif.engine_done) || (|vif.engine_req_valid) ||
@@ -60,6 +61,12 @@ class ai_compute_cluster_monitor extends uvm_component;
                 obs = ai_compute_cluster_obs::type_id::create("obs");
                 obs.reset_active = !vif.aresetn;
                 obs.core_busy = vif.core_busy;
+                obs.cplq_full = vif.cplq_full;
+                obs.processor_busy = vif.processor_busy;
+                obs.dma_busy = vif.dma_busy;
+                obs.abort_active = vif.dut_abort_active;
+                obs.axi_backpressure = vif.axi_backpressure;
+                obs.cmdq_depth = vif.cmdq_depth;
                 obs.launch_valid = vif.launch_valid;
                 obs.launch_op = vif.launch_op;
                 obs.launch_src0 = vif.launch_src0;

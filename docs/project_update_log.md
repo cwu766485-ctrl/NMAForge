@@ -1,5 +1,35 @@
 # Project update log
 
+
+## V1.11 Phase 8 and Phase 9 — 2026-12-18
+
+On `nmaforge_v1.11_fpga_prototyping_software_validation`, starting at
+`1ebce5e4`, reproduced three RTL failures on VCS+DPI-C+UVM before
+fixing the DMA burst planner, DMA abort drain, shared AR arbitration and
+associated performance handshake. V1.10 frozen branch stays at
+`d6e96311`. Updated configuration manifests and FPGA generics, CNM=0
+whitebox/coverage/scoreboard, software regression runner and C tests,
+model cache reservation, model layer capture, MMIO routing statistics,
+driver wait accounting, and runtime arena checks.
+
+- VCS original seven-gate suite: 300/300 PASS (feature_full).
+- VCS Phase 8 strict regression: 100/100 directed + 900/900 random PASS
+  (asic_product, 133.9 s including compile). Focused audit 8/8 PASS,
+  FPGA-profile RTL smoke 2/2 PASS. Raw pre/post evidence retained locally.
+- VCS full default GPT-2 and ViT: both seed 20261218 and 20261219 PASS.
+  Per-layer and final logits exact; no UVM mismatches or error completions.
+- Host Mock `make -C sw test`, top `make ai_smoke` and
+  `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345` passed.
+- Reports: [Phase 8](verification/V1_11_PHASE8_SW_CLOSURE_REPORT.md),
+  [Phase 9](verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md),
+  [bugs](verification/V1_11_RTL_BUG_TRACKER.md),
+  [baseline CSV](benchmark/V1_11_PERFORMANCE_BASELINE.csv).
+- Remaining scope: configuration-specific coverage holes, generic
+  software external address/queue ownership constraints, new ASIC
+  implementation/LEC and actual FPGA board measurements. Phase 10
+  DMA runtime optimization and V2.0 multiclock work have not started.
+
+
 ## V1.9 Final Release Audit & Project Closure (`nmaforge-v1.9-asic-functional-release`) — 2026-12-17
 
 Completed final release audit for **NMAForge V1.9 — Pre-layout ASIC Functional Verification Release** on branch `nmaforge_v1.9_asic_gls_final_release` (zero `rtl/` edits):

@@ -4,6 +4,32 @@ Status: 2026-12-18 · Release: **V1.10 (`nmaforge-v1.10-frontend-final`)** · Un
 
 This document defines the verification layers, closure flow, and acceptance rules. See [TRACEABILITY_MATRIX.md](TRACEABILITY_MATRIX.md) for Requirement → Feature → Testpoint → Checker traceability, [COVERAGE_REPORT.md](COVERAGE_REPORT.md) for code/functional coverage closure, [WAIVER_REGISTER.md](WAIVER_REGISTER.md) for active waivers and deferred items (`R01`–`R08`), and [VERIFICATION_SUMMARY.md](VERIFICATION_SUMMARY.md) for the consolidated 8-domain summary.
 
+## V1.11 Phase 8/9 supplement — 2026-12-18
+
+This supplement applies to the V1.11 prototyping/software-validation
+branch. The V1.10 release plan and evidence below remain its historical
+baseline.
+
+| Requirement | Testpoint / entry | Acceptance and actual outcome |
+|---|---|---|
+| Profile separation | `asic_product`, `fpga_optimized`, `feature_full` | Explicit SPAD/CNM/B-cache/burst configuration; ASIC ERR_OP and FPGA smoke passed in RTL. |
+| External CMDQ / AR arbitration | Phase 8 case 0 | Pre-fix AR stability failure; 397 stalled DMA/descriptor collision cycles post-fix, matching data. |
+| DMA abort lifecycle | Cases 1, 2, 9 | AR/AW stability, accepted burst drain, timeout/recovery; all pass with positive protocol hits. |
+| DMA length planning | Cases 3–5 | Before-fix illegal AxLEN; 65533/65534/65535 full data round trips pass with 32-beat maximum. |
+| ERR_FETCH / ERR_DEPENDENCY | Cases 6–7 | Exact error completions, dependency timeout bound, recovery and coverage bins hit. |
+| CPLQ Full / ownership | Case 8 | Full status and UVM full observation, ordered completion IDs/values and tail commit. |
+| Directed geometry and random DMA | Cases 10–99 / 100–999 | 90 geometry sweeps and 900 seeds, distinct source/destination, canaries, direct and queued transfers, payload Golden and independent checkers. |
+| Original product SW tests | Legacy gates 1–7 | 300/300 replay, no new waiver. |
+| Full models | Phase 9 cases 0/1 with seed 20261218 and 20261219 | Default config L4 H64, 4 heads, FFN256; full per-layer and final outputs equal CPU Golden; all UVM result checks pass. |
+| Runtime performance accounting | Phase 9 baseline CSV | RTL clock and MMIO counts, DMA bytes, Matrix busy and MAC-active cycles, CPU wait, routed useful MAC estimate and independent UVM shape observation. |
+
+The 1,000 new cases passed on the ASIC profile (100 directed, 900
+random). Code and functional coverage remain configuration-specific,
+as recorded in the [Phase 8 report](V1_11_PHASE8_SW_CLOSURE_REPORT.md).
+The [Phase 9 report](V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md) records model
+scope, guards, lifetime checks and timing. Physical implementation,
+board measurement and further ASIC coverage closure are separate gates.
+
 ## Verification Closure Flow
 
 ```mermaid

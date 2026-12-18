@@ -16,6 +16,12 @@ class nma_sw_validation_checker extends uvm_component;
     int unsigned error_completions_seen;
     int unsigned resets_seen;
     bit          reset_prev;
+    longint unsigned matrix_launch_macs;
+    longint unsigned matrix_retired_macs;
+    longint unsigned matrix_macs_by_task[bit[15:0]];
+    int unsigned matrix_launches;
+    int unsigned matrix_retired;
+
 
     function new(string name, uvm_component parent);
         super.new(name, parent);
@@ -36,7 +42,25 @@ class nma_sw_validation_checker extends uvm_component;
         if (obs == null) return;
         if (obs.reset_active && !reset_prev) resets_seen++;
         reset_prev = obs.reset_active;
-        if (obs.reset_active) return;
+        if (obs.reset_active) begin
+            matrix_macs_by_task.delete();
+            return;
+        end
+        // Observe the actual launched GEMM shape independently of the C runtime.
+        // K is measured in packed INT8 words (four scalar multiplies per word).
+        if (obs.launch_valid && obs.launch_op == 8'h30) begin
+            longint unsigned macs = 64'(obs.launch_m) * obs.launch_n * obs.launch_k * 4;
+            matrix_launch_macs += macs;
+            matrix_launches++;
+            matrix_macs_by_task[obs.launch_task_id] = macs;
+        end
+        if (obs.completion_start && matrix_macs_by_task.exists(obs.completion_task_id)) begin
+            if (obs.completion_error_code == 0 && obs.completion_status == 1) begin
+                matrix_retired_macs += matrix_macs_by_task[obs.completion_task_id];
+                matrix_retired++;
+            end
+            matrix_macs_by_task.delete(obs.completion_task_id);
+        end
 
         if (obs.launch_valid) launches_seen++;
         if (obs.completion_start) begin
@@ -48,6 +72,9 @@ class nma_sw_validation_checker extends uvm_component;
 
     function void report_phase(uvm_phase phase);
         super.report_phase(phase);
+        `uvm_info("SW_VAL_MATRIX_TELEMETRY",
+            $sformatf("matrix_launches=%0d matrix_retired=%0d launch_shape_macs=%0d retired_shape_macs=%0d",
+                      matrix_launches, matrix_retired, matrix_launch_macs, matrix_retired_macs), UVM_LOW)
         `uvm_info("SW_VAL_CHECKER",
             $sformatf("[SW_VAL_CHECKER_SUMMARY] axil=%0d axi4=%0d launches=%0d completions=%0d err_cpls=%0d resets=%0d",
                       axil_txns, axi4_txns, launches_seen, completions_seen,

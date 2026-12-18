@@ -15,6 +15,35 @@ It is **not** analog compute-in-memory: arithmetic remains digital, while a
 four-bank scratchpad keeps tiles close to bank-local compute and reduces
 external-memory traffic.
 
+## V1.11 software-driven verification
+
+The V1.11 FPGA prototyping / software validation branch retains the frozen
+V1.10 ASIC release. Phase 8 replays the original 300 software-driven VCS
+tests and adds 1,000 ASIC-profile tests (100 directed, 900 random), all
+passing. Phase 9 runs full-size Tiny GPT-2 and Tiny ViT with four layers
+each, independent UVM checks and per-layer CPU Golden comparisons. Both
+models passed two seeded runs. The MMIO runtime baseline records actual
+RTL cycle and transaction measurements.
+
+- [Phase 8 software closure](docs/verification/V1_11_PHASE8_SW_CLOSURE_REPORT.md)
+- [RTL bug tracker with pre/post VCS evidence](docs/verification/V1_11_RTL_BUG_TRACKER.md)
+- [Phase 9 full model RTL validation](docs/verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
+- [Performance baseline CSV](docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv)
+
+From the repository root:
+
+```bash
+make -C dv/system/sw_validation/sim sw_val_phase8
+make -C dv/system/sw_validation/sim sw_val_phase9 SW_SEED=20261218
+make -C sw test
+```
+
+Profiles are under `config/profiles/`. ASIC uses 512 KiB SPAD, CNM=0,
+Matrix B cache=0 and 32-beat DMA. FPGA uses the existing XCZU15EG
+128 KiB, CNM=1, B cache=1 and 16-beat configuration; physical and board
+validation require separate runs. The V1.10 evidence below refers to
+its frozen release.
+
 ## Architecture at a glance
 
 - 32-bit AXI4-Lite control plane and 128-bit AXI4 memory-master interface.

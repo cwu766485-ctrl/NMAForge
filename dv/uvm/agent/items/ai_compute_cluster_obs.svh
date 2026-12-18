@@ -2,6 +2,8 @@ class ai_compute_cluster_obs extends uvm_sequence_item;
     `uvm_object_utils(ai_compute_cluster_obs)
     bit core_busy;
     bit cplq_full;
+    bit processor_busy, dma_busy, abort_active, axi_backpressure;
+    bit [31:0] cmdq_depth;
     bit launch_valid;
     bit [7:0] launch_op;
     bit [31:0] launch_src0, launch_src1, launch_dst, launch_bias_base;

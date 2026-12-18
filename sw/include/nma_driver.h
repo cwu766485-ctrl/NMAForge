@@ -91,6 +91,7 @@ typedef struct {
     uint32_t         sw_cmdq_tail;
     uint32_t         sw_cplq_head;
     uint16_t         next_task_id;
+    uint64_t         wait_ticks; /* Time inside command and DMA wait/poll calls. */
     uint8_t          initialized;
 } nma_dev_t;
 

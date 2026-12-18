@@ -1,12 +1,14 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-// Combinational router for the accelerator's shared AXI master interface.
-// Descriptor reads have exclusive priority while desc_busy is asserted.
+// Shared AXI master router. Descriptor reads have priority at arbitration,
+// but the selected source owns a stalled address until its handshake.
 // AXI write traffic is sourced only by the DMA client.
 module ai_accel_axi_master_router #(
     parameter AXI_ADDR_WIDTH = 64
 ) (
+    input  wire                      clk,
+    input  wire                      resetn,
     input  wire                      desc_busy,
 
     input  wire                      desc_arvalid,
@@ -61,15 +63,30 @@ module ai_accel_axi_master_router #(
     output wire                      m_axi_bready
 );
 
-    assign m_axi_arvalid = desc_busy ? desc_arvalid : dma_arvalid;
-    assign m_axi_arid    = desc_busy ? desc_arid    : dma_arid;
-    assign m_axi_araddr  = desc_busy ? desc_araddr  : dma_araddr;
-    assign m_axi_arlen   = desc_busy ? desc_arlen   : dma_arlen;
-    assign m_axi_arsize  = desc_busy ? desc_arsize  : dma_arsize;
-    assign m_axi_arburst = desc_busy ? desc_arburst : dma_arburst;
+    reg ar_locked_r, ar_desc_r;
+    wire select_desc = ar_locked_r ? ar_desc_r : desc_busy;
 
-    assign desc_arready = desc_busy ? m_axi_arready : 1'b0;
-    assign dma_arready  = m_axi_arready && !desc_busy;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            ar_locked_r <= 1'b0;
+            ar_desc_r <= 1'b0;
+        end else if (m_axi_arvalid && m_axi_arready) begin
+            ar_locked_r <= 1'b0;
+        end else if (m_axi_arvalid && !ar_locked_r) begin
+            ar_locked_r <= 1'b1;
+            ar_desc_r <= select_desc;
+        end
+    end
+
+    assign m_axi_arvalid = select_desc ? desc_arvalid : dma_arvalid;
+    assign m_axi_arid    = select_desc ? desc_arid    : dma_arid;
+    assign m_axi_araddr  = select_desc ? desc_araddr  : dma_araddr;
+    assign m_axi_arlen   = select_desc ? desc_arlen   : dma_arlen;
+    assign m_axi_arsize  = select_desc ? desc_arsize  : dma_arsize;
+    assign m_axi_arburst = select_desc ? desc_arburst : dma_arburst;
+
+    assign desc_arready = select_desc ? m_axi_arready : 1'b0;
+    assign dma_arready  = m_axi_arready && !select_desc;
     assign m_axi_rready = (m_axi_rid == 4'd0) ? desc_rready : dma_rready;
 
     assign m_axi_awid    = dma_awid;

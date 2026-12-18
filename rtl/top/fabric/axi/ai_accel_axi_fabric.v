@@ -6,6 +6,7 @@
 module ai_accel_axi_fabric #(
     parameter integer AXI_ADDR_WIDTH = 64
 )(
+    input wire clk, input wire resetn,
     input wire desc_busy, input wire desc_arvalid, input wire [3:0] desc_arid,
     input wire [AXI_ADDR_WIDTH-1:0] desc_araddr, input wire [7:0] desc_arlen,
     input wire [2:0] desc_arsize, input wire [1:0] desc_arburst,
@@ -34,7 +35,7 @@ module ai_accel_axi_fabric #(
     output wire [15:0] m_axi_wstrb, output wire m_axi_wlast, output wire m_axi_bready
 );
     ai_accel_axi_master_router #(.AXI_ADDR_WIDTH(AXI_ADDR_WIDTH)) router_u(
-        .desc_busy(desc_busy), .desc_arvalid(desc_arvalid), .desc_arid(desc_arid),
+        .clk(clk), .resetn(resetn), .desc_busy(desc_busy), .desc_arvalid(desc_arvalid), .desc_arid(desc_arid),
         .desc_araddr(desc_araddr), .desc_arlen(desc_arlen), .desc_arsize(desc_arsize),
         .desc_arburst(desc_arburst), .desc_arready(desc_arready), .desc_rready(desc_rready),
         .dma_arvalid(dma_arvalid), .dma_arid(dma_arid), .dma_araddr(dma_araddr),

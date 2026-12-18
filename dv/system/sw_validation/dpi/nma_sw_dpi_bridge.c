@@ -15,6 +15,10 @@ extern int sw_val_run_gate7(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_phase4_ops(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_phase6_models(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 
+extern int sw_val_run_phase8(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
+
+extern int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
+
 static int run_smoke(nma_dev_t *dev)
 {
     nma_caps_t caps;
@@ -128,6 +132,10 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
         status = sw_val_run_gate7(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase4_ops") == 0) {
         status = sw_val_run_phase4_ops(&dev, seed, case_id);
+    } else if (strcmp(test_name, "phase8") == 0) {
+        status = sw_val_run_phase8(&dev, seed, case_id);
+    } else if (strcmp(test_name, "phase9") == 0) {
+        status = sw_val_run_phase9(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase6_models") == 0) {
         status = sw_val_run_phase6_models(&dev, seed, case_id);
     } else {

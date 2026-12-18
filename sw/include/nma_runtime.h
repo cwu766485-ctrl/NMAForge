@@ -55,8 +55,10 @@ typedef struct {
     uint32_t hw_ops;
     uint32_t cpu_fallback_ops;
     uint32_t tiles_executed;
-    uint64_t dma_bytes_in;
-    uint64_t dma_bytes_out;
+    uint64_t gemm_hw_macs; /* Shape-based count of successfully completed GEMM operations. */
+    uint64_t gemm_cpu_macs; /* Shape-based count of CPU GEMM fallback operations. */
+    uint64_t mmio_bytes_in; /* Payload bytes staged by AXI-Lite. */
+    uint64_t mmio_bytes_out; /* Payload bytes retrieved by AXI-Lite. */
 } nma_rt_stats_t;
 
 #define NMA_RT_MAX_GRAPH_NODES 64u
@@ -72,6 +74,7 @@ typedef struct {
     nma_spad_alloc_t  spad;
     nma_exec_policy_t policy;
     uint32_t          timeout_ticks;
+    uint8_t           check_alloc_bounds; /* Verify MMIO staging is inside the active arena. */
     nma_rt_stats_t    stats;
 } nma_rt_ctx_t;
 

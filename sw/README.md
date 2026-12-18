@@ -43,3 +43,30 @@ addresses by design.
 - `baremetal/nma_v111_fpga_app.c`: unified ZU15EG A53 bare-metal bring-up, models, and benchmark app
 - `tools/parse_fpga_bench.py`: parses `NMA_BENCH_CSV` lines from UART/simulation logs into Markdown
 - Run Phase 6 & 7 RTL verification: `make -C dv/system/sw_validation/sim sw_val_phase6_models`
+
+
+### Phase 8 and Phase 9
+
+Run from the repository root:
+
+```bash
+make -C dv/system/sw_validation/sim sw_val_phase8
+make -C dv/system/sw_validation/sim sw_val_phase9 SW_SEED=20261218
+make -C dv/system/sw_validation/sim sw_val_phase9 SW_SEED=20261219
+```
+
+The Phase 8 entry exercises 100 directed and 900 seeded randomized software
+tests on the ASIC product profile. The original 300-case suite remains
+available through `dv/system/sw_validation/scripts/run_sw_regress.py`
+(default `feature_full` profile). Each phase entry creates a unique
+output directory; override `PHASE_OUT` to retain logs, telemetry and VDBs.
+
+Phase 9 executes the default full-size GPT-2 and ViT models and compares
+every layer and final logits. `nma_rt_stats_t.mmio_bytes_in/out` measure
+the staged/retrieved payload bytes. Actual DMA read/write byte counts come
+from the hardware performance registers. The GEMM HW/CPU MAC counts are
+software routing estimates, and the UVM observer independently counts
+successful GEMM launch shapes. Driver `wait_ticks` measures elapsed
+wait/poll time. See the [Phase 9 report](../docs/verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
+and [baseline CSV](../docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv).
+Host Mock timing and FPGA board timing require their own measurement sources.

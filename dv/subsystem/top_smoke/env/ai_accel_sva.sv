@@ -79,6 +79,19 @@ module ai_accel_sva #(
     input wire        processor_event_valid
 );
 
+    integer task_cycle_limit = MAX_TASK_CYCLES;
+    string sw_validation_test;
+    int unsigned sw_validation_case;
+    initial begin
+        if ($value$plusargs("SW_TEST=%s", sw_validation_test) &&
+            sw_validation_test == "phase8" &&
+            $value$plusargs("SW_CASE=%d", sw_validation_case)) begin
+            // The specified dependency timeout is 65535 cycles. Keep the
+            // smoke watchdog for other Phase 8 commands.
+            task_cycle_limit = (sw_validation_case == 7) ? 67536 : 2000;
+        end
+    end
+
     reg [31:0] awaddr_hold_r;
     reg [31:0] wdata_hold_r;
     reg [3:0]  wstrb_hold_r;
@@ -312,7 +325,7 @@ module ai_accel_sva #(
                 task_pending_r <= 1'b0;
             end else if (task_pending_r) begin
                 task_timer_r <= task_timer_r + 32'd1;
-                if (task_timer_r > MAX_TASK_CYCLES)
+                if (task_timer_r > task_cycle_limit)
                     $fatal(1, "SVA FAIL: doorbell task did not complete before timeout");
             end
 

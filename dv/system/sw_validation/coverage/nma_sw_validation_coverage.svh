@@ -10,6 +10,7 @@ class nma_sw_validation_coverage extends uvm_component;
     uvm_analysis_imp_cov_compute #(ai_compute_cluster_obs, nma_sw_validation_coverage) compute_imp;
 
     // Sampled state variables
+    bit sample_opcode, sample_error;
     bit [3:0]  cov_err_code;
     bit [7:0]  cov_opcode;
     bit [2:0]  cov_dtype;      // 0:INT8, 1:FP16, 2:BF16, 3:SFU/Q15, 4:CNN, 5:KV, 6:DMA
@@ -23,7 +24,7 @@ class nma_sw_validation_coverage extends uvm_component;
     covergroup sw_val_cg;
         option.per_instance = 1;
 
-        cp_error_code: coverpoint cov_err_code {
+        cp_error_code: coverpoint cov_err_code iff (sample_error) {
             bins ok       = {4'd0};
             bins cfg      = {4'd1};
             bins op       = {4'd2};
@@ -37,7 +38,7 @@ class nma_sw_validation_coverage extends uvm_component;
             bins dep_to   = {4'd12};
         }
 
-        cp_opcode: coverpoint cov_opcode {
+        cp_opcode: coverpoint cov_opcode iff (sample_opcode) {
             bins int8_scalar[] = {8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15};
             bins cnn_lb[]      = {8'h16, 8'h17};
             bins cnm[]         = {8'h20, 8'h21};
@@ -49,7 +50,7 @@ class nma_sw_validation_coverage extends uvm_component;
             bins qdma[]        = {8'h60};
         }
 
-        cp_dtype: coverpoint cov_dtype {
+        cp_dtype: coverpoint cov_dtype iff (sample_opcode) {
             bins dt_int8  = {3'd0};
             bins dt_fp16  = {3'd1};
             bins dt_bf16  = {3'd2};
@@ -59,8 +60,8 @@ class nma_sw_validation_coverage extends uvm_component;
             bins dt_dma   = {3'd6};
         }
 
-        cp_engine: coverpoint cov_engine {
-            bins eng[] = {[0:6]};
+        cp_engine: coverpoint cov_engine iff (sample_opcode) {
+            bins eng[] = {[0:7]};
         }
 
         cp_dma_active: coverpoint cov_dma_active;
@@ -106,6 +107,7 @@ class nma_sw_validation_coverage extends uvm_component;
         if (op >= 8'h32 && op <= 8'h3b) return 3'd4;
         if (op == 8'h16 || op == 8'h17) return 3'd5;
         if (op == 8'h43 || op == 8'h44) return 3'd6;
+        if (op == 8'h60) return 3'd7;
         return 3'd0;
     endfunction
 
@@ -115,51 +117,31 @@ class nma_sw_validation_coverage extends uvm_component;
 
     function void write_cov_axi4(ai_axi4_observed_item tr);
         if (tr == null) return;
-        cov_dma_active = 1'b1;
-        if (tr.kind == AXI_AR || tr.kind == AXI_AW) begin
-            cov_opcode = 8'h60;
-            cov_dtype  = 3'd6;
-            sw_val_cg.sample();
-        end
+        // Direct DMA is observed by dma_busy; address traffic alone does not
+        // identify a queued DMA opcode (ID 0 belongs to descriptor fetch).
     endfunction
 
     function void write_cov_compute(ai_compute_cluster_obs obs);
-        int unsigned active_cnt;
-        int e;
         if (obs == null) return;
-
+        sample_opcode = !obs.reset_active && obs.launch_valid;
+        sample_error = !obs.reset_active && (obs.event_valid || obs.completion_start);
         cov_reset = obs.reset_active;
-        if (obs.reset_active) begin
-            cov_exec_state = obs.core_busy ? 2'd1 : 2'd0;
-            sw_val_cg.sample();
-            return;
-        end
-
-        active_cnt = 0;
-        for (e = 0; e < 7; e++) if (obs.engine_busy[e]) active_cnt++;
-
-        cov_exec_state = obs.multi_engine_abort ? 2'd3 :
-                         obs.cplq_full          ? 2'd2 :
-                         obs.core_busy          ? 2'd1 : 2'd0;
-        cov_backpressure = obs.engine_backpressure;
-        cov_queue_depth  = (active_cnt >= 2) ? 2'd2 :
-                           (active_cnt == 1) ? 2'd1 : 2'd0;
-
-        if (obs.launch_valid) begin
+        cov_dma_active = obs.dma_busy && !obs.reset_active;
+        cov_exec_state = obs.abort_active ? 2'd3 :
+                         obs.cplq_full    ? 2'd2 :
+                         (obs.core_busy || obs.processor_busy || obs.dma_busy) ? 2'd1 : 2'd0;
+        cov_backpressure = obs.engine_backpressure || obs.axi_backpressure;
+        cov_queue_depth = (obs.cmdq_depth >= 2) ? 2'd2 :
+                          (obs.cmdq_depth == 1) ? 2'd1 : 2'd0;
+        if (sample_opcode) begin
             cov_opcode = obs.launch_op;
-            cov_dtype  = dtype_for_op(obs.launch_op);
+            cov_dtype = dtype_for_op(obs.launch_op);
             cov_engine = eng_for_op(obs.launch_op);
-            sw_val_cg.sample();
         end
-
-        if (obs.event_valid) begin
-            cov_err_code = obs.event_error ? obs.event_error_code : 4'd0;
-            sw_val_cg.sample();
-        end
-        if (obs.completion_start) begin
-            cov_err_code = obs.completion_error_code;
-            sw_val_cg.sample();
-        end
+        if (sample_error)
+            cov_err_code = obs.completion_start ? obs.completion_error_code :
+                           obs.event_error ? obs.event_error_code : 4'd0;
+        sw_val_cg.sample();
     endfunction
 
     function void report_phase(uvm_phase phase);

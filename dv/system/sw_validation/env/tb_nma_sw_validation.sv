@@ -48,15 +48,77 @@ module tb_ai_accel_uvm;
         .m_axi_bid(axi4.bid), .m_axi_bresp(axi4.bresp), .m_axi_bvalid(axi4.bvalid), .m_axi_bready(axi4.bready)
     );
 
+    // Hold the first payload address request for 100 cycles. Both sides
+    // of the DDR model see the same handshake; no transfer is fabricated.
+    string sw_test;
+    int unsigned sw_case;
+    int unsigned ar_hold_cycles = 0, aw_hold_cycles = 0;
+    bit hold_ar_test, hold_aw_test, hold_arb_test;
+    wire mem_arready, mem_awready;
+    initial begin
+        if ($value$plusargs("SW_TEST=%s", sw_test) && sw_test == "phase8" &&
+            $value$plusargs("SW_CASE=%d", sw_case)) begin
+            hold_arb_test = sw_case == 0 || (sw_case >= 100 && sw_case % 10 == 1);
+            hold_ar_test = hold_arb_test || sw_case == 1 ||
+                           (sw_case >= 100 && sw_case % 10 == 0 && (sw_case / 10) % 2 == 0);
+            hold_aw_test = sw_case == 2 ||
+                           (sw_case >= 100 && sw_case % 10 == 0 && (sw_case / 10) % 2 == 1);
+        end
+    end
+    wire hold_ar = hold_ar_test && ar_hold_cycles < (hold_arb_test ? 500 : 100) &&
+                   (ar_hold_cycles != 0 || (axi4.arvalid && axi4.arid != 0));
+    wire hold_aw = hold_aw_test && aw_hold_cycles < 100 &&
+                   (aw_hold_cycles != 0 || axi4.awvalid);
+    always @(posedge aclk) begin
+        if (hold_ar) ar_hold_cycles <= ar_hold_cycles + 1;
+        if (hold_aw) aw_hold_cycles <= aw_hold_cycles + 1;
+    end
+    assign axi4.arready = mem_arready && !hold_ar;
+    assign axi4.awready = mem_awready && !hold_aw;
+
+    // Check all stalled address phases, including abort and arbitration.
+    assert property (@(posedge aclk) disable iff (!aresetn)
+        axi4.arvalid && !axi4.arready |=> axi4.arvalid &&
+        $stable({axi4.arid, axi4.araddr, axi4.arlen, axi4.arsize, axi4.arburst}))
+        else `uvm_error("PHASE8_AR_STABILITY", "AR changed while stalled")
+    assert property (@(posedge aclk) disable iff (!aresetn)
+        axi4.awvalid && !axi4.awready |=> axi4.awvalid &&
+        $stable({axi4.awid, axi4.awaddr, axi4.awlen, axi4.awsize, axi4.awburst}))
+        else `uvm_error("PHASE8_AW_STABILITY", "AW changed while stalled")
+    assert property (@(posedge aclk) disable iff (!aresetn)
+        dut.dma_m_axi_arvalid |-> dut.dma_u.plan_words_comb != 0)
+        else `uvm_error("PHASE8_DMA_PROGRESS", "Non-empty DMA planned zero words")
+
+    int unsigned arb_collision_cycles, abort_ar_cycles, abort_aw_cycles, abort_outstanding_cycles;
+    always @(posedge aclk) if (aresetn) begin
+        if (axi4.arvalid && !axi4.arready && axi4.arid != 0 && dut.axi_desc_m_axi_arvalid)
+            arb_collision_cycles++;
+        if (dut.core_abort && axi4.arvalid && !axi4.arready) abort_ar_cycles++;
+        if (dut.core_abort && axi4.awvalid && !axi4.awready) abort_aw_cycles++;
+        if (dut.core_abort && dut.dma_u.rd_outstanding != 0) abort_outstanding_cycles++;
+    end
+    final begin
+        $display("[PHASE8_PROTOCOL_HITS] arbitration=%0d abort_ar=%0d abort_aw=%0d abort_outstanding=%0d",
+                 arb_collision_cycles, abort_ar_cycles, abort_aw_cycles, abort_outstanding_cycles);
+    end
+    cover property (@(posedge aclk) disable iff (!aresetn)
+        axi4.arvalid && !axi4.arready && axi4.arid != 0 && dut.axi_desc_m_axi_arvalid);
+    cover property (@(posedge aclk) disable iff (!aresetn)
+        dut.core_abort && axi4.arvalid && !axi4.arready);
+    cover property (@(posedge aclk) disable iff (!aresetn)
+        dut.core_abort && axi4.awvalid && !axi4.awready);
+    cover property (@(posedge aclk) disable iff (!aresetn)
+        dut.core_abort && dut.dma_u.rd_outstanding != 0);
+
     // 512 KiB DDR model (131072 x 32-bit words) with high-addr alias for 64-bit pointer tests
     axi_memory_model #(
         .WORDS(131072),
         .ALLOW_HIGH_ADDR_ALIAS(1'b1)
     ) axi_mem_u (
         .clk(aclk), .resetn(ddr_resetn),
-        .arvalid(axi4.arvalid), .arid(axi4.arid), .araddr(axi4.araddr), .arlen(axi4.arlen), .arsize(axi4.arsize), .arburst(axi4.arburst), .arready(axi4.arready),
+        .arvalid(axi4.arvalid && !hold_ar), .arid(axi4.arid), .araddr(axi4.araddr), .arlen(axi4.arlen), .arsize(axi4.arsize), .arburst(axi4.arburst), .arready(mem_arready),
         .rid(axi4.rid), .rdata(axi4.rdata), .rresp(axi4.rresp), .rlast(axi4.rlast), .rvalid(axi4.rvalid), .rready(axi4.rready),
-        .awvalid(axi4.awvalid), .awid(axi4.awid), .awaddr(axi4.awaddr), .awlen(axi4.awlen), .awsize(axi4.awsize), .awburst(axi4.awburst), .awready(axi4.awready),
+        .awvalid(axi4.awvalid && !hold_aw), .awid(axi4.awid), .awaddr(axi4.awaddr), .awlen(axi4.awlen), .awsize(axi4.awsize), .awburst(axi4.awburst), .awready(mem_awready),
         .wvalid(axi4.wvalid), .wdata(axi4.wdata), .wstrb(axi4.wstrb), .wlast(axi4.wlast), .wready(axi4.wready),
         .bresp(axi4.bresp), .bid(axi4.bid), .bvalid(axi4.bvalid), .bready(axi4.bready)
     );
@@ -118,6 +180,7 @@ module tb_ai_accel_uvm;
         uvm_config_db#(virtual ai_axi4_if)::set(null, "*", "axi4_vif", axi4);
         uvm_config_db#(virtual ai_sys_ctrl_if)::set(null, "*", "sys_vif", sys_ctrl);
         uvm_config_db#(int unsigned)::set(null, "*", "spad_words_per_bank", `AI_SPAD_WORDS_PER_BANK);
+        uvm_config_db#(int unsigned)::set(null, "*", "dma_max_burst_beats", `AI_DMA_MAX_BURST_BEATS);
         run_test();
     end
 endmodule

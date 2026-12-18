@@ -29,6 +29,7 @@ extern void nma_dpi_sv_set_test_ctrl(uint32_t allow_axil_err,
 
 typedef struct {
     uint32_t last_resp;
+    uint64_t mmio_reads, mmio_writes, poll_delay_cycles;
 } nma_dpi_ctx_t;
 
 void nma_hal_dpi_init(nma_dpi_ctx_t *ctx, nma_hal_t *hal);

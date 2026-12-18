@@ -220,9 +220,9 @@ static void vit_scatter_head(const int8_t *ctx_h, int8_t *concat_out,
             concat_out[p * dm + h * dh + d] = ctx_h[p * dh + d];
 }
 
-nma_status_t nma_model_tiny_vit_forward(
+nma_status_t nma_model_tiny_vit_forward_layers(
     nma_rt_ctx_t *rt, const nma_vit_weights_t *w,
-    const int8_t *img_chw, int32_t *logits_out, nma_model_report_t *report)
+    const int8_t *img_chw, int32_t *logits_out, nma_model_report_t *report, int32_t *layer_outputs)
 {
     const nma_vit_cfg_t *c;
     uint32_t np, pd, dm, nh, dh, dff, nc, l, p, h, d;
@@ -233,7 +233,8 @@ nma_status_t nma_model_tiny_vit_forward(
     int32_t *scores_i32 = NULL, *probs_q15 = NULL, *ctx_i32 = NULL, *pooled_i32 = NULL;
     nma_status_t st = NMA_OK;
     uint32_t hw_ops_start, cpu_ops = 0u;
-    uint64_t hw_macs = 0ULL;
+    uint64_t hw_macs_start, cpu_macs_start, head_hw_start;
+    uint32_t initial_mark;
     uint64_t t0, t1;
 
     if (!rt || !w || !img_chw || !logits_out)
@@ -275,7 +276,10 @@ nma_status_t nma_model_tiny_vit_forward(
         goto cleanup;
     }
 
+    initial_mark = nma_spad_alloc_mark(&rt->spad);
     hw_ops_start = rt->stats.hw_ops;
+    hw_macs_start = rt->stats.gemm_hw_macs;
+    cpu_macs_start = rt->stats.gemm_cpu_macs;
     t0 = rt->dev->hal->get_time(rt->dev->hal->ctx);
 
     /* 1. Patch extraction (CPU) + Patch Projection (HW) + PosEmb Residual (HW) */
@@ -285,7 +289,7 @@ nma_status_t nma_model_tiny_vit_forward(
     st = nma_op_int8_gemm(rt, patches, w->patch_proj, NULL, x_i32,
                           np, dm, pd, 0u, NMA_ACT_NONE, 0);
     if (st != NMA_OK) goto cleanup;
-    hw_macs += (uint64_t)np * dm * pd;
+
 
     st = nma_op_sfu_residual(rt, x_i32, w->pos_emb, x_i32, np * dm, 0u);
     if (st != NMA_OK) goto cleanup;
@@ -314,19 +318,19 @@ nma_status_t nma_model_tiny_vit_forward(
         if (st != NMA_OK) goto cleanup;
         st = nma_op_sfu_requant(rt, tmp_m, q_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dm * dm;
+
 
         st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup;
         st = nma_op_sfu_requant(rt, tmp_m, k_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dm * dm;
+
 
         st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup;
         st = nma_op_sfu_requant(rt, tmp_m, v_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dm * dm;
+
 
         for (h = 0u; h < nh; ++h) {
             vit_extract_head(q_i8, qh, np, dm, h, dh);
@@ -337,7 +341,7 @@ nma_status_t nma_model_tiny_vit_forward(
             st = nma_op_int8_gemm(rt, qh, kh_t, NULL, scores_i32,
                                   np, np, dh, 0u, NMA_ACT_NONE, 0);
             if (st != NMA_OK) goto cleanup;
-            hw_macs += (uint64_t)np * np * dh;
+
 
             for (p = 0u; p < np; ++p) {
                 st = nma_op_sfu_softmax(rt, &scores_i32[p * np], &probs_q15[p * np], np);
@@ -349,7 +353,7 @@ nma_status_t nma_model_tiny_vit_forward(
             st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
                                   np, dh, np, 0u, NMA_ACT_NONE, 0);
             if (st != NMA_OK) goto cleanup;
-            hw_macs += (uint64_t)np * dh * np;
+
 
             st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, np * dh, c->av_shift, 1);
             if (st != NMA_OK) goto cleanup;
@@ -360,7 +364,7 @@ nma_status_t nma_model_tiny_vit_forward(
         st = nma_op_int8_gemm(rt, concat_i8, wo, NULL, tmp_m,
                               np, dm, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dm * dm;
+
 
         st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, np * dm, c->out_shift);
         if (st != NMA_OK) goto cleanup;
@@ -375,7 +379,7 @@ nma_status_t nma_model_tiny_vit_forward(
         st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
                               np, dff, dm, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dff * dm;
+
 
         for (p = 0u; p < np; ++p) {
             st = nma_op_sfu_gelu(rt, &ffn_up_i32[p * dff], &ffn_up_i32[p * dff], dff);
@@ -388,10 +392,15 @@ nma_status_t nma_model_tiny_vit_forward(
         st = nma_op_int8_gemm(rt, ffn_i8, wd, NULL, tmp_m,
                               np, dm, dff, 0u, NMA_ACT_NONE, 0);
         if (st != NMA_OK) goto cleanup;
-        hw_macs += (uint64_t)np * dm * dff;
+
 
         st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, np * dm, c->down_shift);
         if (st != NMA_OK) goto cleanup;
+        if (rt->spad.cursor != initial_mark) {
+            st = NMA_ERR_HW_ERROR;
+            goto cleanup;
+        }
+        if (layer_outputs) memcpy(layer_outputs + (size_t)l * np * dm, x_i32, (size_t)np * dm * sizeof(int32_t));
     }
 
     /* 3. Final LN + Mean Token Pool (CPU) + Classification Head (HW) */
@@ -416,6 +425,7 @@ nma_status_t nma_model_tiny_vit_forward(
         int32_t *cls_out4 = (int32_t *)calloc((size_t)4u * nc, sizeof(int32_t));
         if (!cls_in4 || !cls_out4) { free(cls_in4); free(cls_out4); st = NMA_ERR_INVAL; goto cleanup; }
         memcpy(cls_in4, pooled_i8, dm);
+        head_hw_start = rt->stats.gemm_hw_macs;
         st = nma_op_int8_gemm(rt, cls_in4, w->cls_head, NULL, cls_out4,
                               4u, nc, dm, 0u, NMA_ACT_NONE, 0);
         memcpy(logits_out, cls_out4, nc * sizeof(int32_t));
@@ -423,7 +433,7 @@ nma_status_t nma_model_tiny_vit_forward(
         free(cls_out4);
         if (st != NMA_OK) goto cleanup;
     }
-    hw_macs += (uint64_t)nc * dm;
+
 
     t1 = rt->dev->hal->get_time(rt->dev->hal->ctx);
     if (report) {
@@ -436,10 +446,16 @@ nma_status_t nma_model_tiny_vit_forward(
                                        ? (100.0 * (double)hw_ops / (double)report->total_ops)
                                        : 0.0;
         report->cpu_op_ratio_pct = 100.0 - report->hw_op_ratio_pct;
-        report->hw_macs          = hw_macs;
-        report->cpu_macs         = 0ULL;
-        report->total_macs       = hw_macs;
-        report->hw_mac_ratio_pct = (hw_macs > 0ULL) ? 100.0 : 0.0;
+        report->hw_macs          = rt->stats.gemm_hw_macs - hw_macs_start;
+        report->cpu_macs         = rt->stats.gemm_cpu_macs - cpu_macs_start;
+        /* Three padded classification rows do not contribute to the model. */
+        if (rt->stats.gemm_hw_macs != head_hw_start)
+            report->hw_macs -= (uint64_t)3u * nc * dm;
+        else
+            report->cpu_macs -= (uint64_t)3u * nc * dm;
+        report->total_macs       = report->hw_macs + report->cpu_macs;
+        report->hw_mac_ratio_pct = report->total_macs ?
+            100.0 * (double)report->hw_macs / (double)report->total_macs : 0.0;
         report->npu_total_ticks  = t1 - t0;
     }
 
@@ -452,9 +468,9 @@ cleanup:
     return st;
 }
 
-void nma_model_tiny_vit_cpu_ref(const nma_vit_weights_t *w,
+void nma_model_tiny_vit_cpu_ref_layers(const nma_vit_weights_t *w,
                                 const int8_t *img_chw,
-                                int32_t *logits_out)
+                                int32_t *logits_out, int32_t *layer_outputs)
 {
     const nma_vit_cfg_t *c = &w->cfg;
     uint32_t np = nma_vit_num_patches(c), pd = nma_vit_patch_dim(c);
@@ -535,6 +551,7 @@ void nma_model_tiny_vit_cpu_ref(const nma_vit_weights_t *w,
         nma_golden_requant_i8(ffn_up_i32, ffn_i8, np * dff, c->req_shift, 1);
         nma_cpu_gemm_i8(ffn_i8, wd, NULL, tmp_m, np, dm, dff, 0u, NMA_ACT_NONE, 0, NULL);
         nma_golden_residual_i32(x_i32, tmp_m, x_i32, np * dm, c->down_shift);
+        if (layer_outputs) memcpy(layer_outputs + (size_t)l * np * dm, x_i32, (size_t)np * dm * sizeof(int32_t));
     }
 
     for (p = 0u; p < np; ++p)
@@ -553,4 +570,18 @@ void nma_model_tiny_vit_cpu_ref(const nma_vit_weights_t *w,
     free(x_i8); free(q_i8); free(k_i8); free(v_i8);
     free(qh); free(kh_t); free(vh); free(prob_i8);
     free(ctx_h); free(concat_i8); free(ffn_i8); free(pooled_i8);
+}
+
+nma_status_t nma_model_tiny_vit_forward(
+    nma_rt_ctx_t *rt, const nma_vit_weights_t *w,
+    const int8_t *img_chw, int32_t *logits_out, nma_model_report_t *report)
+{
+    return nma_model_tiny_vit_forward_layers(rt, w, img_chw, logits_out, report, NULL);
+}
+
+void nma_model_tiny_vit_cpu_ref(const nma_vit_weights_t *w,
+                                const int8_t *img_chw,
+                                int32_t *logits_out)
+{
+    nma_model_tiny_vit_cpu_ref_layers(w, img_chw, logits_out, NULL);
 }

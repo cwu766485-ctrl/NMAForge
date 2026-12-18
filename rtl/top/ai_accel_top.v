@@ -588,8 +588,7 @@ module ai_accel_top #(
 
     // DMA-only handshake events are kept separate from the descriptor AXI
     // fetch mux, making bandwidth measurements attributable to payload DMA.
-    wire perf_dma_ar_fire = dma_m_axi_arvalid && !axi_desc_busy &&
-                            m_axi_arready;
+    wire perf_dma_ar_fire = dma_m_axi_arvalid && dma_m_axi_arready;
     wire perf_dma_r_fire = m_axi_rvalid && dma_m_axi_rready;
     wire perf_dma_rlast_fire = perf_dma_r_fire && m_axi_rlast;
     wire perf_dma_aw_fire = m_axi_awvalid && m_axi_awready;
@@ -889,7 +888,7 @@ module ai_accel_top #(
     // Descriptor fetch reserves ID 0; payload DMA uses IDs 1..4.  The router
     // retains descriptor-first AR arbitration and DMA-only write ownership.
     ai_accel_axi_fabric #(.AXI_ADDR_WIDTH(M_AXI_ADDR_WIDTH)) axi_fabric_u(
-        .desc_busy(axi_desc_busy), .desc_arvalid(axi_desc_m_axi_arvalid), .desc_arid(axi_desc_m_axi_arid), .desc_araddr(axi_desc_m_axi_araddr), .desc_arlen(axi_desc_m_axi_arlen), .desc_arsize(axi_desc_m_axi_arsize), .desc_arburst(axi_desc_m_axi_arburst), .desc_arready(axi_desc_m_axi_arready), .desc_rready(axi_desc_m_axi_rready),
+        .clk(aclk), .resetn(aresetn), .desc_busy(axi_desc_busy), .desc_arvalid(axi_desc_m_axi_arvalid), .desc_arid(axi_desc_m_axi_arid), .desc_araddr(axi_desc_m_axi_araddr), .desc_arlen(axi_desc_m_axi_arlen), .desc_arsize(axi_desc_m_axi_arsize), .desc_arburst(axi_desc_m_axi_arburst), .desc_arready(axi_desc_m_axi_arready), .desc_rready(axi_desc_m_axi_rready),
         .dma_arvalid(dma_m_axi_arvalid), .dma_arid(dma_m_axi_arid), .dma_araddr(dma_m_axi_araddr), .dma_arlen(dma_m_axi_arlen), .dma_arsize(dma_m_axi_arsize), .dma_arburst(dma_m_axi_arburst), .dma_arready(dma_m_axi_arready), .dma_rready(dma_m_axi_rready),
         .m_axi_arready(m_axi_arready), .m_axi_rid(m_axi_rid), .m_axi_arvalid(m_axi_arvalid), .m_axi_arid(m_axi_arid), .m_axi_araddr(m_axi_araddr), .m_axi_arlen(m_axi_arlen), .m_axi_arsize(m_axi_arsize), .m_axi_arburst(m_axi_arburst), .m_axi_arcache(m_axi_arcache), .m_axi_arprot(m_axi_arprot), .m_axi_arqos(m_axi_arqos), .m_axi_arlock(m_axi_arlock), .m_axi_rready(m_axi_rready),
         .dma_awid(dma_m_axi_awid), .dma_awvalid(dma_m_axi_awvalid), .dma_awaddr(dma_m_axi_awaddr), .dma_awlen(dma_m_axi_awlen), .dma_awsize(dma_m_axi_awsize), .dma_awburst(dma_m_axi_awburst), .dma_wvalid(dma_m_axi_wvalid), .dma_wdata(dma_m_axi_wdata), .dma_wstrb(dma_m_axi_wstrb), .dma_wlast(dma_m_axi_wlast), .dma_bready(dma_m_axi_bready),

@@ -61,12 +61,10 @@ static void populate_hw_ratios(nma_bench_result_t *r, uint64_t npu_freq_hz)
 
     if (k_cyc > 0ULL && r->mac_ops > 0ULL) {
         r->mac_per_cycle = (double)r->mac_ops / (double)k_cyc;
-        /* 4x4 systolic array = 16 MACs/cycle peak; OP = 2 MACs (mul+acc) */
+        /* Product Matrix is 16x16 INT8 MACs. Utilization uses useful MACs
+         * over matrix-busy cycles; matrix_mac_cycles separately measures duty. */
         if (r->hw_perf.matrix_cycles > 0u) {
-            r->array_util_pct = 100.0 * (double)r->hw_perf.matrix_mac_cycles /
-                                (double)r->hw_perf.matrix_cycles;
-        } else {
-            r->array_util_pct = 100.0 * r->mac_per_cycle / 16.0;
+            r->array_util_pct = 100.0 * r->mac_per_cycle / 256.0;
         }
         if (npu_freq_hz > 0ULL) {
             double k_sec = (double)k_cyc / (double)npu_freq_hz;
@@ -121,7 +119,7 @@ nma_status_t nma_bench_gemm(nma_rt_ctx_t *rt, uint32_t m, uint32_t n, uint32_t k
     int8_t *a = NULL, *b = NULL;
     int32_t *c_hw = NULL, *c_cpu = NULL;
     uint32_t i;
-    uint64_t t0, t1, ct0, ct1;
+    uint64_t t0, t1, ct0, ct1, hw_start, cpu_start, hw_macs, cpu_macs;
     nma_status_t st;
 
     if (!rt || !out || m == 0u || n == 0u || k == 0u)
@@ -145,6 +143,8 @@ nma_status_t nma_bench_gemm(nma_rt_ctx_t *rt, uint32_t m, uint32_t n, uint32_t k
 
     nma_bench_perf_reset(rt->dev);
     t0 = rt->dev->hal->get_time(rt->dev->hal->ctx);
+    hw_start = rt->stats.gemm_hw_macs;
+    cpu_start = rt->stats.gemm_cpu_macs;
     st = nma_op_int8_gemm(rt, a, b, NULL, c_hw, m, n, k, 0u, NMA_ACT_NONE, 0);
     t1 = rt->dev->hal->get_time(rt->dev->hal->ctx);
     if (st != NMA_OK) {
@@ -168,8 +168,12 @@ nma_status_t nma_bench_gemm(nma_rt_ctx_t *rt, uint32_t m, uint32_t n, uint32_t k
     out->npu_total_ticks   = t1 - t0;
     out->cpu_kernel_ticks  = ct1 - ct0;
     out->cpu_total_ticks   = ct1 - ct0;
-    out->hw_op_ratio_pct   = 100.0;
-    out->hw_mac_ratio_pct  = 100.0;
+    hw_macs = rt->stats.gemm_hw_macs - hw_start;
+    cpu_macs = rt->stats.gemm_cpu_macs - cpu_start;
+    out->mac_ops = hw_macs;
+    out->hw_op_ratio_pct = hw_macs ? 100.0 : 0.0;
+    out->hw_mac_ratio_pct = (hw_macs + cpu_macs) ?
+        100.0 * (double)hw_macs / (double)(hw_macs + cpu_macs) : 0.0;
     populate_hw_ratios(out, npu_freq_hz);
 
     if (out->npu_kernel_cycles > 0ULL && npu_freq_hz > 0ULL) {

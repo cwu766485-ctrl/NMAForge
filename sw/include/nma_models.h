@@ -109,6 +109,22 @@ typedef struct {
     uint64_t npu_total_ticks;
 } nma_model_report_t;
 
+/* Optional layer outputs: caller supplies L * tokens/patches * hidden int32 elements. */
+nma_status_t nma_model_tiny_gpt2_forward_layers(
+    nma_rt_ctx_t *rt, const nma_gpt2_weights_t *w,
+    const uint32_t *tokens, int32_t *logits_out, nma_model_report_t *report, int32_t *layer_outputs);
+void nma_model_tiny_gpt2_cpu_ref_layers(const nma_gpt2_weights_t *w,
+                                 const uint32_t *tokens,
+                                 int32_t *logits_out, int32_t *layer_outputs);
+
+/* Optional layer outputs: caller supplies L * tokens/patches * hidden int32 elements. */
+nma_status_t nma_model_tiny_vit_forward_layers(
+    nma_rt_ctx_t *rt, const nma_vit_weights_t *w,
+    const int8_t *img_chw, int32_t *logits_out, nma_model_report_t *report, int32_t *layer_outputs);
+void nma_model_tiny_vit_cpu_ref_layers(const nma_vit_weights_t *w,
+                                const int8_t *img_chw,
+                                int32_t *logits_out, int32_t *layer_outputs);
+
 /* Default & RTL-simulation configurations */
 nma_gpt2_cfg_t nma_gpt2_default_cfg(void);
 nma_gpt2_cfg_t nma_gpt2_sim_cfg(void);

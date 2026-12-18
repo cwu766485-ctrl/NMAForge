@@ -360,7 +360,7 @@ nma_status_t nma_set_spad_region(nma_dev_t *dev, uint32_t region_idx,
     return NMA_OK;
 }
 
-static nma_status_t poll_dma_done(nma_dev_t *dev, uint32_t timeout_ticks)
+static nma_status_t poll_dma_done_impl(nma_dev_t *dev, uint32_t timeout_ticks)
 {
     uint64_t start = hal_now(dev);
     uint32_t iters = 0u;
@@ -378,6 +378,14 @@ static nma_status_t poll_dma_done(nma_dev_t *dev, uint32_t timeout_ticks)
         hal_delay(dev, 4u);
         iters++;
     }
+}
+
+static nma_status_t poll_dma_done(nma_dev_t *dev, uint32_t timeout_ticks)
+{
+    uint64_t start = hal_now(dev);
+    nma_status_t st = poll_dma_done_impl(dev, timeout_ticks);
+    dev->wait_ticks += hal_now(dev) - start;
+    return st;
 }
 
 static nma_status_t run_dma_1d(nma_dev_t *dev, uint64_t ext_addr, uint32_t spad_addr,
@@ -665,7 +673,7 @@ nma_status_t nma_poll(nma_dev_t *dev, nma_completion_t *cpl, int *completed)
     return NMA_OK;
 }
 
-nma_status_t nma_wait(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
+static nma_status_t nma_wait_impl(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
                       uint32_t timeout_ticks)
 {
     uint64_t start;
@@ -708,7 +716,7 @@ nma_status_t nma_wait(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
     }
 }
 
-nma_status_t nma_wait_all(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls,
+static nma_status_t nma_wait_all_impl(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls,
                           uint32_t timeout_ticks)
 {
     uint64_t start;
@@ -754,6 +762,30 @@ nma_status_t nma_wait_all(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls
         iters++;
     }
     return first_err;
+}
+
+nma_status_t nma_wait(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
+                      uint32_t timeout_ticks)
+{
+    uint64_t start;
+    nma_status_t st;
+    if (!dev || !dev->initialized) return NMA_ERR_STATE;
+    start = hal_now(dev);
+    st = nma_wait_impl(dev, task_id, cpl, timeout_ticks);
+    dev->wait_ticks += hal_now(dev) - start;
+    return st;
+}
+
+nma_status_t nma_wait_all(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls,
+                          uint32_t timeout_ticks)
+{
+    uint64_t start;
+    nma_status_t st;
+    if (!dev || !dev->initialized) return NMA_ERR_STATE;
+    start = hal_now(dev);
+    st = nma_wait_all_impl(dev, count, cpls, timeout_ticks);
+    dev->wait_ticks += hal_now(dev) - start;
+    return st;
 }
 
 nma_status_t nma_get_error(nma_dev_t *dev, nma_error_info_t *info)

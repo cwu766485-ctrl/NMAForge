@@ -21,7 +21,7 @@ module ai_dma_burst_planner #(
     always @(*) begin
         plan_wide_comb = (ext_addr[3:0] == 0);
         boundary_beats_comb = (13'd4096 - {1'b0, ext_addr[11:0]}) >> 4;
-        remaining_beats_comb = (remaining_words + 16'd3) >> 2;
+        remaining_beats_comb = ({1'b0, remaining_words} + 17'd3) >> 2;
         if (!plan_wide_comb) begin
             plan_beats_comb = 1;
             plan_words_comb = 1;

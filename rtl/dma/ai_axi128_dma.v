@@ -465,7 +465,7 @@ module ai_axi128_dma #(
           abort_pending_r <= 1'b0;
         end else if (abort && busy &&
                      ((state_r == ST_WRITE_W) || (state_r == ST_WRITE_DRAIN) ||
-                      ((state_r == ST_WRITE_AW) && aw_fire))) begin
+                      ((state_r == ST_WRITE_AW) && m_axi_awvalid))) begin
           abort_pending_r <= 1'b1;
         end
 
@@ -492,7 +492,9 @@ module ai_axi128_dma #(
         if (spad_fault_busy) begin
           if (state_r == ST_READ) begin
             for (i = 0; i < 4; i = i + 1) begin
-              if (rd_slot_complete_r[i] ||
+              if (ar_fire && ({28'd0, (m_axi_arid - READ_ID_FIRST)} == i))
+                rd_slot_valid_r[i] <= 1'b1;
+              else if (rd_slot_complete_r[i] ||
                   (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i)))
                 rd_slot_valid_r[i] <= 1'b0;
               rd_slot_complete_r[i] <= 1'b0;
@@ -543,13 +545,15 @@ module ai_axi128_dma #(
           end
         end else if (state_r == ST_ABORT_READ) begin
           for (i = 0; i < 4; i = i + 1) begin
-            if (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i))
+            if (ar_fire && ({28'd0, (m_axi_arid - READ_ID_FIRST)} == i))
+              rd_slot_valid_r[i] <= 1'b1;
+            else if (r_fire && m_axi_rlast && ({30'd0, rd_rid_index_comb} == i))
               rd_slot_valid_r[i] <= 1'b0;
           end
         end
 
         if (spad_fault_busy) begin
-          m_axi_arvalid <= 1'b0;
+          if (ar_fire) m_axi_arvalid <= 1'b0;
           m_axi_awvalid <= 1'b0;
           m_axi_wvalid <= 1'b0;
           if ((state_r == ST_READ) || (state_r == ST_ABORT_READ))
@@ -608,9 +612,9 @@ module ai_axi128_dma #(
                 gather_wait_rsp_r <= 1'b1;
               end
 
-              if (abort || rd_axi_fault || ar_fire) begin
+              if (ar_fire) begin
                 m_axi_arvalid <= 1'b0;
-              end else if (!m_axi_arvalid && !planner_done_r &&
+              end else if (!abort && !rd_axi_fault && !m_axi_arvalid && !planner_done_r &&
                            !gather_need_index_r && !gather_wait_rsp_r &&
                            rd_free_found_comb && rd_count_comb < read_limit_r) begin
                 m_axi_arid <= READ_ID_FIRST + {2'd0, rd_free_slot_comb};
@@ -668,8 +672,8 @@ module ai_axi128_dma #(
             end
 
             ST_ABORT_READ: begin
-              m_axi_arvalid <= 1'b0;
-              if ((rd_count_comb == 4'd0 && !m_axi_arvalid) || b_resp_fault)
+              if (ar_fire) m_axi_arvalid <= 1'b0;
+              if (rd_count_comb == 4'd0 && !m_axi_arvalid)
                 state_r <= ST_ERROR;
             end
 
@@ -677,7 +681,7 @@ module ai_axi128_dma #(
               if (abort) begin
                 m_axi_awvalid <= 1'b0;
                 m_axi_wvalid <= 1'b0;
-                state_r <= ST_ERROR;
+                state_r <= ST_WRITE_DRAIN;
               end else begin
                 wr_burst_words_r <= plan_words_comb;
                 wr_burst_beats_r <= plan_beats_comb;
@@ -695,7 +699,7 @@ module ai_axi128_dma #(
               if (abort) begin
                 m_axi_awvalid <= 1'b0;
                 m_axi_wvalid <= 1'b0;
-                state_r <= ST_ERROR;
+                state_r <= ST_WRITE_DRAIN;
               end else begin
                 if (!wr_read_pending_r) begin
                   if ((wr_gather_line_comb && spad_line_ready) ||
@@ -737,11 +741,9 @@ module ai_axi128_dma #(
             end
 
             ST_WRITE_AW: begin
-              if (abort && !aw_fire) begin
-                // AW has not been accepted, so it is safe to cancel it.
-                m_axi_awvalid <= 1'b0;
-                m_axi_wvalid <= 1'b0;
-                state_r <= ST_ERROR;
+              if (abort && !m_axi_awvalid) begin
+                // Only an unpublished address may be cancelled.
+                state_r <= ST_WRITE_DRAIN;
               end else if (aw_fire) begin
                 wr_active_tag_r <= m_axi_awid - WRITE_ID_FIRST;
                 m_axi_awvalid <= 1'b0;
@@ -787,7 +789,7 @@ module ai_axi128_dma #(
               if (w_fire) begin
                 if (m_axi_wlast) begin
                   m_axi_wvalid <= 1'b0;
-                  if (abort || abort_pending_r) begin
+                  if (abort || abort_pending_r || error || b_resp_fault) begin
                     // AW was accepted, hence AXI requires the complete W
                     // burst and its B response before done/error is exposed.
                     state_r <= ST_WRITE_DRAIN;

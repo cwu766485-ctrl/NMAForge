@@ -1,5 +1,29 @@
 # NMAForge execution frontier
 
+
+## Active branch — 2026-12-18
+
+V1.11 on `nmaforge_v1.11_fpga_prototyping_software_validation`
+(starting commit `1ebce5e4`, working-tree results). Phase 8 software
+closure has real pre/post VCS evidence for all three requested RTL flaws.
+Original 300 and new 1,000 cases pass, with 8/8 focused ASIC audit and
+2/2 FPGA-profile RTL smoke. Phase 9 full GPT-2 and ViT each pass two
+seeds and all layer logits checks. MMIO runtime baseline is recorded;
+Phase 10 DMA runtime optimization awaits owner direction. V1.10 is
+frozen at `d6e96311`, and V2.0 multi-clock design is outside this work.
+
+- [Phase 8 report](../../verification/V1_11_PHASE8_SW_CLOSURE_REPORT.md)
+- [Phase 9 report](../../verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
+- [RTL bug tracker](../../verification/V1_11_RTL_BUG_TRACKER.md)
+- [Performance baseline](../../benchmark/V1_11_PERFORMANCE_BASELINE.csv)
+- Evidence: `runs/v111_phase8_phase9_20261218/` (local, ignored).
+- Remaining: configuration-specific coverage holes, generic driver
+  ownership/address constraints, ASIC PPA/LEC and FPGA implementation
+  and board measurement on the new RTL. No new performance claims for
+  unmeasured domains.
+
+## Historical branch context
+
 Status: 2026-12-12 · `main` at 9c9c322d (V1.7.1, PR #15) · **PR #16 open:
 `nmaforge-v1.7.2-400mhz` 23715fde** (V1.7.2 + V1.9 timing, RTL `7bad77d1`) ·
 V1.8 (LEC, SAIF power, clock gating) on local `nmaforge-v1.8-asic-lec-power`

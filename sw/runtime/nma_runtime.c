@@ -27,6 +27,9 @@ nma_status_t nma_rt_stage_to_spad(nma_rt_ctx_t *rt, const void *src,
     uint32_t padded = (bytes + 3u) & ~3u;
     if (!rt || !rt->dev || !src || bytes == 0u)
         return NMA_ERR_INVAL;
+    if (padded < bytes || (rt->check_alloc_bounds &&
+        (spad_addr < rt->spad.base || (uint64_t)spad_addr + padded > rt->spad.cursor)))
+        return NMA_ERR_RANGE;
     if (padded == bytes) {
         st = nma_spad_write(rt->dev, spad_addr, src, bytes);
     } else {
@@ -42,7 +45,7 @@ nma_status_t nma_rt_stage_to_spad(nma_rt_ctx_t *rt, const void *src,
         }
     }
     if (st == NMA_OK)
-        rt->stats.dma_bytes_in += bytes;
+        rt->stats.mmio_bytes_in += bytes;
     return st;
 }
 
@@ -64,7 +67,7 @@ nma_status_t nma_rt_read_from_spad(nma_rt_ctx_t *rt, uint32_t spad_addr,
             memcpy((uint8_t *)dst + full, tail, rem);
     }
     if (st == NMA_OK)
-        rt->stats.dma_bytes_out += bytes;
+        rt->stats.mmio_bytes_out += bytes;
     return st;
 }
 

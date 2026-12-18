@@ -31,6 +31,7 @@ nma_status_t nma_op_int8_gemm(
             return NMA_ERR_UNSUPPORTED;
         nma_golden_gemm_i8(a, b, bias, c, m, n, k, shift, activation, accumulate, c);
         rt->stats.cpu_fallback_ops++;
+        rt->stats.gemm_cpu_macs += (uint64_t)m * n * k;
         return NMA_OK;
     }
 
@@ -113,6 +114,7 @@ nma_status_t nma_op_int8_gemm(
     }
 
     rt->stats.hw_ops++;
+    rt->stats.gemm_hw_macs += (uint64_t)m * n * k;
     nma_spad_alloc_release(&rt->spad, mark);
     return NMA_OK;
 }
