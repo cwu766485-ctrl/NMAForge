@@ -19,6 +19,9 @@
 - `make -C dv/block/dma/sim uvm_regress_32beat` -> `DMA_32BEAT_REGRESS_PASS ... tests=11`
 - `make -C dv/block/control/sim uvm_regress` -> `9/9 PASS`
 - `python3 asic/gls/scripts/check_models.py --stage` -> `NMA_GLS_MODEL_CHECK status=PASS sha_match=True leaf_types=369 leaf_insts=583392 missing=0`
+- `asic/gls/scripts/compile.sh --mode rtl && asic/gls/scripts/compile.sh --mode func && python3 asic/gls/scripts/regression.py --profile full300 --jobs 8 --compare-rtl --rtl-max-per-test 0` -> `300/300 PASS` (`1,380` transactions, `0` RTL-vs-GLS mismatches against `HEAD`)
+- `python3 asic/gls/scripts/checker_selftest.py` -> `7/7 PASS`
+- Clean single-branch clone reproducibility (`git clone --branch nmaforge_v1.10_final_release --single-branch`): `6/6` entry points (`audit_v110_release.py`, `ai_smoke`, `ai_profile_asic_check`, CCL `asic_product` `8/8`, DMA 32-beat `11/11`, Control `9/9`) PASS.
 
 ## Scope Boundary
 This is a **Pre-Layout ASIC Front-End Final Release** (not tape-out ready). Items `R01`–`R08` in [WAIVER_REGISTER.md](../verification/WAIVER_REGISTER.md) remain explicitly open/deferred.

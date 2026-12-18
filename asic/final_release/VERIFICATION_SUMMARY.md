@@ -20,7 +20,7 @@
 | **Formality LEC (R18/R22)** | `7bad77d1` (`r17` vs RTL) | Formality `V-2023.12-SP3` (`8,054` SVF accepted, `0` unprocessed) | **95/96** subdesigns + **Full Top** `SUCCEEDED`; `ai_tensor_matrix_core_0` `28,348P / 432U / 0F / 0A` (`98%`) | **PARTIAL (`R01`)** |
 | **PrimePower (R20)** | `7bad77d1` (`r17` CG vs Base, `saif_map=1`) | PrimePower `V-2023.12-SP2` (`decode` 1.14M cyc, `qdma` 79.7K cyc) | `decode` TT25: `49.540 mW` vs `156.087 mW` (**-68.3%**); `qdma` TT25: `19.025 mW` vs `136.136 mW` (**-86.0%**) | **PASS (Pre-layout)** |
 | **Full-NPU DFT Audit (R25)** | `7bad77d1` (`r17` netlist) | DC `dft_drc` | `4,208` violations (38 SRAM `TEST-451` + `2,085` unconnected ICG `TE` `TEST-130` + `TIM-134`) | **DEFERRED (`R05`)** |
-| **Functional GLS without SDF (V1.9)** | `r17` vs `7bad77d1` RTL | VCS `V-2023.12-SP1` (`+nospecify +notimingchecks +define+UNIT_DELAY`, LVT shim) | **300/300 PASS** (`1,380` txns), **300/300 RTL-vs-GLS diff `0` mismatches**, `0` X/Z/AXI/ICG glitches, **7/7** Checker Self-Test PASS | **PASS (No-SDF; `R06`, `R07` deferred)** |
+| **Functional GLS without SDF (V1.10)** | `r17` vs unified `HEAD` RTL (`7bad77d1`) | VCS `V-2023.12-SP1` (`+nospecify +notimingchecks +define+UNIT_DELAY`, LVT shim) | **300/300 PASS** (`1,380` txns, `51.29 s`), **300/300 RTL-vs-GLS diff `0` mismatches**, `0` X/Z/AXI/ICG glitches, **7/7** Checker Self-Test PASS | **PASS (No-SDF; `R06`, `R07` deferred)** |
 
 ---
 

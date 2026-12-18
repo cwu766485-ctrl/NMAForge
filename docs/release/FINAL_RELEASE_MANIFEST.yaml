@@ -26,6 +26,7 @@
   "target_period_ns": 2.5,
   "target_freq_mhz": 400,
   "v110_rtl_verification": {
+    "clean_clone_reproducibility": "PASS (6/6 entry points verified in fresh single-branch clone: audit_v110_release.py, ai_smoke, ai_profile_asic_check, CCL asic_product 8/8, DMA 32-beat 11/11, Control 9/9)",
     "top_smoke": "PASS (ai_smoke, ai_profile_asic_check AI_NO_CNM_PASS cap2=0x7ff, ai_run 20 cases seed=12345)",
     "ccl_uvm_asic_product": "8/8 PASS (CCL_PROFILE_REGRESS_PASS)",
     "dma_uvm_32beat": "11/11 PASS (DMA_32BEAT_REGRESS_PASS)",
@@ -78,7 +79,7 @@
     "mode": "functional_gls_without_sdf_annotation",
     "regression_runs": "300/300 PASS (Gate1=30, Gate2=60, Gate3=15, Gate4=45, Gate5=150)",
     "total_gls_transactions_checked": 1380,
-    "rtl_differential_comparison": "300/300 runs / 1380 transactions / 0 mismatches (against 7bad77d1 RTL)",
+    "rtl_differential_comparison": "300/300 runs / 1380 transactions / 0 mismatches (re-verified against unified V1.10 HEAD RTL)",
     "checker_selftest": "7/7 PASS",
     "xz_and_icg_glitches": 0
   },

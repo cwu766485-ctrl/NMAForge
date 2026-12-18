@@ -9,7 +9,7 @@
   "unique_test_seed_pairs": 300,
   "total_gls_transactions_checked": 1380,
   "zero_transaction_runs": 0,
-  "wall_seconds": 45.33,
+  "wall_seconds": 51.29,
   "gate_breakdown": {
     "Gate1": {
       "total": 30,
