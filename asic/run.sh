@@ -26,7 +26,15 @@ export NMA_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "${NMA_PRIVATE_ENV:-$NMA_REPO/asic/private/env.sh}"
 export NMA_STAGE="${1:?stage: libs|elab|compile|sta|sta_audit|lec|lec_hier|power|gls}"
 export NMA_TOP="${NMA_TOP:-ai_accel_top}"
-[[ $NMA_TOP == ai_accel_top ]] && export NMA_PARAMS="${NMA_PARAMS-ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32}" || export NMA_PARAMS="${NMA_PARAMS-}"
+export NMA_PROFILE="${NMA_PROFILE:-asic_product}"
+if [[ $NMA_TOP == ai_accel_top ]]; then
+    if [[ -z ${NMA_PARAMS+x} ]]; then
+        eval "$(python3 "$NMA_REPO/config/scripts/generate_build_config.py" --profile "$NMA_PROFILE" --out-dir "/tmp/nma_cfg_$$" --print-env | grep -E '^(NMA_PARAMS)=')"
+        rm -rf "/tmp/nma_cfg_$$"
+    fi
+else
+    export NMA_PARAMS="${NMA_PARAMS-}"
+fi
 if [[ $NMA_TOP == ai_accel_top || $NMA_TOP == ai_accel_compute_cluster ]]; then
     export NMA_CLK="${NMA_CLK:-aclk}" NMA_RST="${NMA_RST:-aresetn}"
 else
@@ -55,6 +63,10 @@ if [[ $NMA_STAGE == lec || $NMA_STAGE == lec_hier || $NMA_STAGE == sta_audit || 
         export NMA_VT=$m_vt; source "${NMA_PRIVATE_ENV:-$NMA_REPO/asic/private/env.sh}"
     fi
     [[ -n ${NMA_DC_CORNER_SET:-} || -z $m_corner ]] || export NMA_DC_CORNER=$m_corner
+    m_prof=$(grep -oE 'profile=[^ ]+' "$NMA_OUT/manifest.txt" | head -1 | cut -d= -f2 || true)
+    [[ -z $m_prof ]] || export NMA_PROFILE=$m_prof
+    m_params=$(grep -oE 'params=[^ ]+' "$NMA_OUT/manifest.txt" | head -1 | cut -d= -f2 || true)
+    [[ -z $m_params ]] || export NMA_PARAMS=$m_params
     if grep -q 'clock_gating=1' "$NMA_OUT/manifest.txt"; then export NMA_FM_CLOCK_GATE=1; fi
 fi
 
@@ -122,10 +134,12 @@ if [[ $NMA_STAGE == power ]]; then
 fi
 {
     rtl_repo="${NMA_RTL_REPO:-$NMA_REPO}"
+    python3 "$NMA_REPO/config/scripts/generate_build_config.py" --profile "$NMA_PROFILE" --out-dir "$NMA_OUT/config_gen" > /dev/null
+    export NMA_BUILD_TCL="$NMA_OUT/config_gen/nma_build_config.tcl"
     echo "commit=$(git -C "$rtl_repo" rev-parse HEAD)"
     echo "rtl_dirty=$(git -C "$rtl_repo" status --porcelain -- rtl | grep -cE '\.(v|sv|svh)$' || true)"
     echo "rtl_sha256=$(cd "$rtl_repo" && cat $(sed -n 's#^\.\./\.\./##p' "$NMA_REPO/dv/spyglass/a8_rtl.f") "$NMA_REPO/asic/syn/rtl"/ai_*_asic.v | sha256sum | cut -d' ' -f1)"
-    echo "stage=$NMA_STAGE top=$NMA_TOP params=$NMA_PARAMS period_ns=$NMA_PERIOD_NS corner=$NMA_DC_CORNER vt=${NMA_VT:-SVT} compile_opts=$NMA_COMPILE_OPTS clock_gating=$NMA_CLOCK_GATING cg_min_bits=$NMA_CG_MIN_BITS cg_max_fanout=$NMA_CG_MAX_FANOUT"
+    echo "stage=$NMA_STAGE profile=$NMA_PROFILE top=$NMA_TOP params=$NMA_PARAMS period_ns=$NMA_PERIOD_NS corner=$NMA_DC_CORNER vt=${NMA_VT:-SVT} compile_opts=$NMA_COMPILE_OPTS clock_gating=$NMA_CLOCK_GATING cg_min_bits=$NMA_CG_MIN_BITS cg_max_fanout=$NMA_CG_MAX_FANOUT"
     echo "tool=$(readlink -f "$(command -v dc_shell)" | grep -oE '[A-Z]-20[0-9.]+(-SP[0-9]+)?' | head -1)"
     echo "started=$(date -u +%FT%TZ)"
 } > manifest.txt

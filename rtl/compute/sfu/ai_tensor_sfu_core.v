@@ -455,7 +455,14 @@ module ai_tensor_sfu_core #(
     wire [31:0] residual_output;
     wire [31:0] gamma_scaled_output;
     wire [31:0] gelu_output;
-    wire [31:0] silu_output;
+    // SiLU: x * (x + 768) / 1536 is used only for -768 < x < 768, where the
+    // product fits in 22 bits. Computing it from a 12-bit x keeps the
+    // constant divider at 24 bits instead of 64 (400 MHz); for every x the
+    // result equals clamp_i32(vector_product_r / 1536) of the math block.
+    wire signed [11:0] silu_x = x_r[11:0];
+    wire signed [23:0] silu_num = silu_x * (silu_x + 12'sd768);
+    wire signed [23:0] silu_div = silu_num / 24'sd1536;
+    wire [31:0] silu_output = {{8{silu_div[23]}}, silu_div};
     wire [31:0] gelu_piecewise_output =
         (x_r <= -32'sd512) ? 32'd0 :
         (x_r >= 32'sd512) ? x_r : gelu_output;
@@ -480,11 +487,11 @@ module ai_tensor_sfu_core #(
         .gamma_x(x_r), .gamma(gamma_r), .norm_x(32'sd0),
         .norm_inv_rms(32'd0), .norm_beta(32'sd0),
         .norm_add_beta(1'b0), .gelu_product(vector_product_r),
-        .silu_product(vector_product_r), .softmax_exp_q15(softmax_exp_q15),
+        .silu_product(64'sd0), .softmax_exp_q15(softmax_exp_q15),
         .requant_i8_value(requant_spad), .residual_value(residual_output),
         .gamma_scaled_value(gamma_scaled_output),
         .normalization_value(),  // pipelined below
-        .gelu_q8_8_value(gelu_output), .silu_q8_8_value(silu_output)
+        .gelu_q8_8_value(gelu_output), .silu_q8_8_value()
     );
 
     // GELU/SiLU (64-bit product, divide by a constant) and the normalization

@@ -1,5 +1,20 @@
 `timescale 1ns / 1ps
 
+`ifdef NMA_USE_BUILD_CONFIG
+`include "nma_build_config.svh"
+`ifndef AI_SPAD_WORDS_PER_BANK
+  `define AI_SPAD_WORDS_PER_BANK `NMA_SPAD_WORDS_PER_BANK
+`endif
+`ifndef AI_ENABLE_CNM
+  `define AI_ENABLE_CNM `NMA_ENABLE_CNM
+`endif
+`ifndef AI_ENABLE_MATRIX_B_CACHE
+  `define AI_ENABLE_MATRIX_B_CACHE `NMA_ENABLE_MATRIX_B_CACHE
+`endif
+`ifndef AI_DMA_MAX_BURST_BEATS
+  `define AI_DMA_MAX_BURST_BEATS `NMA_DMA_MAX_BURST_BEATS
+`endif
+`endif
 `ifndef AI_SPAD_WORDS_PER_BANK
 `define AI_SPAD_WORDS_PER_BANK 8192
 `endif
@@ -1695,9 +1710,18 @@ module tb_ai_accel_smoke;
         end
     end
 
+`ifdef NMA_USE_BUILD_CONFIG
+    ai_accel_top #(
+        .SPAD_WORDS_PER_BANK(`AI_SPAD_WORDS_PER_BANK),
+        .DMA_MAX_BURST_BEATS(`AI_DMA_MAX_BURST_BEATS),
+        .ENABLE_CNM(`AI_ENABLE_CNM),
+        .ENABLE_MATRIX_B_CACHE(`AI_ENABLE_MATRIX_B_CACHE)
+    ) dut(
+`else
     ai_accel_top #(
         .SPAD_WORDS_PER_BANK(`AI_SPAD_WORDS_PER_BANK)
     ) dut(
+`endif
         .aclk          (aclk),
         .aresetn       (aresetn),
         .s_axi_awaddr  (s_axi_awaddr),

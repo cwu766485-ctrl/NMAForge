@@ -152,7 +152,9 @@ module ccl_spad_bfm (
                     note_write(i, req_start[i]);
                     if (!prot) begin
                         automatic longint unsigned wa = word_addr(i) + ((i == 3) ? mut_matrix_addr_off : 0) + (mut_wr_addr_off ? 4 : 0);
-                        automatic bit [31:0] wd = req_wdata[i*32 +: 32] ^ {31'd0, corrupt_next_write} ^ {31'd0, mut_wr_data_corrupt};
+                        automatic bit [31:0] wd = req_wdata[i*32 +: 32];
+                        if (corrupt_next_write) wd[0] = ~wd[0];
+                        if (mut_wr_data_corrupt) wd[0] = ~wd[0];
                         write_word(wa, wd);
                         for (int b = 0; b < 4; b++) wr_log[i].push_back(wa + b);
                         mut_wr_addr_off = 1'b0;
@@ -238,10 +240,14 @@ module ccl_spad_bfm (
             for (int i = 0; i < 7; i++)
                 if (word_q[i].size() != 0 && word_q[i][0].due <= edge_count) begin
                     automatic word_rsp_t r = word_q[i].pop_front();
+                    automatic bit [31:0] rsp_d = r.data;
                     inflight[i]--;
+                    if (mut_rsp_corrupt) begin
+                        rsp_d[0] = ~rsp_d[0];
+                        mut_rsp_corrupt = 1'b0;
+                    end
                     engine_core_rsp_valid[i] <= 1'b1;
-                    engine_core_rsp_rdata[i*32 +: 32] <= r.data ^ {31'd0, mut_rsp_corrupt};
-                    mut_rsp_corrupt = 1'b0;
+                    engine_core_rsp_rdata[i*32 +: 32] <= rsp_d;
                     engine_core_rsp_error[i] <= r.err;
                     if (r.err) mark_fault(i, edge_count + 1);
                 end

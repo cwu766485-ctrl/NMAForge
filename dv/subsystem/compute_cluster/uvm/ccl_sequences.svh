@@ -1912,9 +1912,12 @@ class ccl_v181_edge_seq extends ccl_base_seq;
     task abort_same_edge_case(bit [7:0] op, int e);
         ccl_launch_item it = new_item(op, e);
         wait_engine_idle(e);
-        fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
+        fill_int8(it.src0, 1024); fill_int8(it.src1, 1024); clear_dst(it.dst, 1024);
         it.length = 16; it.k = 16; it.m = 16; it.n = 16;
-        if (op == 8'h21 && !CNM_PRESENT) expect_error[2] = ERR_OP;
+        if (op == 8'h21) begin
+            it.m = 16; it.n = 1; it.length = 1; it.k = 1;
+            if (!CNM_PRESENT) expect_error[2] = ERR_OP;
+        end
         if (op == 8'h16) begin it.m = 4; it.n = 4; it.src0_stride = 16; it.dst_stride = 16; end
         if (op == 8'h43) begin it.aux0 = {16'd1, 16'd1}; it.src0_stride = 16; it.src1_stride = 64; end
         it.abort_same_edge = 1'b1;
@@ -1928,7 +1931,7 @@ class ccl_v181_edge_seq extends ccl_base_seq;
                        (e == 4) ? 8'h32 : (e == 5) ? 8'h16 : 8'h43;
         it = new_item(op, e);
         wait_engine_idle(e);
-        fill_int8(it.src0, 256); fill_int8(it.src1, 256); clear_dst(it.dst, 256);
+        fill_int8(it.src0, 1024); fill_int8(it.src1, 1024); clear_dst(it.dst, 1024);
         it.length = 16; it.k = 16; it.m = 16; it.n = 16;
         if (e == 5) begin it.m = 4; it.n = 4; it.src0_stride = 16; it.dst_stride = 16; end
         if (e == 6) begin it.aux0 = {16'd1, 16'd1}; it.src0_stride = 16; it.src1_stride = 64; end

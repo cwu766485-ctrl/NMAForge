@@ -1,0 +1,18 @@
+{
+  "profile": "asic_product",
+  "description": "ASIC product signoff configuration (400 MHz 28nm baseline, CNM=0, Matrix B-tile Cache=0, DMA 32-beat burst, 512 KiB SPAD)",
+  "parameters": {
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "SPAD_WORDS_PER_BANK": 32768
+  },
+  "asic": {
+    "period_ns": 2.5,
+    "dc_period_ns": 2.1,
+    "dc_corner": "SSM40",
+    "vt": "MVT",
+    "clock_gating": 1,
+    "compile_opts": "-no_autoungroup -no_boundary_optimization"
+  }
+}

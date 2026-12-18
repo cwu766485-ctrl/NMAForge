@@ -1,7 +1,7 @@
 # NMAForge 架构说明
 
-**状态：按 2026-12-04 V1.7 RTL 层次核对。** 产品参数、filelist、源码 commit 与工具状态以
-[产品基线](../PRODUCT_BASELINE.md)为准。本文说明已接入 `ai_accel_top` 的模块所有权与数据流；
+**状态：按 2026-12-18 V1.10 (`7bad77d1` / `asic_product`) RTL 层次核对。** 产品参数、filelist、源码 commit 与工具状态以
+[产品基线](../PRODUCT_BASELINE.md)为准。Compute Cluster 六引擎微架构详解见 [COMPUTE_CLUSTER.md](COMPUTE_CLUSTER.md)。本文说明已接入 `ai_accel_top` 的模块所有权与数据流；
 验证收敛、PPA、后布局和板级状态分别以文末链接的专题报告为准。
 
 ## 1. 项目范围
@@ -282,10 +282,6 @@ pre-layout 结果见 [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHES
 | KV 核 | `ai_kv_cache_engine` | 是 | KV-cache 的写入、按 head/token/stride 读取等 primitive。 |
 
 
-## 8. 下一步
+## 8. 下一步（V1.10 发布后）
 
-当前 RTL 是已通过 directed/smoke、block UVM 和顶层 UVM 回归的 pre-sign-off baseline；
-它不是 UVM coverage、formal、LEC、后布局或实板签核完成的设计。16×16 Matrix controller 已接入
-产品顶层；顶层 UVM 平台已具备 golden model、descriptor/DMA predictor 和 scoreboard。下一步是
-V1.7 RTL 的 ASIC 综合与 PrimeTime STA（前提见[产品基线](../PRODUCT_BASELINE.md)），并继续收敛
-DUT 代码覆盖率、formal 复跑、LEC 与 DFT。Matrix 演进历史与 PPA 目标见[升级路线](../compute_cluster/COMPUTE_CLUSTER_UPGRADE_ROADMAP_ZH.md)。
+V1.10 已完成 **ASIC Front-End Final Release**（`7bad77d1` RTL 统一、`asic_product` 配置冻结、5-corner Setup STA、Formality `95/96` + Top `SUCCEEDED`、PrimePower SAIF、300/300 无 SDF 功能 GLS 与 7/7 Checker 自检）。后续物理实现与未闭合项（Matrix LEC 432U、全芯片 UVM 覆盖率、Pre-CTS Hold、复位 Removal、全芯片 DFT、LVT 时序模型、SDF GLS 与 APR/CTS）已统一登记在 [WAIVER_REGISTER.md](../verification/WAIVER_REGISTER.md)（`R01`–`R08`）。

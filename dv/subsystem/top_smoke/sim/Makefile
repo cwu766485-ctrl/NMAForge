@@ -45,7 +45,7 @@ ai_run:
 AI_NO_CNM_RUN ?= ai_no_cnm
 ai_no_cnm_check: ai_transformer_gen
 	mkdir -p $(AI_NO_CNM_RUN)
-	vcs -full64 -sverilog -timescale=1ns/1ps +define+VCS +define+AI_NO_CNM \
+	vcs -full64 -sverilog -debug_access+pp -timescale=1ns/1ps +define+VCS +define+AI_NO_CNM \
 		+define+AI_SPAD_WORDS_PER_BANK=$(AI_SPAD_WORDS_PER_BANK) \
 		+incdir+../../../block/control/agent +incdir+../../../block/dma/agent +incdir+../fixtures \
 		-pvalue+tb_ai_accel_smoke.dut.ENABLE_CNM=0 -Mdir=$(AI_NO_CNM_RUN)/csrc \
@@ -53,6 +53,24 @@ ai_no_cnm_check: ai_transformer_gen
 		-o $(AI_NO_CNM_RUN)/simv -l $(AI_NO_CNM_RUN)/compile.log
 	$(AI_NO_CNM_RUN)/simv +ntb_random_seed=1 +AI_RANDOM_CASES=0 +AI_SEED=1 +AI_NO_CNM_ONLY -l $(AI_NO_CNM_RUN)/run.log
 	grep -q '^AI_NO_CNM_PASS cap2=0x7ff vdot=ERR_OP gemv=ERR_OP$$' $(AI_NO_CNM_RUN)/run.log
+
+AI_PROFILE ?= asic_product
+AI_PROFILE_RUN ?= ai_profile_$(AI_PROFILE)
+ai_profile_asic_check:
+	$(PYTHON) ../../../../config/scripts/generate_build_config.py --profile $(AI_PROFILE) --out-dir $(AI_PROFILE_RUN)/config_gen
+	$(PYTHON) ../../../../sw/tools/cimforge_mapper.py \
+		--svh ../fixtures/ai_transformer_workload.svh \
+		--decode-mapping-policy "$(AI_TRANSFORMER_MAPPING_POLICY)" \
+		--spad-bytes $$((16*32768))
+	mkdir -p $(AI_PROFILE_RUN)
+	vcs -full64 -sverilog -debug_access+pp -timescale=1ns/1ps +define+VCS +define+AI_NO_CNM \
+		+define+NMA_USE_BUILD_CONFIG +incdir+$(AI_PROFILE_RUN)/config_gen \
+		+incdir+../../../block/control/agent +incdir+../../../block/dma/agent +incdir+../fixtures \
+		-Mdir=$(AI_PROFILE_RUN)/csrc \
+		-top tb_ai_accel_smoke -f ai_accel.f ../../../block/dma/env/axi_memory_model.sv ../tb/tb_ai_accel_smoke.sv \
+		-o $(AI_PROFILE_RUN)/simv -l $(AI_PROFILE_RUN)/compile.log
+	$(AI_PROFILE_RUN)/simv +ntb_random_seed=1 +AI_RANDOM_CASES=0 +AI_SEED=1 +AI_NO_CNM_ONLY -l $(AI_PROFILE_RUN)/run.log
+	grep -q '^AI_NO_CNM_PASS cap2=0x7ff vdot=ERR_OP gemv=ERR_OP$$' $(AI_PROFILE_RUN)/run.log
 
 ai_smoke: ai_comp ai_run
 	grep -q '^MATRIX_PRODUCT_GEMV_DESCRIPTOR_PASS opcode=0x52 shape=4x16x32 dense=1 bias=1 shift=1 relu=1 outputs=64 lines=16 golden=bit-exact$$' ai_accel_smoke.log

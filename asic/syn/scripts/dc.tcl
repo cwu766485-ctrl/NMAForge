@@ -6,6 +6,9 @@ set repo   $::env(NMA_REPO)
 set out    $::env(NMA_OUT)
 set top    $::env(NMA_TOP)
 set corner $::env(NMA_DC_CORNER)
+if {[info exists ::env(NMA_BUILD_TCL)] && [file exists $::env(NMA_BUILD_TCL)]} {
+    source $::env(NMA_BUILD_TCL)
+}
 set std_db  $::env(NMA_STD_DB_$corner)
 set sram_db $::env(NMA_SRAM_DB_$corner)
 file mkdir $out/reports $out/netlist $out/WORK

@@ -1,9 +1,10 @@
-# NMAForge V1.7.2 product baseline
+# NMAForge V1.10 Product Baseline (ASIC Front-End Final Release)
 
-Status date: 2026-12-09. This page is the single index for the **current**
-product configuration and its verification and implementation status. Other
-documents link here instead of repeating these values. Reports dated before this
-baseline are historical: their numbers describe the RTL they were measured on.
+Status date: 2026-12-18 · Release: **V1.10 (`nmaforge-v1.10-frontend-final`)** · Branch: `nmaforge_v1.10_final_release` (stable: `nmaforge_vfinal_release`).
+
+This page is the single index for the **current** product configuration and its
+verification and implementation status. Reports dated before this baseline are
+historical: their numbers describe the RTL they were measured on.
 
 If this page disagrees with the RTL, the RTL is authoritative and this page must
 be corrected.
@@ -12,10 +13,11 @@ be corrected.
 
 | Item | Value |
 |---|---|
-| Branch | `nmaforge-v1.7.2-400mhz` (V1.7.1 on `main` plus the 400 MHz timing work, the compute cluster fixes and the stand-alone compute cluster UVM) |
-| Last commit that changed product RTL | `ab25e730` (2026-12-09): compute cluster fixes CCL-BUG-F1…F7, see the [bug register](verification/A10_BUG_REGISTER.md) |
-| 400 MHz netlist | r11, RTL `8d315f3c` (= `ab25e730` without the cluster fixes); r13 resynthesizes `ab25e730` |
-| V1.7 baseline commit | `ac761b9a0caed09228edb990b95c253cb12d8066` (2026-12-04); rows marked V1.7 or V1.7.1 were recorded there or on `main` and not rerun on V1.7.2 |
+| Release Branch / Stable / Tag | `nmaforge_v1.10_final_release` / `nmaforge_vfinal_release` / `nmaforge-v1.10-frontend-final` |
+| Unified RTL Baseline | `7bad77d101bf7df361c6ca6e7816c87b56a0c4c2` (synced identically into V1.10 HEAD) |
+| Unified RTL SHA256 (`a8_rtl.f` + `asic/syn/rtl/ai_*_asic.v`) | `dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c` |
+| Frozen ASIC Netlist | `r17_top_2p5ns_lec_friendly_cg` (`ai_accel_top`, SHA256 `b7dc91be72f06c921cc893a17e1f0b7cbfd116731fd2aa7ff4ab5d0cc40b8824`) |
+| Active Build Profile | `asic_product` (`config/profiles/asic_product.json` via `config/nma_build_config.json`) |
 | Version register | `VERSION = 0x1000000a` (A10) |
 | ABI | v7.4, `ABI_INFO = {16, 64, 4, 7}`: 16-byte completions, 64-byte descriptors, minor 4, major 7 |
 | Contract | [SPEC.md](spec/SPEC.md) · [SPEC_ZH.md](spec/SPEC_ZH.md) |
@@ -50,20 +52,22 @@ not instantiate. `rtl/research/` is in none of them.
 | `ai_accel_top` with `NMAFORGE_ENABLE_MEMORY_FABRIC` | Experimental alternative SPAD wiring; off by default. |
 | `asic/power/upf/ai_accel_top_experimental.upf` | Experimental power intent; not used by the product build. |
 
-## 3. Product parameters
+## 3. Product parameters (`asic_product` vs `rtl/` defaults)
 
-| Property | Product default | Where it is set |
-|---|---|---|
-| Scratchpad | **512 KiB**: 4 banks × 128 KiB (32768 × 32-bit words each) | `SPAD_WORDS_PER_BANK = 32768` on `ai_accel_top`; four banks are fixed |
-| Matrix array | **16×16 INT8** physical array | `ARRAY_SIZE = 16`, default of `ai_tensor_matrix_core`; not exposed at the top |
-| Matrix data layout | **4×4 tile-major** operands and results in SPAD | ABI; independent of the physical array size |
-| Matrix banked reads | Up to 8 outstanding | `MAX_OUTSTANDING_READS = 8`, core default |
-| CNM | **Enabled** | `ENABLE_CNM = 1` |
-| AXI4 master | 128-bit data, 64-bit address, 4-bit ID, up to 4 outstanding reads | `M_AXI_ADDR_WIDTH = 64`; data width is fixed |
-| DMA burst | 16 beats | `DMA_MAX_BURST_BEATS = 16` |
-| AXI4-Lite slave | 32-bit data | Fixed |
-| Host SPAD window | `0x10000`–`0x8ffff`; `SPAD_INFO = 0x00080000` bytes | Follows the SPAD size |
-| Capabilities | `CAP = 0x001fff17`, `CAP2 = 0xfff` | `CAP2` reads `0x7ff` when CNM is disabled |
+| Property | `asic_product` (V1.10 Frozen Baseline) | `rtl/` Default (`feature_full`) | Where it is set |
+|---|---|---|---|
+| Scratchpad | **512 KiB**: 4 banks × 128 KiB (`32768 × 32-bit` words each) | **512 KiB** | `SPAD_WORDS_PER_BANK = 32768` |
+| Matrix array | **16×16 INT8** physical array | **16×16 INT8** | `ARRAY_SIZE = 16` |
+| Matrix data layout | **4×4 tile-major** operands and results in SPAD | **4×4 tile-major** | ABI; independent of array size |
+| Matrix banked reads | Up to 8 outstanding | Up to 8 outstanding | `MAX_OUTSTANDING_READS = 8` |
+| Active Compute Engines | **6** (Scalar INT8, Mixed FP16/BF16, 16×16 Matrix, SFU, Conv3x3, KV Cache) | **7** (incl. CNM) | `config/profiles/asic_product.json` |
+| CNM (`0x20`/`0x21`) | **Disabled** (`ENABLE_CNM = 0`, `CAP2 = 0x7ff`) | Enabled (`1`, `CAP2 = 0xfff`) | `ENABLE_CNM` |
+| Matrix B-tile Cache | **Disabled** (`ENABLE_MATRIX_B_CACHE = 0`) | Enabled (`1`) | `ENABLE_MATRIX_B_CACHE` |
+| AXI4 master | 128-bit data, 64-bit address, 4-bit ID, up to 4 outstanding reads | Same | `M_AXI_ADDR_WIDTH = 64` |
+| DMA burst | **32 beats** (`DMA_MAX_BURST_BEATS = 32`) | 16 beats | `DMA_MAX_BURST_BEATS` |
+| AXI4-Lite slave | 32-bit data | 32-bit data | Fixed |
+| Host SPAD window | `0x10000`–`0x8ffff`; `SPAD_INFO = 0x00080000` bytes | Same | Follows SPAD size |
+| Clock Gating & Macros | **ON** (`2,085` ICGs, `99.09%` flops; `38` SRAM macros; `28 nm MVT`, `400 MHz / 2.5 ns`, DC `2.1 ns`) | Build-time option | [BUILD_PROFILES.md](architecture/BUILD_PROFILES.md) |
 
 The 4×4 tile-major layout is how software packs tensors. The 16×16 array is how
 many INT8 MACs the hardware has. A document that mentions 4×4 tiles is not
@@ -241,32 +245,22 @@ Details: [static-analysis report](verification/STATIC_ANALYSIS_REPORT.md) ·
 [RDC status](verification/RDC_STATUS_ZH.md) ·
 [dual-clock CDC disposition](verification/CDC_DUAL_CLOCK_DISPOSITION_ZH.md)
 
-## 9. ASIC implementation status
+## 9. ASIC implementation status (V1.10 Pre-Layout Front-End Closure)
 
-| Step | V1.7.2 (400 MHz) | V1.7.1 (250 MHz, `main`) |
+All Full-NPU ASIC synthesis, 5-corner STA, Formality LEC, PrimePower, and 300/300 Functional GLS evidence anchor to `r17_top_2p5ns_lec_friendly_cg` (`28 nm MVT`, `400 MHz / 2.5 ns`, `asic_product`) and unified RTL `7bad77d1` (`dc492e3c...`).
+
+| Step | V1.10 (`r17_top_2p5ns_lec_friendly_cg`, 400 MHz) | Status / Scope |
 |---|---|---|
-| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT+LVT, 32-beat DMA burst; DC at 2.2 ns (over-constrained). Accepted netlist r11 (RTL `8d315f3c`); r13 on `ab25e730` running | DC at 3.6 ns, SVT |
-| PrimeTime STA | PT V-2023.12-SP2 at 2.5 ns, five corners: setup WNS +0.146 (ssg −40 °C) to +0.632 ns; ×1.1 delay-derate probe −0.075 ns. Area 1,764,466 µm², vectorless power 110.9 mW | PT at 4.0 ns: setup WNS +0.280 to +1.179 ns |
-| Hold, reset removal | Negative with an ideal clock at every corner (expected before CTS) | Same |
-| LEC, DFT, gate-level simulation | Not run | Not run |
-| SAIF-based power | Not run | Not run |
-| Place and route, sign-off DRC/LVS | Not run | Not run |
+| Logic synthesis | DC `V-2023.12-SP1`, `2.1 ns` `SSM40`, `-no_autoungroup -no_boundary_optimization`, `1,736,380.8 um^2` (Macro `1,321,077.2 um^2` / 38 SRAMs), `583,392` leaf cells, `2,085` ICGs (`99.09%`), `-2.6%` area vs Base | **PASS** |
+| PrimeTime 5-corner STA | PT `V-2023.12-SP2` at `2.5 ns` (`SS125/SSM40/TT25/FFM40/FF125`, `1.0x`/`1.1x`): `0` Setup/Recovery/MPW/MaxTrans/MaxCap viols (`SSM40 +0.482 ns` / `+0.445 ns`); `2,085/2,085` ICG `EN` Met | **PASS (Setup)** |
+| Hold & Reset Removal | Pre-CTS ideal-clock hold (`-0.008` to `-0.034 ns`) & `aresetn -> */CDN` removal (`-0.019 ns` at `SS125`) | **DEFERRED (`R03`, `R04`)** |
+| Formality LEC | `V-2023.12-SP3`, `8,054` SVF accepted (`0` unprocessed), `95/96` subdesigns + Top `SUCCEEDED`; `ai_tensor_matrix_core_0` `28,348P / 432U / 0F / 0A` | **PARTIAL (`R01`)** |
+| PrimePower (Real SAIF) | `V-2023.12-SP2`, `saif_map=1`: `decode` TT25 `49.540 mW` (`-68.3%` vs Base), `qdma` TT25 `19.025 mW` (`-86.0%` vs Base) | **PASS (Pre-layout)** |
+| Functional GLS (No-SDF) | VCS `300/300 PASS` (`1,380` RTL-vs-GLS diff txns `0` mismatches), `7/7` Checker Self-Test PASS, LVT-to-RVT shim | **PASS (No-SDF; `R06`/`R07` deferred)** |
+| DFT & ATPG | Module PoC `ai_int8_compute_core`: `588` scan cells, `14/14` ICG `TE`, `0` DRC, `99.19%` TestMAX ATPG; Full-NPU `dft_drc` `4,208` viols | **PoC PASS / Full-NPU DEFERRED (`R05`)** |
+| Place & route, sign-off | APR, CTS, parasitic extraction, post-layout STA, DRC/LVS | **OUT OF SCOPE (`R08`)** |
 
-Per-run tables (r9–r12, including the rejected r12) are in the
-[synthesis report](verification/TSMC28_SYNTHESIS_REPORT.md); commands are in the
-[update log](project_update_log.md). The flow is [`asic/`](../asic/README.md); libraries, SRAM macros and the
-private environment file stay outside the repository. The ASIC build replaces
-the behavioural scratchpad and SFU operand caches with SRAM wrappers;
-`asic/syn/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
-
-Still needed before sign-off: floorplan, clock-tree synthesis and hold fixing,
-a reset tree for `aresetn` removal, post-route STA with parasitics, LEC, DFT and
-SAIF-based power.
-
-Historical data, **not** V1.7.x PPA: the earlier
-[TSMC 28 nm study](verification/TSMC28_SYNTHESIS_REPORT.md) (TT only, source
-commit unknown) and the block-level runs in the
-[performance and PPA report](architecture/PERFORMANCE_PPA_REPORT_ZH.md).
+See [PPA_SUMMARY.md](asic/PPA_SUMMARY.md), [VERIFICATION_SUMMARY.md](verification/VERIFICATION_SUMMARY.md), and [WAIVER_REGISTER.md](verification/WAIVER_REGISTER.md) for full details.
 
 ## 10. Maintaining this page
 

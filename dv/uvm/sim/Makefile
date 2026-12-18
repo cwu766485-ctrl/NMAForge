@@ -3,6 +3,10 @@ RUN_STAMP := $(shell date +%Y%m%d_%H%M%S)
 # Run from dv/uvm/sim on the Linux/VCS environment.
 UVM_TEST ?= ai_version_smoke_test
 VCS_HOME ?= /opt/Synopsys/vcs/V-2023.12-SP1
+PROFILE ?=
+PYTHON ?= python3
+CONFIG_GEN_DIR := $(CURDIR)/.config_gen_$(if $(PROFILE),$(PROFILE),default)
+PROFILE_FLAGS := $(if $(PROFILE),+define+NMA_USE_BUILD_CONFIG +incdir+$(CONFIG_GEN_DIR),)
 SPAD_KIB ?= 512
 ifeq ($(filter $(SPAD_KIB),128 256 512),)
 $(error SPAD_KIB must be one of 128, 256, or 512)
@@ -10,7 +14,7 @@ endif
 SPAD_WORDS_PER_BANK := $(shell expr $(SPAD_KIB) \* 64)
 # Assign in the makefile so a stale shell VCS_UVM=/bin/vcs cannot shadow the
 # configured installation. Callers can still override VCS_HOME or VCS_UVM.
-VCS_UVM = $(VCS_HOME)/bin/vcs -full64 -sverilog -ntb_opts uvm-1.2 -debug_access+all -kdb -timescale=1ns/1ns +define+VCS +define+AI_SPAD_WORDS_PER_BANK=$(SPAD_WORDS_PER_BANK)
+VCS_UVM = $(VCS_HOME)/bin/vcs -full64 -sverilog -ntb_opts uvm-1.2 -debug_access+all -kdb -timescale=1ns/1ns +define+VCS +define+AI_SPAD_WORDS_PER_BANK=$(SPAD_WORDS_PER_BANK) $(PROFILE_FLAGS)
 RUN_LOG  ?= uvm_run_$(UVM_TEST).log
 MIXED_E2E_SEEDS ?= 20261014 712345 987654 20261015 20261016 20261017
 MIXED_E2E_COV_SEEDS ?= 20261014 712345 987654 20261015 20261016 20261017 20261018 20261019 20261020 20261021 20261022 20261023 20261024 20261025 20261026 20261027
@@ -26,6 +30,7 @@ COMPUTE_CLUSTER_MUTATION_OUT ?= /tmp/nmaforge_compute_cluster_mutations_$(RUN_ST
 .PHONY: uvm_compile uvm_run uvm_smoke uvm_ral_sanity uvm_p0_vseq_reactive uvm_p1_system_stress uvm_crv_system uvm_xprop uvm_p2_dut_cov_regress uvm_fp16_ddr_e2e uvm_mixed_precision_ddr_e2e uvm_external_macro_ddr_e2e uvm_mixed_precision_ddr_e2e_axi_stalls uvm_mixed_precision_ddr_e2e_regress uvm_mixed_precision_ddr_e2e_cov_regress uvm_mixed_precision_ddr_e2e_random_cov_regress uvm_compute_cluster_compile uvm_compute_cluster_regress uvm_compute_cluster_mutation clean
 uvm_compile:
 	rm -rf simv_uvm simv_uvm.daidir csrc
+	$(if $(PROFILE),$(PYTHON) ../../../config/scripts/generate_build_config.py --profile $(PROFILE) --out-dir $(CONFIG_GEN_DIR),)
 	$(VCS_UVM) -top tb_ai_accel_uvm -f ai_accel_uvm.f -o simv_uvm -l uvm_compile.log
 
 uvm_run: uvm_compile

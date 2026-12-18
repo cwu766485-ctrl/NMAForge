@@ -1,8 +1,10 @@
 # NMAForge —— AXI4 近存张量加速器
 
 [English README](README.md) · [架构说明](docs/architecture/ARCHITECTURE.md) ·
+[Compute Cluster](docs/architecture/COMPUTE_CLUSTER.md) ·
 [中文规格](docs/spec/SPEC_ZH.md) · [产品基线](docs/PRODUCT_BASELINE.md) ·
 [验证计划](docs/verification/VPLAN.md) ·
+[发布说明](docs/release/RELEASE_NOTES.md) · [变更日志](CHANGELOG.md) ·
 [文档索引](docs/README_ZH.md)
 
 > **简短描述：** 基于 AXI4、banked scratchpad 与命令队列的可综合数字近存张量加速器 IP。
@@ -38,27 +40,26 @@ NMAForge 是一个可综合的、全数字近存张量加速器 IP。它**不是
   按 cluster feature 提取验证点，含边界和异常场景。112 次回归在 V1.7.2 RTL 上全部通过，
   4 个功能覆盖组均为 100%（DUT line/FSM 覆盖 90.5/87.6%，尚未收敛）；共发现并修复
   6 个 RTL 缺陷。
-- TSMC 28 nm **pre-layout** 综合（DC + PrimeTime 五 corner，理想时钟）：V1.7.1 在 250 MHz
-  满足 setup；V1.7.2 的 400 MHz 配置（2.5 ns）五个 corner 均满足 setup，ssg −40 °C 余量
-  +0.146 ns（r11 网表，不含 cluster 修复；修复后的重新综合进行中）。见 [`docs/verification/TSMC28_SYNTHESIS_REPORT.md`](docs/verification/TSMC28_SYNTHESIS_REPORT.md)。
+- TSMC 28 nm **pre-layout** ASIC 前端综合、STA、LEC、功耗与功能门仿（**NMAForge V1.10 — ASIC Front-End Final Release**，`r17_top_2p5ns_lec_friendly_cg` @ 400 MHz / `2.5 ns`，`asic_product` 配置：`ENABLE_CNM=0`、`ENABLE_MATRIX_B_CACHE=0`、`DMA_MAX_BURST_BEATS=32`，RTL 统一于 `7bad77d1` / SHA256 `dc492e3c...`）：5 个 corner Setup 零违例，Formality `95/96` 子设计 + 顶层 `SUCCEEDED`（`ai_tensor_matrix_core_0` `0F/0A`、`432U`），PrimePower `decode` `-68.3%` / `qdma` `-86.0%`，**300/300 无 SDF 功能 GLS**（`1,380` 笔 RTL-vs-GLS 差分零失配、`7/7` Checker 自检 PASS），且已在统一 RTL 上复验 `ai_smoke`、`ai_profile_asic_check`、`ai_run`、CCL `asic_product`（`8/8`）、DMA 32-beat（`11/11`）与 Control（`9/9`）。详见 [`docs/verification/VERIFICATION_SUMMARY.md`](docs/verification/VERIFICATION_SUMMARY.md)、[`docs/asic/PPA_SUMMARY.md`](docs/asic/PPA_SUMMARY.md)、[`docs/verification/COVERAGE_REPORT.md`](docs/verification/COVERAGE_REPORT.md)、[`docs/verification/WAIVER_REGISTER.md`](docs/verification/WAIVER_REGISTER.md) 与 [`docs/release/REPRODUCIBILITY.md`](docs/release/REPRODUCIBILITY.md)。
 - XCZU15EG 的 Vivado 与 bring-up 脚本在仓库中；完整上板仍依赖板卡拥有者私有的
   参考工程和实际硬件。
 
-这不是 ASIC sign-off，也不是生产级 LLM serving 的声明。coverage closure、
-全项目 formal、CDC/RDC 签核、布局布线与后布局 STA、LEC/DFT 和实板 workload
-性能测量仍待完成。
+这是 **Pre-Layout ASIC 前端最终发布版（Front-End Final Release）**，**不是** ASIC sign-off、tape-out ready 或生产级 LLM serving 声明。未闭合项 `R01`–`R08`（Matrix LEC `432U`、全芯片 UVM 覆盖率 `R02`、Pre-CTS Hold `R03`、异步复位 Removal `R04`、全芯片 DFT `R05`、LVT 时序模型 `R06`、SDF GLS `R07` 与 APR/CTS `R08`）已统一登记在 [`docs/verification/WAIVER_REGISTER.md`](docs/verification/WAIVER_REGISTER.md)。
 
 ## 目录
 
 ```text
-rtl/       可综合加速器 RTL
-dv/     smoke、block UVM、subsystem 测试和静态检查资料
-dv/uvm/ 可复用 UVM agent 与顶层 UVM bring-up
-sw/        ABI 头文件、mapper 与裸机 bring-up 源码
-fpga/      公开 Vivado flow 与板级集成脚本
-asic/      DC/PrimeTime flow 与实现占位（不含 foundry 数据）
-filelists/ 以仓库根目录为基准的 RTL 源码列表
-docs/      架构、规格、验证和公开发布说明
+rtl/        可综合加速器 RTL（已统一至 7bad77d1 基线）
+dv/         smoke、block UVM、subsystem 测试与静态检查资料
+dv/uvm/     可复用 UVM agent 与顶层 UVM bring-up
+asic/       DC/PT/Formality/PrimePower/DFT/GLS flow 与 final_release（不含 foundry 数据）
+fpga/       公开 Vivado flow 与板级集成脚本
+sw/         ABI 头文件、mapper、编译器与裸机 bring-up 源码
+workloads/  已入库工作负载与基准生成索引
+config/     统一构建配置（asic_product / feature_full）与生成器
+scripts/    发布完整性审计脚本与辅助工具
+filelists/  以仓库根目录为基准的 RTL 源码列表
+docs/       架构、规格、验证、ASIC、软件与发布说明
 ```
 
 ## 公开仓库边界

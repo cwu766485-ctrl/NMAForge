@@ -1,0 +1,25 @@
+{
+  "profile": "asic_product",
+  "source_profile": "config/profiles/asic_product.json",
+  "profile_sha256": "6825bf3b0fc880904261f62cf4b5662a9bd4c4807b4eb23a0bad7cc2b4beab71",
+  "git_commit": "38622ac48235c1e298063a4f02cab48dca3dd07d",
+  "git_dirty": true,
+  "parameters": {
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "SPAD_WORDS_PER_BANK": 32768
+  },
+  "asic": {
+    "period_ns": 2.5,
+    "dc_period_ns": 2.1,
+    "dc_corner": "SSM40",
+    "vt": "MVT",
+    "clock_gating": 1,
+    "compile_opts": "-no_autoungroup -no_boundary_optimization"
+  },
+  "generated": {
+    "svh": "config/generated/nma_build_config.svh",
+    "tcl": "config/generated/nma_build_config.tcl"
+  }
+}

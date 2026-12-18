@@ -7,6 +7,15 @@ module tb_ccl_top;
     import uvm_pkg::*;
     import ccl_pkg::*;
 
+`ifdef NMA_USE_BUILD_CONFIG
+`include "nma_build_config.svh"
+`ifndef CCL_ENABLE_CNM
+    `define CCL_ENABLE_CNM `NMA_ENABLE_CNM
+`endif
+`ifndef CCL_ENABLE_MATRIX_B_CACHE
+    `define CCL_ENABLE_MATRIX_B_CACHE `NMA_ENABLE_MATRIX_B_CACHE
+`endif
+`endif
 `ifndef CCL_ENABLE_CNM
     `define CCL_ENABLE_CNM 1
 `endif
@@ -184,6 +193,7 @@ module tb_ccl_top;
                     (dut.conv_linebuffer_u.cycle_count >= dut.conv_linebuffer_u.watchdog_r);
         wd_now[6] = dut.kv_cache_u.watchdog_expired;
     end
+    assign lif.wd_now = wd_now;
     // TP35: the same table with the SPAD error inputs. Event classes per
     // engine and cycle (bit 0 abort, 1 watchdog, 2 protection - for Mixed FP
     // read protection -, 3 Mixed FP write protection, 4 parity), taken at the
@@ -298,10 +308,14 @@ module tb_ccl_top;
             ccl_mem_pkg::clear_shadow_queues();
         end else begin
             // 1. Sample accepted read requests on DUT-BFM wires
-            for (int e = 0; e < 7; e++) begin
+            begin : g_sample_rd_wr
+                int e;
+                ccl_mem_pkg::rd_txn_t t;
+                bit [31:0] a;
+                ccl_mem_pkg::ccl_spad_transaction_t wt;
+                for (e = 0; e < 7; e++) begin
                 if (lif.req_valid[e] && lif.req_ready[e] && !lif.req_write[e]) begin
-                    ccl_mem_pkg::rd_txn_t t;
-                    bit [31:0] a = lif.req_addr[e*32 +: 32];
+                    a = lif.req_addr[e*32 +: 32];
                     t.channel = 0; t.engine = e; t.lane_mask = 4'b0001;
                     t.addr[0] = {a[31:2], 2'd0};
                     t.exp_data[0] = ccl_mem_pkg::read_word({a[31:2], 2'd0});
@@ -310,9 +324,8 @@ module tb_ccl_top;
                     ccl_mem_pkg::word_rd_shadow[e].push_back(t);
                 end
                 if (lif.req_valid[e] && lif.req_ready[e] && lif.req_write[e]) begin
-                    bit [31:0] a = lif.req_addr[e*32 +: 32];
+                    a = lif.req_addr[e*32 +: 32];
                     if (!ccl_mem_pkg::denied(a, 4) && a[1:0] == 2'd0) begin
-                        ccl_mem_pkg::ccl_spad_transaction_t wt;
                         wt.engine = e; wt.write = 1'b1;
                         wt.addr = {a[31:2], 2'd0};
                         wt.data = lif.req_wdata[e*32 +: 32];
@@ -322,6 +335,7 @@ module tb_ccl_top;
                         ccl_mem_pkg::spad_txn_log.push_back(wt);
                         ccl_mem_pkg::spad_wr_txn[e].push_back(wt);
                     end
+                end
                 end
             end
             if (line_v && line_ready && line_w && !ccl_mem_pkg::denied(line_a, 16) && !line_raw) begin
@@ -350,13 +364,13 @@ module tb_ccl_top;
                 t.req_edge = ccl_mem_pkg::edge_count;
                 ccl_mem_pkg::banked_rd_shadow.push_back(t);
             end
-            if ((|cnm_v) && (&cnm_ready)) begin
+            if (|(cnm_v & cnm_ready)) begin
                 ccl_mem_pkg::rd_txn_t t;
                 bit [31:0] ca[4];
                 ca[0] = cnm_a0; ca[1] = cnm_a1; ca[2] = cnm_a2; ca[3] = cnm_a3;
                 t.channel = 2; t.engine = 2; t.lane_mask = cnm_v; t.exp_prot = 1'b0;
                 for (int b = 0; b < 4; b++) begin
-                    t.addr[b] = {ca[b][31:2], 2'd0};
+                    t.addr[b] = {ca[b][31:4], b[1:0], 2'b00};
                     t.exp_data[b] = cnm_v[b] ? ccl_mem_pkg::read_word(t.addr[b]) : 32'd0;
                     if (cnm_v[b] && (ccl_mem_pkg::denied(ca[b], 4) || (ca[b][1:0] != 2'd0))) t.exp_prot = 1'b1;
                 end
@@ -365,33 +379,36 @@ module tb_ccl_top;
             end
 
             // 2. Check read responses against shadow queues
-            for (int e = 0; e < 7; e++) begin
+            begin : g_check_rd_rsp
+                int e;
+                ccl_mem_pkg::rd_txn_t t;
+                bit [31:0] got;
+                ccl_mem_pkg::ccl_spad_transaction_t rt;
+                for (e = 0; e < 7; e++) begin
                 if (core_rsp_valid[e]) begin
                     if (ccl_mem_pkg::word_rd_shadow[e].size() == 0) begin
                         ccl_mem_pkg::rd_rsp_orphan_errors++;
                     end else begin
-                        ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::word_rd_shadow[e].pop_front();
-                        bit [31:0] got = core_rsp_rdata[e*32 +: 32];
+                        t = ccl_mem_pkg::word_rd_shadow[e].pop_front();
+                        got = core_rsp_rdata[e*32 +: 32];
                         ccl_mem_pkg::rd_rsp_checked++;
                         if (ccl_mem_pkg::edge_count < t.req_edge)
                             ccl_mem_pkg::rd_rsp_order_errors++;
                         if (!core_rsp_err[e] && !t.exp_prot && got !== t.exp_data[0])
                             ccl_mem_pkg::rd_rsp_data_errors++;
-                        begin
-                            ccl_mem_pkg::ccl_spad_transaction_t rt;
-                            rt.engine = e; rt.write = 1'b0; rt.addr = t.addr[0][31:0];
-                            rt.data = got; rt.strb = 4'hf;
-                            rt.accept_cycle = t.req_edge; rt.response_cycle = ccl_mem_pkg::edge_count;
-                            ccl_mem_pkg::spad_txn_log.push_back(rt);
-                        end
+                        rt.engine = e; rt.write = 1'b0; rt.addr = t.addr[0][31:0];
+                        rt.data = got; rt.strb = 4'hf;
+                        rt.accept_cycle = t.req_edge; rt.response_cycle = ccl_mem_pkg::edge_count;
+                        ccl_mem_pkg::spad_txn_log.push_back(rt);
                     end
+                end
                 end
             end
             if (banked_rsp) begin
                 if (ccl_mem_pkg::banked_rd_shadow.size() == 0) begin
                     ccl_mem_pkg::rd_rsp_orphan_errors++;
                 end else begin
-                    ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::banked_rd_shadow.pop_front();
+                    automatic ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::banked_rd_shadow.pop_front();
                     bit [31:0] bd[4];
                     bd[0] = bd0; bd[1] = bd1; bd[2] = bd2; bd[3] = bd3;
                     ccl_mem_pkg::rd_rsp_checked++;
@@ -407,7 +424,7 @@ module tb_ccl_top;
                 if (ccl_mem_pkg::cnm_rd_shadow.size() == 0) begin
                     ccl_mem_pkg::rd_rsp_orphan_errors++;
                 end else begin
-                    ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::cnm_rd_shadow.pop_front();
+                    automatic ccl_mem_pkg::rd_txn_t t = ccl_mem_pkg::cnm_rd_shadow.pop_front();
                     bit [31:0] cd[4];
                     cd[0] = cd0; cd[1] = cd1; cd[2] = cd2; cd[3] = cd3;
                     ccl_mem_pkg::rd_rsp_checked++;
@@ -423,6 +440,13 @@ module tb_ccl_top;
     end
 
     initial begin
+`ifdef NMA_USE_BUILD_CONFIG
+        $display("CCL_BUILD_CONFIG profile=%s ENABLE_CNM=%0d ENABLE_MATRIX_B_CACHE=%0d",
+                 `NMA_BUILD_PROFILE, `CCL_ENABLE_CNM, `CCL_ENABLE_MATRIX_B_CACHE);
+`else
+        $display("CCL_BUILD_CONFIG profile=custom ENABLE_CNM=%0d ENABLE_MATRIX_B_CACHE=%0d",
+                 `CCL_ENABLE_CNM, `CCL_ENABLE_MATRIX_B_CACHE);
+`endif
         uvm_config_db#(virtual ccl_launch_if)::set(null, "*", "lif", lif);
         run_test();
     end

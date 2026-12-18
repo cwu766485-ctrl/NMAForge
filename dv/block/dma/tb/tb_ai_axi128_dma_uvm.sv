@@ -1,4 +1,13 @@
 `timescale 1ns / 1ps
+`ifdef NMA_USE_BUILD_CONFIG
+`include "nma_build_config.svh"
+`ifndef DMA_UVM_MAX_BURST_BEATS
+  `define DMA_UVM_MAX_BURST_BEATS `NMA_DMA_MAX_BURST_BEATS
+`endif
+`endif
+`ifndef DMA_UVM_MAX_BURST_BEATS
+  `define DMA_UVM_MAX_BURST_BEATS 2
+`endif
 module tb_ai_axi128_dma_uvm;
     import uvm_pkg::*;
     import dma_block_types_pkg::*;
@@ -13,10 +22,14 @@ module tb_ai_axi128_dma_uvm;
     ai_dma_axi_if  axi_if(clk, ctrl_if.resetn);
     ai_dma_spad_if spad_if(clk, ctrl_if.resetn);
 
+    initial begin
+        $display("DMA_UVM_CONFIG MAX_BURST_BEATS=%0d", `DMA_UVM_MAX_BURST_BEATS);
+    end
+
     ai_axi128_dma #(
         .MAX_OUTSTANDING(4),
-        // Two beats per request makes the 32-word smoke issue four ARs.
-        .MAX_BURST_BEATS(2)
+        // Default 2 beats for block smoke; 32 beats under asic_product profile.
+        .MAX_BURST_BEATS(`DMA_UVM_MAX_BURST_BEATS)
     ) dut (
         .clk(clk), .resetn(ctrl_if.resetn), .start(ctrl_if.start), .abort(ctrl_if.abort),
         .store(ctrl_if.store), .ext_addr(ctrl_if.ext_addr), .spad_addr(ctrl_if.spad_addr),

@@ -1,5 +1,54 @@
 # Project update log
 
+## V1.9 Final Release Audit & Project Closure (`nmaforge-v1.9-asic-functional-release`) — 2026-12-17
+
+Completed final release audit for **NMAForge V1.9 — Pre-layout ASIC Functional Verification Release** on branch `nmaforge_v1.9_asic_gls_final_release` (zero `rtl/` edits):
+
+- **Baseline Provenance Audit**: Confirmed `r17_top_2p5ns_lec_friendly_cg` (`b7dc91be...`) anchors strictly to frozen `7bad77d1` RTL (`dc492e3c...`), while branch HEAD `ce1b7af7` differs in 5 `rtl/` files (`63e446eb...`, not resynthesized). Audited `UNIT_DELAY` macro usage (SRAM fast-function only) and labeled GLS as **Functional GLS without SDF Annotation**.
+- **Unlimited 300/300 RTL-vs-GLS Differential Regression** (`/usr/bin/python3 asic/gls/scripts/regression.py --profile full300 --jobs 8 --compare-rtl --rtl-max-per-test 0`):
+  - `NMA_GLS_REGRESS profile=full300 mode=func passed=300/300 gls_txns=1380 rtl_runs=300 rtl_txns=1380 rtl_mismatch=0 wall_s=45.33 status=PASS` against exact `git archive 7bad77d1 -- rtl` (`dc492e3c...`).
+  - Separated counters: `enabled_compute_engine_count=6`, `icg_probe_count=7`, `tested_opcode_count=22`; `0` post-reset X/Z, AXI, or ICG glitch violations.
+- **Checker Self-Test / Error Injection** (`/usr/bin/python3 asic/gls/scripts/checker_selftest.py`): `NMA_GLS_SELFTEST passed=7/7 status=PASS` (`EI01`–`EI07`).
+- **Consolidated Release Docs**: [V1.9_RELEASE_AUDIT_REPORT.md](file:///home/ray/workspace/NMAForge/asic/final_release/V1.9_RELEASE_AUDIT_REPORT.md), [VERIFICATION_SUMMARY.md](file:///home/ray/workspace/NMAForge/asic/final_release/VERIFICATION_SUMMARY.md), [V1.9_FINAL_RELEASE_MANIFEST.yaml](file:///home/ray/workspace/NMAForge/asic/final_release/V1.9_FINAL_RELEASE_MANIFEST.yaml), [RELEASE_NOTES.md](file:///home/ray/workspace/NMAForge/asic/final_release/RELEASE_NOTES.md).
+
+## V1.9 ASIC Functional GLS & Final Release (`nmaforge_v1.9_asic_gls_final_release`) — 2026-12-17
+
+Built the V1.9 `asic/gls/` 5-gate verification framework and `asic/final_release/` package anchored to the frozen `r17_top_2p5ns_lec_friendly_cg` netlist (`400 MHz` / `2.5 ns`, `7bad77d1` RTL, zero `rtl/` edits):
+
+- **Model & Netlist Audit** (`/usr/bin/python3 asic/gls/scripts/check_models.py --stage`): `NMA_GLS_MODEL_CHECK status=PASS sha_match=True leaf_types=369 leaf_insts=583392 missing=0` (`120` RVT stdcell, `245` LVT shim, `1` ICG cell type / `2,085` instances, `3` SRAM macro types / `38` instances).
+- **300-Run 5-Gate Functional GLS + RTL Trace Cross-Check** (`/usr/bin/python3 asic/gls/scripts/regression.py --profile full300 --jobs 8 --compare-rtl --rtl-max-per-test 2`):
+  - `NMA_GLS_REGRESS profile=full300 mode=func passed=300/300 rtl_txns=91 rtl_mismatch=0 wall_s=42.07 status=PASS`
+  - **Gate 1 (30/30)**: Reset, CSR (`VERSION=0x1000000a`, `CAP2=0x7ff`), disabled CNM `ERR_OP`, multi-bank SPAD, DMA, post-reset X/Z (`0` viols), partial-byte SRAM writes.
+  - **Gate 2 (60/60)**: All 6 physical engines — Scalar INT8 (`0x10`/`0x11`), Matrix (`0x30` 20×20 cross-tile, `0x30 flags[7]` acc, `0x52` K-fold GEMV), FPU (`0x50`/`0x51`), SFU (`0x32`–`0x39`), CNN (`0x16`/`0x17`), KV (`0x43`/`0x44`).
+  - **Gate 3 (15/15)**: 6-engine ICG lifecycle (`Idle->Sleep`, `Sleep->Wakeup`, `Active->Idle`, consecutive jobs, `Sleep-During-Reset`, concurrent run; `0` glitches, `0` `EN` X/Z, `TE=0`).
+  - **Gate 4 (45/45)**: `0x60` DMA + AXI4 backpressure/OOO, 7-engine bank-conflict arbitration, mid-compute hard reset recovery, Tiny GPT-2 & Vision subgraphs.
+  - **Gate 5 (150/150)**: Constrained-random mixed-op (`120` seeds) and fault/reset recovery (`30` seeds).
+- **Legacy Compatibility**: `NMA_PERIOD_NS=2.5 asic/run.sh gls r17_top_2p5ns_lec_friendly_cg` -> `NMA_GLS run=r17_top_2p5ns_lec_friendly_cg mode=func period_ns=2.5 result=PASS`.
+- **Reports**: [V1.9_GLS_REPORT.md](file:///home/ray/workspace/NMAForge/asic/gls/reports/V1.9_GLS_REPORT.md) and [V1.9_ASIC_SIGNOFF_REPORT.md](file:///home/ray/workspace/NMAForge/asic/final_release/V1.9_ASIC_SIGNOFF_REPORT.md).
+
+## V1.8 Front-End Final Closure (R22–R26) — 2026-12-17
+
+Completed R22–R26 closure anchored to the frozen `r17_top_2p5ns_lec_friendly_cg` netlist (`7bad77d1` RTL, zero `rtl/` edits):
+
+- **R22 Matrix LEC Investigation**: Bounded `close_matrix_r22.tcl` runs (`verification_datapath_effort_level=high` 30m cap; `collapse_all_cg_cells` 18m cap) confirmed Formality stalls in `match` model construction on the 747 ICG-gated register arrays in `ai_tensor_matrix_core_0`; final unified status remains `95/96` subdesigns + Top `ai_accel_top` = `Verification SUCCEEDED`, `ai_tensor_matrix_core_0` = `0` failing / `0` aborted (`28,348P / 432U`, 98%), cross-verified at gate level by R24 Matrix 4×4 GLS.
+- **R23 Compute Cluster 6-Engine Hierarchical PPA** ([COMPUTE_CLUSTER_PPA_REPORT.md](file:///home/ray/workspace/NMAForge/docs/verification/COMPUTE_CLUSTER_PPA_REPORT.md)): Extracted `r17` CG vs Base Area, `decode`/`qdma` Power (`TT25`/`FF125`), and PrimeTime `SSM40`/`FF125` Setup/Hold WNS + ICG counts across Full NPU (`2,085` ICGs, `+0.2475 ns` SSM40 setup WNS), Compute Cluster (`1,382` ICGs), and all 6 compute engines (`0` setup violations across all 8 hierarchies; idle engines cut `-90.8%` to `-97.0%` TT25 power).
+- **R24 Functional Gate-Level Simulation** ([V1.8_GLS_DFT_REPORT.md](file:///home/ray/workspace/NMAForge/docs/verification/V1.8_GLS_DFT_REPORT.md)): `timeout 600s env NMA_PERIOD_NS=2.5 asic/run.sh gls r17_top_2p5ns_lec_friendly_cg` -> `NMA_GLS ... result=PASS` (`GLS_INFO version=0x1000000a cap2=0x000007ff`, `GLS_MATRIX_4X4_PASS`, `GLS_RESET_RECOVERY_PASS`, `GLS_PASS`).
+- **R25 Simplified DFT & TestMAX ATPG** ([V1.8_GLS_DFT_REPORT.md](file:///home/ray/workspace/NMAForge/docs/verification/V1.8_GLS_DFT_REPORT.md)): `r17` baseline `dft_drc` (`4,208` SRAM/ICG-TE items); `ai_int8_compute_core` scan trial (`588` scan cells, `14/14` ICG `TE` connected to `test_se`, `0` post-DFT DRC violations, TestMAX stuck-at ATPG **`99.19%`** test coverage / `31,540` faults / `541` patterns).
+- **R26 Final Release & Brief**: Updated [V1.8_ASIC_RELEASE_MANIFEST.md](file:///home/ray/workspace/NMAForge/docs/verification/V1.8_ASIC_RELEASE_MANIFEST.md) and created [FRONTEND_INTERVIEW_BRIEF.md](file:///home/ray/workspace/NMAForge/docs/architecture/FRONTEND_INTERVIEW_BRIEF.md).
+
+## Unified Two-Profile Build Configuration (`asic_product` / `feature_full`) — 2026-12-17
+
+Implemented single-source-of-truth build profiles under `config/` (`asic_product`: `ENABLE_CNM=0, ENABLE_MATRIX_B_CACHE=0, DMA_MAX_BURST_BEATS=32, SPAD_WORDS_PER_BANK=32768`; `feature_full`: `ENABLE_CNM=1, ENABLE_MATRIX_B_CACHE=1, DMA_MAX_BURST_BEATS=16, SPAD_WORDS_PER_BANK=32768`) without modifying `rtl/` defaults or breaking existing default targets; see [BUILD_PROFILES.md](file:///home/ray/workspace/NMAForge/docs/architecture/BUILD_PROFILES.md):
+
+- **Config & Flow Wiring**: Added `config/profiles/{asic_product,feature_full}.json`, `config/nma_build_config.json`, `config/scripts/generate_build_config.py`, and `config/generated/*`; wired into CCL UVM, full-chip UVM, top smoke (`ai_profile_asic_check`), DMA UVM (`uvm_regress_32beat` + `dma_32beat_burst_test`), and `asic/run.sh` / `dc.tcl` (P6 re-synthesis skipped because `r17_top_2p5ns_lec_friendly_cg` already matches `asic_product`).
+- **CCL UVM Bug Fixes**: Fixed VCS codegen `SIGSEGV` in `ccl_spad_bfm.sv`, static pop_front initializers and partial-lane CNM shadow admission (`|(cnm_v & cnm_ready)`) in `tb_ccl_top.sv`, per-completion/reset Phase 3 write checking in `ccl_mem_integrity_checker.svh` + `ccl_env.svh`, `wd_now` drop exemption in `ccl_launch_if.sv`, and `ccl_v181_edge_seq` preload sizing in `ccl_sequences.svh`.
+- **Separated Profile Verification (`commit=ce1b7af7`)**:
+  - `make -C dv/subsystem/compute_cluster/sim profile_regress PROFILE=asic_product` -> `CCL_PROFILE_REGRESS_PASS commit=ce1b7af7 profile=asic_product ENABLE_CNM=0 ENABLE_MATRIX_B_CACHE=0 tests=8`
+  - `make -C dv/subsystem/compute_cluster/sim profile_regress PROFILE=feature_full` -> `CCL_PROFILE_REGRESS_PASS commit=ce1b7af7 profile=feature_full ENABLE_CNM=1 ENABLE_MATRIX_B_CACHE=1 tests=8`
+  - `make -C dv/block/dma/sim uvm_regress_32beat` -> `DMA_32BEAT_PASS` + `DMA_32BEAT_REGRESS_PASS commit=ce1b7af7 profile=asic_product DMA_MAX_BURST_BEATS=32 tests=11`
+  - `make -C dv/block/dma/sim uvm_smoke` -> PASS (`DMA_UVM_CONFIG MAX_BURST_BEATS=2`)
+  - `make -C dv/subsystem/top_smoke/sim ai_profile_asic_check PYTHON=/home/ray/venvs/nmaf/bin/python3` -> `AI_NO_CNM_PASS cap2=0x7ff vdot=ERR_OP gemv=ERR_OP`
+
 ## V1.8 Final ASIC LEC & Low-Power Closure (R17–R21) — 2026-12-17
 
 Branch `nmaforge-v1.8-asic-lec-power`; unified pre-layout signoff on frozen `7bad77d1` RTL (`NMA_RTL_REPO=/home/ray/workspace/NMAForge-v19w`, `28nm`, `400 MHz / 2.5 ns`, `ENABLE_CNM=0,ENABLE_MATRIX_B_CACHE=0,DMA_MAX_BURST_BEATS=32`, pre-layout / ideal clock / zero wire load; see [V1.8_ASIC_RELEASE_MANIFEST.md](file:///home/ray/workspace/NMAForge/docs/verification/V1.8_ASIC_RELEASE_MANIFEST.md)):
@@ -2441,3 +2490,17 @@ development were not started.
 ## NMAForge V1.2 P0 — 2026-11-24
 
 On research branch `feat/shape-adaptive-gemv-v2`, committed capacity-aware Compute Cluster UVM fixture allocation at source SHA `c668479570e182e833146fd4a5f1d15bd06daf6c`. Reproduced the historical 128 KiB `CLUSTER_MEMORY_EMPTY` cause at SHA `f919bb787dab1a4e3bef44b5308ead56d6e77b72` (fixture write `0x7d000` returned SLVERR before an engine transaction). Read `SPAD_INFO`, allocated 46 bounded/disjoint regions and passed three seeds at each 128/256/512 KiB configuration, with 5,368 compared words per seed and zero mismatch/unknown/stale/orphan responses. The exact capacity commands and log hashes are in the P0 manifest. Also ran `make ai_smoke AI_RANDOM_CASES=4 AI_SEED=12345 SEED=20261124` and `make ai_run AI_RANDOM_CASES=20 AI_SEED=12345`; both exited 0. Historical 64×64×64 GEMM and 1×64×64 GEMV cycle-profile replay is SHA-bound to `49441dfafa130731c822c43bf2e500023e58423c`; it is not current Product Top timing. See [P0 run report](archive/verification_history/NMAFORGE_V1_2_P0_RUN_REPORT.md), [run manifest](../benchmark/representative/v1_2/p0/run_manifest.json), and the addendum in the [Compute Cluster RTM](compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md). Full V1.2 remains open.
+
+## NMAForge V1.10 — ASIC Front-End Final Release — 2026-12-18
+
+- **Branch / Stable / Tag**: `nmaforge_v1.10_final_release` / `nmaforge_vfinal_release` / `nmaforge-v1.10-frontend-final`
+- **Unified RTL Baseline**: Reconciled the 5-file RTL delta to `7bad77d101bf7df361c6ca6e7816c87b56a0c4c2` (`rtl_sha256 = dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c`) + reviewed SpyGlass `W287b` SiLU waiver (`595aa30f`).
+- **V1.10 Verification on Unified `7bad77d1` RTL**:
+  - `make -C dv/subsystem/top_smoke/sim ai_smoke` -> `TEST PASS`
+  - `make -C dv/subsystem/top_smoke/sim ai_profile_asic_check` -> `AI_NO_CNM_PASS cap2=0x7ff vdot=ERR_OP gemv=ERR_OP`
+  - `make -C dv/subsystem/top_smoke/sim ai_run AI_RANDOM_CASES=20 AI_SEED=12345` -> `TEST PASS`
+  - `make -C dv/subsystem/compute_cluster/sim profile_regress PROFILE=asic_product` -> `CCL_PROFILE_REGRESS_PASS profile=asic_product ENABLE_CNM=0 ENABLE_MATRIX_B_CACHE=0 tests=8`
+  - `make -C dv/block/dma/sim uvm_regress_32beat` -> `DMA_32BEAT_REGRESS_PASS profile=asic_product DMA_MAX_BURST_BEATS=32 tests=11`
+  - `make -C dv/block/control/sim uvm_regress` -> `9/9 PASS`
+  - `/usr/bin/python3 asic/gls/scripts/check_models.py --stage` -> `NMA_GLS_MODEL_CHECK status=PASS sha_match=True leaf_types=369 leaf_insts=583392 missing=0`
+- **V1.10 Release Deliverables**: `scripts/audit_v110_release.py`, `workloads/README.md`, `docs/architecture/COMPUTE_CLUSTER.md`, `docs/verification/{TRACEABILITY_MATRIX,COVERAGE_REPORT,WAIVER_REGISTER,VERIFICATION_SUMMARY}.md`, `docs/asic/PPA_SUMMARY.md`, `docs/software/README.md`, `docs/release/{REPRODUCIBILITY,FINAL_RELEASE_MANIFEST.yaml,RELEASE_NOTES.md}`, `CHANGELOG.md`, and `README{,_ZH}.md` updates.

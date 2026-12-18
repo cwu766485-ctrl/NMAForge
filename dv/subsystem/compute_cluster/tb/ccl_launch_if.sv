@@ -30,6 +30,7 @@ interface ccl_launch_if(input logic aclk);
     logic [223:0] engine_cycle_count;
     logic [223:0] engine_element_count;
     logic        core_busy;
+    logic [6:0]  wd_now;
     // SPAD request observation for protocol checks and coverage
     logic [6:0]  req_valid, req_ready, req_write;
     logic [223:0] req_addr, req_wdata;
@@ -87,14 +88,14 @@ interface ccl_launch_if(input logic aclk);
             req_valid[i] && !req_ready[i] |=> (req_valid[i] &&
             $stable(req_write[i]) && $stable(req_addr[i*32 +: 32]) &&
             (!req_write[i] || $stable(req_wdata[i*32 +: 32]))) ||
-            (!req_valid[i] && faulted(i)))
+            (!req_valid[i] && (faulted(i) || $past(wd_now[i]) || wd_now[i])))
             else begin protocol_errors++; $error("CCL_PROTOCOL word port %0d changed a pending request", i); end
         c_word_fault_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
             req_valid[i] && !req_ready[i] ##1 !req_valid[i]);
     end
     a_banked_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
         banked_valid && !banked_ready |=> (banked_valid && $stable(banked_addr)) ||
-        (!banked_valid && ((banked_rsp_valid && |banked_rsp_parity) || faulted(3))))
+        (!banked_valid && ((banked_rsp_valid && |banked_rsp_parity) || faulted(3) || $past(wd_now[3]) || wd_now[3])))
         else begin protocol_errors++; $error("CCL_PROTOCOL banked port changed a pending request"); end
     c_banked_parity_drop: cover property (@(posedge aclk) disable iff (!aresetn || core_abort)
         banked_valid && !banked_ready ##1 !banked_valid && banked_rsp_valid && |banked_rsp_parity);
@@ -107,6 +108,6 @@ interface ccl_launch_if(input logic aclk);
         else begin protocol_errors++; $error("CCL_PROTOCOL engine active during reset"); end
     a_line_req_stable: assert property (@(posedge aclk) disable iff (!aresetn || core_abort)
         line_valid && !line_ready |=> (line_valid && $stable(line_addr) &&
-        $stable(line_wdata) && $stable(line_wstrb)) || (!line_valid && faulted(3)))
+        $stable(line_wdata) && $stable(line_wstrb)) || (!line_valid && (faulted(3) || $past(wd_now[3]) || wd_now[3])))
         else begin protocol_errors++; $error("CCL_PROTOCOL line port changed a pending request"); end
 endinterface

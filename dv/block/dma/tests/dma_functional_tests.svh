@@ -883,3 +883,123 @@ class dma_error_checker_negative_test extends dma_block_base_test;
         phase.drop_objection(this);
     endtask
 endclass
+
+// Verifies 32-beat AXI4 bursts (ARLEN==31 / AWLEN==31), 4-KiB boundary split
+// into a trailing 32-beat burst, and backpressure under DMA_MAX_BURST_BEATS=32.
+class dma_32beat_burst_test extends dma_block_base_test;
+    `uvm_component_utils(dma_32beat_burst_test)
+    function new(string name = "dma_32beat_burst_test", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    task automatic run_cmd_and_collect(
+        input dma_cmd_item req,
+        output bit [63:0] ar_addrs[$],
+        output bit [7:0]  ar_lens[$],
+        output bit [63:0] aw_addrs[$],
+        output bit [7:0]  aw_lens[$]
+    );
+        dma_one_command_sequence seq = dma_one_command_sequence::type_id::create("seq");
+        bit mon_done = 0;
+        seq.item = req;
+        fork
+            begin
+                while (!mon_done) begin
+                    @(posedge env.axi_rsp.vif.clk);
+                    if (env.axi_rsp.vif.arvalid && env.axi_rsp.vif.arready) begin
+                        ar_addrs.push_back(env.axi_rsp.vif.araddr);
+                        ar_lens.push_back(env.axi_rsp.vif.arlen);
+                    end
+                    if (env.axi_rsp.vif.awvalid && env.axi_rsp.vif.awready) begin
+                        aw_addrs.push_back(env.axi_rsp.vif.awaddr);
+                        aw_lens.push_back(env.axi_rsp.vif.awlen);
+                    end
+                end
+            end
+            begin
+                seq.start(env.cmd_sqr);
+                repeat (2) @(posedge env.cmd_drv.vif.clk);
+                mon_done = 1;
+            end
+        join
+        env.sb.check_complete();
+    endtask
+
+    task run_phase(uvm_phase phase);
+        dma_cmd_item req;
+        bit [63:0] ar_addrs[$], aw_addrs[$];
+        bit [7:0]  ar_lens[$], aw_lens[$];
+        phase.raise_objection(this);
+
+        // 1. Aligned 256-word (64-beat) load -> two 32-beat AR bursts (ARLEN=31)
+        cfg.enable_backpressure = 0;
+        cfg.min_accepted_reads_before_response = 1;
+        req = dma_cmd_item::type_id::create("load_256w");
+        req.store = 0; req.ext_addr = 64'h0000_2000; req.spad_addr = 32'h0000_0000;
+        req.length_words = 256; req.row_words = 256; req.row_count = 0;
+        req.ext_stride = 0; req.spad_stride = 0; req.gather_enable = 0;
+        req.gather_index_base = 0; req.read_outstanding = 4;
+        req.expect_error = 0; req.expected_error_code = 0;
+        req.abort_after_cycles = 0; req.minimum_rd_highwater = 0;
+        run_cmd_and_collect(req, ar_addrs, ar_lens, aw_addrs, aw_lens);
+        if (ar_lens.size() != 2 || ar_lens[0] != 8'd31 || ar_lens[1] != 8'd31)
+            `uvm_error("DMA_32B_LOAD", $sformatf("expected 2x ARLEN=31, got size=%0d", ar_lens.size()))
+
+        // 2. Aligned 256-word (64-beat) store -> two 32-beat AW bursts (AWLEN=31)
+        ar_addrs.delete(); ar_lens.delete(); aw_addrs.delete(); aw_lens.delete();
+        req = dma_cmd_item::type_id::create("store_256w");
+        req.store = 1; req.ext_addr = 64'h0000_4000; req.spad_addr = 32'h0000_0000;
+        req.length_words = 256; req.row_words = 256; req.row_count = 0;
+        req.ext_stride = 0; req.spad_stride = 0; req.gather_enable = 0;
+        req.gather_index_base = 0; req.read_outstanding = 4;
+        req.expect_error = 0; req.expected_error_code = 0;
+        req.abort_after_cycles = 0; req.minimum_rd_highwater = 0;
+        env.spad_model.preload_source_pattern(req.spad_addr, req.length_words);
+        run_cmd_and_collect(req, ar_addrs, ar_lens, aw_addrs, aw_lens);
+        if (aw_lens.size() != 2 || aw_lens[0] != 8'd31 || aw_lens[1] != 8'd31)
+            `uvm_error("DMA_32B_STORE", $sformatf("expected 2x AWLEN=31, got size=%0d", aw_lens.size()))
+
+        // 3. 4-KiB boundary-crossing load: 0x0f80, 160 words (40 beats) -> 8 beats (ARLEN=7) + 32 beats (ARLEN=31)
+        ar_addrs.delete(); ar_lens.delete(); aw_addrs.delete(); aw_lens.delete();
+        req = dma_cmd_item::type_id::create("load_4k_32b");
+        req.store = 0; req.ext_addr = 64'h0000_0f80; req.spad_addr = 32'h0000_1000;
+        req.length_words = 160; req.row_words = 160; req.row_count = 0;
+        req.ext_stride = 0; req.spad_stride = 0; req.gather_enable = 0;
+        req.gather_index_base = 0; req.read_outstanding = 4;
+        req.expect_error = 0; req.expected_error_code = 0;
+        req.abort_after_cycles = 0; req.minimum_rd_highwater = 0;
+        run_cmd_and_collect(req, ar_addrs, ar_lens, aw_addrs, aw_lens);
+        if (ar_addrs.size() != 2 || ar_addrs[0] != 64'h0f80 || ar_lens[0] != 8'd7 ||
+            ar_addrs[1] != 64'h1000 || ar_lens[1] != 8'd31)
+            `uvm_error("DMA_32B_4K", $sformatf("4K split mismatch: n=%0d a0=%h l0=%0d",
+                ar_addrs.size(), ar_addrs.size()>0 ? ar_addrs[0] : 64'd0, ar_lens.size()>0 ? ar_lens[0] : 8'd0))
+
+        // 4. Heavy backpressure on 256-word load + store
+        cfg.enable_backpressure = 1;
+        cfg.min_accepted_reads_before_response = 2;
+        cfg.min_accepted_writes_before_response = 2;
+        ar_addrs.delete(); ar_lens.delete(); aw_addrs.delete(); aw_lens.delete();
+        req = dma_cmd_item::type_id::create("bp_load_256w");
+        req.store = 0; req.ext_addr = 64'h0000_6000; req.spad_addr = 32'h0000_2000;
+        req.length_words = 256; req.row_words = 256; req.row_count = 0;
+        req.ext_stride = 0; req.spad_stride = 0; req.gather_enable = 0;
+        req.gather_index_base = 0; req.read_outstanding = 4;
+        req.expect_error = 0; req.expected_error_code = 0;
+        req.abort_after_cycles = 0; req.minimum_rd_highwater = 0;
+        run_cmd_and_collect(req, ar_addrs, ar_lens, aw_addrs, aw_lens);
+
+        ar_addrs.delete(); ar_lens.delete(); aw_addrs.delete(); aw_lens.delete();
+        req = dma_cmd_item::type_id::create("bp_store_256w");
+        req.store = 1; req.ext_addr = 64'h0000_8000; req.spad_addr = 32'h0000_2000;
+        req.length_words = 256; req.row_words = 256; req.row_count = 0;
+        req.ext_stride = 0; req.spad_stride = 0; req.gather_enable = 0;
+        req.gather_index_base = 0; req.read_outstanding = 4;
+        req.expect_error = 0; req.expected_error_code = 0;
+        req.abort_after_cycles = 0; req.minimum_rd_highwater = 0;
+        env.spad_model.preload_source_pattern(req.spad_addr, req.length_words);
+        run_cmd_and_collect(req, ar_addrs, ar_lens, aw_addrs, aw_lens);
+
+        `uvm_info("DMA_32BEAT_PASS", "32-beat ARLEN/AWLEN=31, 4-KiB split, and backpressure verified", UVM_LOW)
+        phase.drop_objection(this);
+    endtask
+endclass

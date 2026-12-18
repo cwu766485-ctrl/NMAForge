@@ -1,8 +1,10 @@
 # NMAForge — AXI4 Near-Memory Tensor Accelerator
 
 [中文 README](README_ZH.md) · [Architecture](docs/architecture/ARCHITECTURE.md) ·
+[Compute Cluster](docs/architecture/COMPUTE_CLUSTER.md) ·
 [Specification](docs/spec/SPEC.md) · [Product baseline](docs/PRODUCT_BASELINE.md) ·
 [Verification plan](docs/verification/VPLAN.md) ·
+[Release notes](docs/release/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) ·
 [Documentation index](docs/README.md)
 
 > **Short description:** A synthesizable AXI4 near-memory tensor accelerator
@@ -51,24 +53,27 @@ one place: [`docs/PRODUCT_BASELINE.md`](docs/PRODUCT_BASELINE.md).
   cases. Its 112-run regression passes on the V1.7.2 RTL with all four
   functional covergroups at 100% (DUT line/FSM coverage 90.5/87.6%, not closed).
   It found six RTL defects, all fixed.
-- TSMC 28 nm **pre-layout** synthesis, STA, LEC, Power, and Functional GLS (**NMAForge V1.9 — Pre-layout ASIC Functional Verification Release**, `r17_top_2p5ns_lec_friendly_cg` @ 400 MHz / `2.5 ns`, `ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`, `DMA_MAX_BURST_BEATS=32`): 0 setup violations across 5 corners, Formality 95/96 subdesigns + Top `SUCCEEDED` (`ai_tensor_matrix_core_0` `0F/0A`, `432U`), PrimePower `-68.3%` (`decode`) / `-86.0%` (`qdma`), and **300/300 Functional GLS without SDF Annotation** (`1,380` RTL-vs-GLS transactions `0` mismatches, `7/7` Checker Self-Test PASS). See [`asic/final_release/V1.9_RELEASE_AUDIT_REPORT.md`](asic/final_release/V1.9_RELEASE_AUDIT_REPORT.md) and [`asic/final_release/VERIFICATION_SUMMARY.md`](asic/final_release/VERIFICATION_SUMMARY.md).
+- TSMC 28 nm **pre-layout** synthesis, STA, LEC, Power, and Functional GLS (**NMAForge V1.10 — ASIC Front-End Final Release**, `r17_top_2p5ns_lec_friendly_cg` @ 400 MHz / `2.5 ns`, `asic_product`: `ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`, `DMA_MAX_BURST_BEATS=32`, unified RTL `7bad77d1` / SHA256 `dc492e3c...`): `0` setup violations across 5 corners, Formality `95/96` subdesigns + Top `SUCCEEDED` (`ai_tensor_matrix_core_0` `0F/0A`, `432U`), PrimePower `-68.3%` (`decode`) / `-86.0%` (`qdma`), **300/300 Functional GLS without SDF Annotation** (`1,380` RTL-vs-GLS transactions `0` mismatches, `7/7` Checker Self-Test PASS), and V1.10 re-verified RTL smoke/profile/UVM regressions (`ai_smoke`, `ai_profile_asic_check`, `ai_run`, CCL `asic_product` `8/8`, DMA 32-beat `11/11`, Control `9/9`). See [`docs/verification/VERIFICATION_SUMMARY.md`](docs/verification/VERIFICATION_SUMMARY.md), [`docs/asic/PPA_SUMMARY.md`](docs/asic/PPA_SUMMARY.md), [`docs/verification/COVERAGE_REPORT.md`](docs/verification/COVERAGE_REPORT.md), [`docs/verification/WAIVER_REGISTER.md`](docs/verification/WAIVER_REGISTER.md), and [`docs/release/REPRODUCIBILITY.md`](docs/release/REPRODUCIBILITY.md).
 - XCZU15EG FPGA synthesis/implementation and bring-up scripts are included,
   but a clean-clone board deployment still needs the board owner’s private
   reference project and hardware access.
 
-This is a **pre-layout ASIC functional verification release**, **not** full ASIC sign-off, tape-out ready, or a production LLM-serving claim. Top-level UVM coverage closure, Matrix LEC residual `432U`, full-chip DFT scan/test-mode STA, foundry LVT timing models, timing-annotated SDF GLS, APR/CTS/hold closure, and real-board workload measurements remain open.
+This is a **pre-layout ASIC front-end final release**, **not** full ASIC sign-off, tape-out ready, or a production LLM-serving claim. Deferred items `R01`–`R08` (Matrix LEC residual `432U`, top-level UVM coverage `R02`, pre-CTS hold `R03`, async reset removal `R04`, full-chip DFT `R05`, foundry LVT timing models `R06`, SDF GLS `R07`, and APR/CTS `R08`) remain explicitly tracked in [`docs/verification/WAIVER_REGISTER.md`](docs/verification/WAIVER_REGISTER.md).
 
 ## Repository layout
 
 ```text
-rtl/       Synthesizable accelerator RTL
-dv/     Smoke, block UVM, subsystem tests and static-analysis collateral
-dv/uvm/ Reusable UVM agents and top-level UVM bring-up
-sw/        ABI header, mapper and bare-metal bring-up source
-fpga/      Public Vivado flows and board integration scripts
-asic/      DC/PrimeTime flow and implementation placeholders (no foundry data)
-filelists/ Root-relative RTL source lists
-docs/      Architecture, specification, verification and public-release notes
+rtl/        Synthesizable accelerator RTL (unified 7bad77d1 baseline)
+dv/         Smoke, block UVM, subsystem tests, and SpyGlass static-analysis collateral
+dv/uvm/     Reusable UVM agents and top-level UVM bring-up
+asic/       DC/PT/Formality/PrimePower/DFT/GLS flows & final_release manifests (no foundry data)
+fpga/       Public Vivado flows and board integration scripts
+sw/         ABI header, mapper, compilers, and bare-metal bring-up source
+workloads/  Index of checked-in workloads & benchmark generators
+config/     Unified build profiles (asic_product vs feature_full) & generator
+scripts/    Release integrity audit & utility scripts
+filelists/  Root-relative RTL source lists
+docs/       Architecture, spec, verification, asic, software, and release docs
 ```
 
 ## Public-release policy

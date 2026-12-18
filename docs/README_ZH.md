@@ -6,11 +6,12 @@
 
 | 主题 | 文档 |
 |---|---|
-| **V1.7 当前产品配置与状态** | [产品基线](PRODUCT_BASELINE.md) |
+| **V1.10 产品基线与发布** | [产品基线](PRODUCT_BASELINE.md) · [发布说明](release/RELEASE_NOTES.md) · [复现指南](release/REPRODUCIBILITY.md) · [发布清单](release/FINAL_RELEASE_MANIFEST.yaml) |
 | 产品行为、寄存器 ABI 与数值契约 | [中文规格](spec/SPEC_ZH.md) · [English spec](spec/SPEC.md) · [混合精度 FP 规格](spec/FP_EXTENSION_SPEC_ZH.md) · [命名兼容](spec/NAMING_COMPATIBILITY.md) |
-| RTL 所有权与数据流 | [架构说明](architecture/ARCHITECTURE.md) · [架构图与接口说明](architecture/diagram/architecture_findings.md) · [双时钟路径（实验）](architecture/CDC_DUAL_CLOCK_INTEGRATION_ZH.md) · [低功耗计划](architecture/SYSTEM_LOW_POWER_PLAN_ZH.md) |
+| RTL 所有权与数据流 | [架构说明](architecture/ARCHITECTURE.md) · [Compute Cluster](architecture/COMPUTE_CLUSTER.md) · [构建配置](architecture/BUILD_PROFILES.md) · [架构图与接口说明](architecture/diagram/architecture_findings.md) · [双时钟路径（实验）](architecture/CDC_DUAL_CLOCK_INTEGRATION_ZH.md) · [低功耗计划](architecture/SYSTEM_LOW_POWER_PLAN_ZH.md) |
 | 五个 compute 验证组收敛情况 | [验证状态统计](verification/COMPUTE_ENGINE_STATUS.md) · [2026-10-21 运行记录](archive/verification_history/COMPUTE_ENGINE_BLOCK_VALIDATION_2026-10-21.md) |
-| A10 需求追踪与剩余收口项 | [A10 RTM](verification/A10_DV_RTM.md) · [Compute Cluster RTM](compute_cluster/COMPUTE_CLUSTER_EXECUTION_RTM_2026-10-27.md) · [顶层 UVM 平台](../dv/uvm/README.md) · [缺陷登记](verification/A10_BUG_REGISTER.md) · [验证计划](verification/VPLAN.md) |
+| V1.10 验证收敛与追踪 | [验证汇总](verification/VERIFICATION_SUMMARY.md) · [需求追踪矩阵](verification/TRACEABILITY_MATRIX.md) · [覆盖率报告](verification/COVERAGE_REPORT.md) · [豁免与风险登记](verification/WAIVER_REGISTER.md) · [验证计划](verification/VPLAN.md) |
+| ASIC 前端 PPA 与审计 | [ASIC PPA 汇总](asic/PPA_SUMMARY.md) · [Cluster PPA](verification/COMPUTE_CLUSTER_PPA_REPORT.md) · [GLS/DFT 报告](verification/V1.8_GLS_DFT_REPORT.md) · [V1.8 ASIC 清单](verification/V1.8_ASIC_RELEASE_MANIFEST.md) · [软件索引](software/README.md) |
 | Lint、CDC/RDC 与综合证据 | [静态分析](verification/STATIC_ANALYSIS_REPORT.md) · [CDC disposition](verification/CDC_DUAL_CLOCK_DISPOSITION_ZH.md) · [RDC 状态](verification/RDC_STATUS_ZH.md) · [SpyGlass triage](../dv/spyglass/LINT_TRIAGE.md) · [TSMC28 综合（历史）](verification/TSMC28_SYNTHESIS_REPORT.md) · [综合前决策](verification/PRE_SYNTHESIS_DECISIONS.md) |
 | 当前工作与下一步 | [执行前沿](exec-plans/active/execution-frontier.md) · [更新日志](project_update_log.md) |
 | FPGA 板级 bring-up | [XCZU15EG 流程](verification/XCZU15EG_BRINGUP.md) |

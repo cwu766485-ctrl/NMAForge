@@ -1,10 +1,11 @@
-# `asic/final_release/` — NMAForge V1.9 — Pre-layout ASIC Functional Verification Release
+# `asic/final_release/` — NMAForge ASIC Front-End Final Release
 
-This directory holds the frozen release manifest, consolidated verification summary, release audit report, and release notes for **NMAForge V1.9 — Pre-layout ASIC Functional Verification Release** (`ai_accel_top`, 400 MHz / `2.5 ns`, 28nm MVT, `asic_product` profile).
+This directory holds the frozen release manifests, consolidated verification summary, release audit report, and release notes for **NMAForge V1.10 — ASIC Front-End Final Release** (superseding V1.9).
 
 ## Contents
 
-- [V1.9_RELEASE_AUDIT_REPORT.md](file:///home/ray/workspace/NMAForge/asic/final_release/V1.9_RELEASE_AUDIT_REPORT.md) — Complete release audit (`PASS` / `FAIL` / `WAIVED` / `DEFERRED`), baseline provenance, and known limitations.
-- [VERIFICATION_SUMMARY.md](file:///home/ray/workspace/NMAForge/asic/final_release/VERIFICATION_SUMMARY.md) — Unified 8-domain evidence consolidation (strictly separating Full NPU vs Module-level data).
-- [V1.9_FINAL_RELEASE_MANIFEST.yaml](file:///home/ray/workspace/NMAForge/asic/final_release/V1.9_FINAL_RELEASE_MANIFEST.yaml) — Frozen RTL/netlist hashes, tool versions, metrics, and deferred items.
-- [RELEASE_NOTES.md](file:///home/ray/workspace/NMAForge/asic/final_release/RELEASE_NOTES.md) — Release notes and exact reproducible commands.
+- [V1.10_FINAL_RELEASE_MANIFEST.yaml](V1.10_FINAL_RELEASE_MANIFEST.yaml) — Unified V1.10 RTL (`7bad77d1`) & netlist (`r17`) hashes, `asic_product` parameters, 8-domain metrics, and `R01`–`R08` register (synced with [docs/release/FINAL_RELEASE_MANIFEST.yaml](../../docs/release/FINAL_RELEASE_MANIFEST.yaml)).
+- [RELEASE_NOTES.md](RELEASE_NOTES.md) — V1.10 release notes and reproducible commands.
+- [VERIFICATION_SUMMARY.md](VERIFICATION_SUMMARY.md) — V1.9 8-domain evidence consolidation (see [docs/verification/VERIFICATION_SUMMARY.md](../../docs/verification/VERIFICATION_SUMMARY.md) for V1.10).
+- [V1.9_RELEASE_AUDIT_REPORT.md](V1.9_RELEASE_AUDIT_REPORT.md) — Historical V1.9 release audit (`PASS` / `FAIL` / `WAIVED` / `DEFERRED`).
+- [V1.9_FINAL_RELEASE_MANIFEST.yaml](V1.9_FINAL_RELEASE_MANIFEST.yaml) — Historical V1.9 release manifest.

@@ -1,13 +1,27 @@
-# NMAForge verification plan
+# NMAForge Verification Plan (V1.10)
 
-Status: 2026-12-04 · Product baseline: V1.7, A10 / ABI v7.4 · Top:
-`rtl/top/ai_accel_top.v` · Configuration and dated tool results:
-[PRODUCT_BASELINE.md](../PRODUCT_BASELINE.md)
+Status: 2026-12-18 · Release: **V1.10 (`nmaforge-v1.10-frontend-final`)** · Unified RTL: `7bad77d1` (`dc492e3c...`) · Profile: `asic_product` · Top: `rtl/top/ai_accel_top.v` · Configuration and tool results: [PRODUCT_BASELINE.md](../PRODUCT_BASELINE.md)
 
-This document defines the verification layers and acceptance rules. The
-[A10 RTM](A10_DV_RTM.md) owns current A10 workstream status and requirement
-evidence; the [verification matrix](../../dv/VERIFICATION_MATRIX.md) owns
-block/subsystem acceptance rows. Do not copy dated run logs into this plan.
+This document defines the verification layers, closure flow, and acceptance rules. See [TRACEABILITY_MATRIX.md](TRACEABILITY_MATRIX.md) for Requirement → Feature → Testpoint → Checker traceability, [COVERAGE_REPORT.md](COVERAGE_REPORT.md) for code/functional coverage closure, [WAIVER_REGISTER.md](WAIVER_REGISTER.md) for active waivers and deferred items (`R01`–`R08`), and [VERIFICATION_SUMMARY.md](VERIFICATION_SUMMARY.md) for the consolidated 8-domain summary.
+
+## Verification Closure Flow
+
+```mermaid
+flowchart TD
+    S["Design Specification (SPEC / SPEC_ZH)"] --> R["Functional Requirements (REQ-*)"]
+    R --> F["Verification Features"]
+    F --> T["Testpoints (TP01-TP40 / Block / Top)"]
+    T --> D["Directed Tests (Hole Closure & Exceptions)"]
+    T --> CR["Constrained Random Tests (Primary)"]
+    T --> SV["Assertions / Formal"]
+    D --> SB["Scoreboard & Checker (Golden + Protocol + Integrity)"]
+    CR --> SB
+    SB --> VC["Verification Closure"]
+    SV --> VC
+    VC --> CW["Coverage & Waiver Report (COVERAGE_REPORT + WAIVER_REGISTER)"]
+```
+
+**Strategy**: Constrained-random tests (`ccl_mixed_test`, `dma_random_stress_test`, `ai_run`, `ai_crv_system_test`) form the primary verification backbone, while directed tests close specific corner-case holes, boundary geometries, and exact-cycle fault/abort/watchdog coincidences.
 
 ## Acceptance rules
 
@@ -34,17 +48,16 @@ block/subsystem acceptance rows. Do not copy dated run logs into this plan.
 | Top | `ai_accel_top`, AXI-Lite software model, DDR model, command/completion path | Observable result/status/completion, reset/abort behavior, seeded workload |
 | Sign-off support | Formal, lint/CDC/RDC, LEC, DFT, synthesis, STA/PPA and board | Tool-specific constraints, reviewed warnings/residuals, reproducible artifacts |
 
-## Current status and next closure work (V1.7.2, 2026-12-09)
+## V1.10 Closure Status (2026-12-18, `7bad77d1` / `asic_product`)
 
-| Area | State | Open before closure |
+| Area | V1.10 State | Open / Deferred (`R01`–`R08`) |
 |---|---|---|
-| Stand-alone compute cluster UVM | 112-run regression passes on V1.7.2 RTL; feature-derived test points TP01–TP33 incl. boundary and exception cases; functional covergroups 4/4 at 100%; six RTL defects found and fixed ([test plan](../../dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md)) | DUT code coverage (line 90.5%, FSM 87.6%): triage the remaining FSM arcs into reachable (directed tests) and unreachable (VC Formal FCA); protection/parity coinciding with a watchdog expiry; integration with the real `ai_spad_arbiter` belongs to the top-level environment |
-| Top-level UVM platform | (V1.7) 24-run regression passes at the 512 KiB product configuration; all 25 functional groups are hit; 27 opcodes have a golden predictor and the three macro opcodes an orchestration check | DUT code coverage (FSM is the weakest metric), the functional groups below 100%, and golden skips outside the strict test |
-| Block UVM | Control, DMA, command-processor, Matrix, SFU and CNN/KV regressions recorded on V1.7 | The FP block suite has no recorded V1.7 run |
-| Lint / CDC / RDC | Structural product-top goals complete on V1.7 RTL | See the [static-analysis report](STATIC_ANALYSIS_REPORT.md) for the open item and limits |
-| VC Formal | Selected block properties proven on pre-V1.7 RTL | Rerun every harness whose RTL changed in the V1.7 merge (Matrix, dispatcher, SPAD arbiter, command processor) and the Matrix proofs that back the FSM coverage waivers |
-| Synthesis, STA | Pre-layout DC + five-corner PT: V1.7.1 at 250 MHz, V1.7.2 at 400 MHz (r11; r13 with the cluster fixes running), see the [synthesis report](TSMC28_SYNTHESIS_REPORT.md) | Floorplan, CTS and hold fixing, post-route STA |
-| LEC, DFT, power | Not run | Run the plan in [PRE_SYNTHESIS_DECISIONS.md](PRE_SYNTHESIS_DECISIONS.md); SAIF-based power |
+| Stand-alone compute cluster UVM | `asic_product` `8/8` PASS on unified `7bad77d1` RTL; V1.9 `int8` `128/128` PASS (Line `99.40%` after reviewed unreachables, Cond `91.13%`, Branch `94.26%`, 4/4 functional covergroups `100%`) | 19 timing-dependent Matrix lines; top-level arbiter integration belongs to full-chip UVM |
+| Top-level UVM platform | Historical V1.7 `uvm_p2_dut_cov_regress` 24/24 PASS (25/25 groups hit, `94.02%`) | `R02`: DUT FSM `37.54%` & V1.7 `uvm_compute_cluster_regress` `80%` gate (`matrix_banked_fault_cancel`, `cplq_full`) remain open |
+| Block UVM | Control `9/9` PASS & DMA 32-beat `11/11` PASS on unified `7bad77d1` RTL; DMA default `19/19`, CP 200-seed, FP 220/220 | None blocking V1.10 front-end release |
+| Lint / CDC / RDC | SpyGlass `lint_rtl` (`0` Err, `0` unwaived Warn, 41 reviewed waivers incl. SiLU `W287b`), structural `cdc_verify_struct` & `rdc_verify_struct` `0/0` | Pre-layout single-clock structural evidence only |
+| Functional GLS (No-SDF) | `300/300` PASS (`1,380` RTL-vs-GLS diff txns `0` mismatches), `7/7` Error-Injection Checker Self-Test PASS | `R06` (LVT timing models), `R07` (SDF GLS) |
+| Synthesis, STA, LEC, Power, DFT | DC `2.1 ns` PASS, 5-corner PT Setup `0` viols (`2,085/2,085` ICG Met), Formality `95/96` + Top `SUCCEEDED`, PrimePower `-68.3%`/`-86.0%`, Module DFT `99.19%` ATPG | `R01` (Matrix LEC `432U`), `R03` (Pre-CTS Hold), `R04` (Reset Removal), `R05` (Full-NPU DFT), `R08` (APR/CTS) |
 
 Numbers and evidence locations are in the product baseline. A hit functional
 group or an opcode with a predictor is not coverage closure.

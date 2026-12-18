@@ -1,7 +1,7 @@
 # NMAForge AXI4 Near-Memory Tensor Accelerator Specification
 
-**RTL release:** A10　**Software ABI:** v7.4　**Version register:** `0x1000_000a`
-**Canonical top:** `rtl/top/ai_accel_top.v`　**Scope date:** 2026-10-23
+**RTL release:** A10 (V1.10 baseline `7bad77d1` / `asic_product`)　**Software ABI:** v7.4　**Version register:** `0x1000_000a`
+**Canonical top:** `rtl/top/ai_accel_top.v`　**Scope date:** 2026-12-18
 
 This file is the English compatibility entry point for the current A10
 specification. The complete, detailed specification is maintained in

@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "default_profile": "asic_product",
+  "profiles": {
+    "asic_product": "config/profiles/asic_product.json",
+    "feature_full": "config/profiles/feature_full.json"
+  }
+}
