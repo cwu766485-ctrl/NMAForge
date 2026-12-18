@@ -6,7 +6,7 @@ repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 gls_root="$repo/asic/gls"
 mode="func"
 run_name="r17_top_2p5ns_lec_friendly_cg"
-rtl_commit="7bad77d101bf7df361c6ca6e7816c87b56a0c4c2"
+rtl_commit="HEAD"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

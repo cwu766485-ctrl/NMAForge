@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 EXPECTED_RTL_SHA256 = "dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c"
+EXPECTED_RTL_TREE_SHA1 = "ceb4d25f728e9c168849fed0155fc783458cc5a6"
 
 EXPECTED_FILELISTS = [
     ("dv/spyglass/a8_rtl.f", r"^\.\./\.\./(rtl/\S+)$"),
@@ -189,10 +190,48 @@ def check_leaks(repo: Path) -> list[str]:
     return errors
 
 
+def check_rtl_unification_metadata(repo: Path) -> list[str]:
+    errors: list[str] = []
+    tree_res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD:rtl"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tree_sha = tree_res.stdout.strip()
+    if tree_sha != EXPECTED_RTL_TREE_SHA1:
+        errors.append(f"HEAD:rtl tree SHA1 mismatch: {tree_sha} != {EXPECTED_RTL_TREE_SHA1}")
+
+    gls_manifest = json.loads((repo / "asic/gls/config/release_manifest.yaml").read_text(encoding="utf-8"))
+    if gls_manifest.get("rtl_sha256") != EXPECTED_RTL_SHA256:
+        errors.append("asic/gls/config/release_manifest.yaml rtl_sha256 mismatch")
+    if gls_manifest.get("branch_head_rtl_sha256") != EXPECTED_RTL_SHA256:
+        errors.append("asic/gls/config/release_manifest.yaml branch_head_rtl_sha256 mismatch")
+    if gls_manifest.get("rtl_hash_unified") is not True:
+        errors.append("asic/gls/config/release_manifest.yaml rtl_hash_unified is not True")
+
+    compile_sh = (repo / "asic/gls/scripts/compile.sh").read_text(encoding="utf-8")
+    if 'rtl_commit="HEAD"' not in compile_sh:
+        errors.append('asic/gls/scripts/compile.sh does not default rtl_commit="HEAD"')
+
+    rel_m = (repo / "docs/release/FINAL_RELEASE_MANIFEST.yaml").read_text(encoding="utf-8")
+    asic_m = (repo / "asic/final_release/V1.10_FINAL_RELEASE_MANIFEST.yaml").read_text(encoding="utf-8")
+    if rel_m != asic_m:
+        errors.append("docs/release/FINAL_RELEASE_MANIFEST.yaml != asic/final_release/V1.10_FINAL_RELEASE_MANIFEST.yaml")
+    m_obj = json.loads(rel_m)
+    if m_obj.get("rtl_sha256_unified") != EXPECTED_RTL_SHA256 or m_obj.get("rtl_sha256_branch_head") != EXPECTED_RTL_SHA256:
+        errors.append("FINAL_RELEASE_MANIFEST.yaml unified/branch_head RTL SHA256 mismatch")
+
+    if not errors:
+        print(f"[PASS] RTL unification metadata & HEAD:rtl tree ({tree_sha}) verified")
+    return errors
+
+
 def main() -> int:
     repo = Path(__file__).resolve().parents[1]
     all_errors: list[str] = []
     all_errors.extend(check_rtl_sha256(repo))
+    all_errors.extend(check_rtl_unification_metadata(repo))
     all_errors.extend(check_config_profile(repo))
     all_errors.extend(check_filelists(repo))
     all_errors.extend(check_deliverables(repo))

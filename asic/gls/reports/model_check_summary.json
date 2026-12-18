@@ -1,5 +1,5 @@
 {
-  "release_id": "nmaforge_v1.9_asic_gls_final_release",
+  "release_id": "nmaforge_v1.10_final_release",
   "baseline_run": "r17_top_2p5ns_lec_friendly_cg",
   "netlist_sha256": "b7dc91be72f06c921cc893a17e1f0b7cbfd116731fd2aa7ff4ab5d0cc40b8824",
   "netlist_sha256_match": true,

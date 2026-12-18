@@ -1,7 +1,7 @@
 # NMAForge V1.10 — Unified 8-Domain Verification Summary
 
-**Release**: **NMAForge V1.10 — ASIC Front-End Final Release** (`nmaforge-v1.10-frontend-final`)  
-**Unified RTL Baseline**: `7bad77d101bf7df361c6ca6e7816c87b56a0c4c2` (SHA256 `dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c`)  
+**Release**: **NMAForge V1.10 — ASIC Front-End Final Release** (`nmaforge-v1.10-frontend-final`)
+**Unified RTL Baseline**: `7bad77d101bf7df361c6ca6e7816c87b56a0c4c2` (SHA256 `dc492e3c00f649871e30808ae96f8650fc93ea3ba836272ac02af421936d413c`)
 **Profile**: `asic_product` (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`, `DMA_MAX_BURST_BEATS=32`, `SPAD_WORDS_PER_BANK=32768`, `400 MHz / 2.5 ns`, `28 nm MVT`)
 
 > **Provenance Guarantee**: In V1.10, the 5-file RTL delta that existed in V1.9 HEAD was reconciled directly to `7bad77d1`, so the repository HEAD RTL, the frozen `r17_top_2p5ns_lec_friendly_cg` netlist, and the RTL-vs-GLS differential reference all share the exact same SHA256 (`dc492e3c...`). Full-NPU vs Module-level results remain strictly separated below.

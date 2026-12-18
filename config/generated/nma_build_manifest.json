@@ -2,7 +2,7 @@
   "profile": "asic_product",
   "source_profile": "config/profiles/asic_product.json",
   "profile_sha256": "6825bf3b0fc880904261f62cf4b5662a9bd4c4807b4eb23a0bad7cc2b4beab71",
-  "git_commit": "38622ac48235c1e298063a4f02cab48dca3dd07d",
+  "git_commit": "ab5ed4b9847811261fc6f28b71b69cf32cd91056",
   "git_dirty": true,
   "parameters": {
     "ENABLE_CNM": 0,
