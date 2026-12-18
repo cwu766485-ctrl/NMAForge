@@ -111,6 +111,23 @@ static void mock_run_dma(nma_mock_ctx_t *c, uint64_t ext_addr, uint32_t spad_add
                 wr_le32(&c->spad[s_row + w * 4u], rd_le32(&c->ddr[e_row + w * 4u]));
         }
     }
+    {
+        uint32_t bytes = rows * (uint32_t)row_words * 4u;
+        uint32_t dma_cyc = (bytes + 15u) / 16u + 4u;
+        if (is_store) {
+            mock_reg_set(c, NMA_REG_PERF_DMA_WRITE_BYTES,
+                         mock_reg_get(c, NMA_REG_PERF_DMA_WRITE_BYTES) + bytes);
+            mock_reg_set(c, NMA_REG_PERF_DMA_AW_COUNT,
+                         mock_reg_get(c, NMA_REG_PERF_DMA_AW_COUNT) + rows);
+        } else {
+            mock_reg_set(c, NMA_REG_PERF_DMA_READ_BYTES,
+                         mock_reg_get(c, NMA_REG_PERF_DMA_READ_BYTES) + bytes);
+            mock_reg_set(c, NMA_REG_PERF_DMA_AR_COUNT,
+                         mock_reg_get(c, NMA_REG_PERF_DMA_AR_COUNT) + rows);
+        }
+        mock_reg_set(c, NMA_REG_PERF_DMA, mock_reg_get(c, NMA_REG_PERF_DMA) + dma_cyc);
+        mock_reg_set(c, NMA_REG_PERF_TOTAL, mock_reg_get(c, NMA_REG_PERF_TOTAL) + dma_cyc);
+    }
 }
 
 static void mock_exec_desc(nma_mock_ctx_t *c, const uint32_t d[16])
@@ -233,13 +250,94 @@ static void mock_exec_desc(nma_mock_ctx_t *c, const uint32_t d[16])
                            (flags & NMA_DESC_F_GEMM_ACC) != 0u, c_old);
         for (r = 0u; r < (uint32_t)m * (uint32_t)n; ++r)
             wr_le32(&c->spad[dst + r * 4u], (uint32_t)c_out[r]);
+        {
+            uint32_t mac_cyc = (((uint32_t)m + 3u) / 4u) * (((uint32_t)n + 3u) / 4u) *
+                               (uint32_t)k_or_len;
+            uint32_t tot_cyc = mac_cyc + 8u;
+            mock_reg_set(c, NMA_REG_PERF_MATRIX_MAC_CYCLES,
+                         mock_reg_get(c, NMA_REG_PERF_MATRIX_MAC_CYCLES) + mac_cyc);
+            mock_reg_set(c, NMA_REG_PERF_MATRIX_CYCLES,
+                         mock_reg_get(c, NMA_REG_PERF_MATRIX_CYCLES) + tot_cyc);
+            mock_reg_set(c, NMA_REG_PERF_COMPUTE,
+                         mock_reg_get(c, NMA_REG_PERF_COMPUTE) + tot_cyc);
+            mock_reg_set(c, NMA_REG_PERF_TOTAL,
+                         mock_reg_get(c, NMA_REG_PERF_TOTAL) + tot_cyc);
+            mock_reg_set(c, NMA_REG_CYCLES, tot_cyc);
+        }
         mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u,
                       (uint32_t)c_out[(uint32_t)m * (uint32_t)n - 1u],
                       (uint32_t)m * (uint32_t)n);
         return;
     }
 
+    if (op == NMA_OP_SOFTMAX_Q15 || op == NMA_OP_CAUSAL_SOFTMAX_Q15 ||
+        op == NMA_OP_RMSNORM_Q15 || op == NMA_OP_LAYERNORM_Q15 ||
+        op == NMA_OP_RESIDUAL_I32 || op == NMA_OP_GELU_Q8_8 ||
+        op == NMA_OP_SILU_Q8_8 || op == NMA_OP_REQUANT_I8) {
+        int32_t s0[1024], s1[1024], sb[1024], sd[1024];
+        uint32_t i, len = k_or_len;
+        if (len > 1024u) len = 1024u;
+        for (i = 0u; i < len; ++i) {
+            s0[i] = (int32_t)rd_le32(&c->spad[src0 + i * 4u]);
+            if (src1 != 0u) s1[i] = (int32_t)rd_le32(&c->spad[src1 + i * 4u]);
+            if (bias_base != 0u) sb[i] = (int32_t)rd_le32(&c->spad[bias_base + i * 4u]);
+        }
+        if (op == NMA_OP_SOFTMAX_Q15) {
+            nma_golden_softmax_q15(s0, sd, len);
+        } else if (op == NMA_OP_CAUSAL_SOFTMAX_Q15) {
+            nma_golden_causal_softmax_q15(s0, sd, len, d[8]);
+        } else if (op == NMA_OP_RMSNORM_Q15) {
+            nma_golden_rmsnorm_q15(s0, s1, sd, len, (int32_t)d[8]);
+        } else if (op == NMA_OP_LAYERNORM_Q15) {
+            nma_golden_layernorm_q15(s0, s1, bias_base ? sb : NULL, sd, len, (int32_t)d[8]);
+        } else if (op == NMA_OP_RESIDUAL_I32) {
+            nma_golden_residual_i32(s0, s1, sd, len, shift);
+        } else if (op == NMA_OP_GELU_Q8_8) {
+            nma_golden_gelu_q8_8(s0, sd, len);
+        } else if (op == NMA_OP_SILU_Q8_8) {
+            nma_golden_silu_q8_8(s0, sd, len);
+        } else {
+            int8_t req[1024];
+            nma_golden_requant_i8(s0, req, len, shift, (flags & NMA_DESC_F_SFU_LUT_OR_RND) != 0u);
+            if (flags & NMA_DESC_F_PACK_I8) {
+                for (i = 0u; i < len / 4u; ++i) {
+                    uint32_t pw = ((uint32_t)(uint8_t)req[i * 4u + 0u]) |
+                                  ((uint32_t)(uint8_t)req[i * 4u + 1u] << 8) |
+                                  ((uint32_t)(uint8_t)req[i * 4u + 2u] << 16) |
+                                  ((uint32_t)(uint8_t)req[i * 4u + 3u] << 24);
+                    wr_le32(&c->spad[dst + i * 4u], pw);
+                }
+                mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u, (uint32_t)req[len - 1u], len);
+                return;
+            }
+            for (i = 0u; i < len; ++i) sd[i] = (int32_t)req[i];
+        }
+        for (i = 0u; i < len; ++i)
+            wr_le32(&c->spad[dst + i * 4u], (uint32_t)sd[i]);
+        mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u, (uint32_t)sd[len - 1u], len);
+        return;
+    }
+
+    if (op == NMA_OP_KV_WRITE || op == NMA_OP_KV_READ) {
+        uint32_t aux0 = d[8];
+        uint32_t head = (aux0 >> 16) & 0xffffu;
+        uint32_t tok  = aux0 & 0xffffu;
+        uint32_t off  = head * d[11] + tok * d[10];
+        uint32_t i;
+        for (i = 0u; i < k_or_len; ++i) {
+            if (op == NMA_OP_KV_WRITE)
+                wr_le32(&c->spad[dst + off + i * 4u], rd_le32(&c->spad[src0 + i * 4u]));
+            else
+                wr_le32(&c->spad[dst + i * 4u], rd_le32(&c->spad[src0 + off + i * 4u]));
+        }
+        mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u, 0u, k_or_len);
+        return;
+    }
+
     /* Default fallback for other opcodes in mock: mark done cleanly */
+    mock_reg_set(c, NMA_REG_PERF_COMPUTE, mock_reg_get(c, NMA_REG_PERF_COMPUTE) + 8u);
+    mock_reg_set(c, NMA_REG_PERF_TOTAL, mock_reg_get(c, NMA_REG_PERF_TOTAL) + 8u);
+    mock_reg_set(c, NMA_REG_CYCLES, 8u);
     mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u, 0u, k_or_len);
 }
 
@@ -380,6 +478,15 @@ static int mock_write32_checked(void *vctx, uint32_t offset, uint32_t val)
         return 0;
     case NMA_REG_DOORBELL:
         mock_run_queue(c);
+        return 0;
+    case NMA_REG_PERF_CTRL:
+        if (val & 1u) {
+            uint32_t p;
+            for (p = NMA_REG_PERF_TOTAL; p <= NMA_REG_PERF_STALL; p += 4u)
+                mock_reg_set(c, p, 0u);
+            for (p = NMA_REG_PERF_MATRIX_CYCLES; p <= NMA_REG_PERF_DMA_R_STALL; p += 4u)
+                mock_reg_set(c, p, 0u);
+        }
         return 0;
     case NMA_REG_DMA_CTRL:
         mock_reg_set(c, NMA_REG_DMA_CTRL, val & NMA_DMA_CTRL_STORE);

@@ -47,6 +47,10 @@ def compile_sim(out_dir: Path, cov: bool) -> Path:
         str(SW_ROOT / "operators" / "nma_ops_sfu.c"),
         str(SW_ROOT / "operators" / "nma_ops_kv.c"),
         str(SW_ROOT / "operators" / "nma_ops_transformer.c"),
+        str(SW_ROOT / "models" / "nma_model_tiny_gpt2.c"),
+        str(SW_ROOT / "models" / "nma_model_tiny_vit.c"),
+        str(SW_ROOT / "benchmark" / "nma_cpu_baseline.c"),
+        str(SW_ROOT / "benchmark" / "nma_benchmark.c"),
         str(DPI_DIR / "nma_sw_dpi_bridge.c"),
         str(TESTS_C / "sw_val_gate1_csr.c"),
         str(TESTS_C / "sw_val_gate2_dma_spad.c"),
@@ -56,6 +60,7 @@ def compile_sim(out_dir: Path, cov: bool) -> Path:
         str(TESTS_C / "sw_val_gate6_rand_multi.c"),
         str(TESTS_C / "sw_val_gate7_rand_lifecycle.c"),
         str(TESTS_C / "sw_val_phase4_ops.c"),
+        str(TESTS_C / "sw_val_phase6_models.c"),
     ]
     cflags = (
         f"-std=c11 -O2 -Wall -Wextra "

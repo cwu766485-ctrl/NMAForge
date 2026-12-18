@@ -119,12 +119,12 @@ proc run_validation {} {
     targets -set -nocase -filter {name =~ "PSU"}
     configparams force-mem-access 1
 
-    expect32 [expr {$base + 0x044}] 0x10000002 "version"
+    expect32 [expr {$base + 0x044}] 0x1000000a "version"
     expect32 [expr {$base + 0x164}] $SPAD_BYTES "scratchpad capacity"
 
     write32 $spad 0xa5a55a5a
     expect32 $spad 0xa5a55a5a "scratchpad low word"
-    set spad_last [expr {$spad + 0x0007fffc}]
+    set spad_last [expr {$spad + $SPAD_BYTES - 4}]
     write32 $spad_last 0x5aa5c33c
     expect32 $spad_last 0x5aa5c33c "scratchpad high word"
 

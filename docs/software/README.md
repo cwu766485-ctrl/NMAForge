@@ -14,3 +14,4 @@ For full software usage details, see [sw/README.md](../../sw/README.md).
 ## V1.11 Software & Validation Docs
 - [V1_11_PHASE0_INTERFACE_AUDIT.md](V1_11_PHASE0_INTERFACE_AUDIT.md) — RTL-traced CSR, opcode, descriptor/completion, and address-space audit.
 - [../verification/V1_11_SW_VALIDATION_REPORT.md](../verification/V1_11_SW_VALIDATION_REPORT.md) — Phase 3 (300/300 DPI-C+UVM regression) and Phase 4 (host + real-RTL operator library) verification report.
+- [../verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md](../verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md) — Phase 5–7 ZU15EG FPGA deployment guide, frequency sweep, and pre-board RTL verification summary.

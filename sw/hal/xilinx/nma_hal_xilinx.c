@@ -100,3 +100,18 @@ void nma_hal_xilinx_init(nma_xilinx_ctx_t *ctx, nma_hal_t *hal, uintptr_t base_a
     hal->cache_flush      = xil_cache_flush;
     hal->cache_invalidate = xil_cache_invalidate;
 }
+
+uint64_t nma_hal_xilinx_timer_hz(void)
+{
+#if defined(__aarch64__) && !defined(NMA_XILINX_HOST_STUB) && defined(COUNTS_PER_SECOND)
+    return (uint64_t)COUNTS_PER_SECOND;
+#else
+    return 1000000000ULL;
+#endif
+}
+
+uint64_t nma_hal_xilinx_ticks_to_us(uint64_t ticks)
+{
+    uint64_t hz = nma_hal_xilinx_timer_hz();
+    return (hz != 0ULL) ? ((ticks * 1000000ULL) / hz) : 0ULL;
+}

@@ -95,3 +95,15 @@ All **300/300** runs passed in **50.0s** (`--jobs 8 --cov`) with **0 UVM_WARNING
   - **P1**: `nma_op_conv3x3`, `nma_op_dwconv3x3`, `nma_op_sfu_softmax`, `nma_op_sfu_causal_softmax`, `nma_op_sfu_rmsnorm`, `nma_op_sfu_layernorm`, `nma_op_sfu_residual`, `nma_op_sfu_gelu`, `nma_op_sfu_silu`, `nma_op_sfu_requant`, `nma_op_kv_write`, `nma_op_kv_read`
   - **P2**: `nma_op_attention`, `nma_op_ffn`
   - **Fallback**: Unaligned 5x5x5 GEMM under `NMA_POLICY_HW_OR_CPU_FALLBACK` (`cpu_fallback_ops=1`)
+
+
+## 6. Phase 6 & 7 Real-RTL Verification (`sw_val_phase6_models`)
+
+- Host Mock (`make -C sw test`):
+  - `test_cpu_baseline_equivalence`: 4x4 blocked `nma_cpu_gemm_i8` / `nma_cpu_gemv_i8` bit-exact vs `nma_golden_*`.
+  - Full-scale **Tiny GPT-2** (`L=4, d_model=64, n_heads=4, d_ff=256, seq_len=16, vocab=256`): `max_abs_err=0`, `top1_match=1`, `hw_ops=95.2%`, `hw_macs=100.0%`, `cpu_fallback_ops=0`.
+  - Full-scale **Tiny ViT** (`16x16, patch=4, L=4, d_model=64, n_heads=4, d_ff=256, classes=16`): `max_abs_err=0`, `top1_match=1`, `hw_ops=95.0%`, `hw_macs=100.0%`, `cpu_fallback_ops=0`.
+- Real-RTL DPI-C + UVM (`VCS_HOME=/opt/Synopsys/vcs/V-2023.12-SP1 make -C dv/system/sw_validation/sim sw_val_phase6_models`):
+  - Result: **PASS** (`[SW_VAL_PHASE6_MODELS_PASS] hw_ops=107 tiles=118 fallback=0`, `launches=119`, `completions=119`, `err_cpls=0`, `mismatches=0`, `UVM_WARNING=0`, `UVM_ERROR=0`, `UVM_FATAL=0`).
+  - Verified on real `ai_accel_top` RTL: `GEMM_20x20x20`, `DMA_1024B` (`dma_read_bytes=1024`, `dma_write_bytes=1024`, `285.13 MB/s`), `TinyGPT2_L1_H16_S4` (`max_abs_err=0`, `91.38%` HW ops, `100.00%` HW MACs), `TinyViT_8x8_L1_H16` (`max_abs_err=0`, `89.83%` HW ops, `100.00%` HW MACs).
+  - Parsed `NMA_BENCH_CSV` output cleanly with `sw/tools/parse_fpga_bench.py`.

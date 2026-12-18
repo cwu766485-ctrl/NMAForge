@@ -12,6 +12,8 @@ set APP_FILE "$BUILD_DIR/baremetal/cimforge_bringup.elf"
 set LOG_FILE "$BUILD_DIR/board/baremetal_jtag.log"
 set PSU_INIT "$BUILD_DIR/board/cimforge_board.gen/sources_1/bd/cimforge_system/ip/cimforge_system_ps8_0/psu_init.tcl"
 set NM_TOOL ""
+set RUN_TIMEOUT_S [expr {[info exists ::env(NMAFORGE_RUN_TIMEOUT_S)] ? $::env(NMAFORGE_RUN_TIMEOUT_S) : 300}]
+set RESULT_SYM [expr {[info exists ::env(NMAFORGE_RESULT_SYM)] ? $::env(NMAFORGE_RESULT_SYM) : "cimforge_validation_result"}]
 
 foreach {env_name variable_name} {
     NMAFORGE_BIT BIT_FILE
@@ -54,7 +56,7 @@ proc expect32 {address expected label} {
 }
 
 proc run_baremetal {} {
-    global BIT_FILE XSA_FILE FSBL_FILE APP_FILE PSU_INIT NM_TOOL
+    global BIT_FILE XSA_FILE FSBL_FILE APP_FILE PSU_INIT NM_TOOL RUN_TIMEOUT_S RESULT_SYM SPAD_BYTES
     log_line "CIMForge XCZU15EG FSBL and bare-metal deployment"
     connect -url tcp:127.0.0.1:3121
 
@@ -94,17 +96,16 @@ proc run_baremetal {} {
     dow $APP_FILE
     set exit_bp [bpadd -addr &_exit]
     configparams force-mem-access 0
-    con -block -timeout 60
+    con -block -timeout $RUN_TIMEOUT_S
     bpremove $exit_bp
     # The standalone startup calls __libc_fini_array after main and therefore
     # does not preserve main's return value in r0 at the _exit breakpoint.
     # The application publishes and flushes an explicit DDR result instead.
     configparams force-mem-access 1
     set symbols [exec $NM_TOOL -g $APP_FILE]
-    if {![regexp -line -nocase \
-          {^([0-9a-f]+)\s+\S+\s+cimforge_validation_result$} \
-          $symbols -> result_hex]} {
-        error "Unable to locate cimforge_validation_result in application ELF"
+    set sym_pattern [format {^([0-9a-f]+)\s+\S+\s+%s$} $RESULT_SYM]
+    if {![regexp -line -nocase $sym_pattern $symbols -> result_hex]} {
+        error "Unable to locate $RESULT_SYM in application ELF"
     }
     scan $result_hex %x result_address
     set app_result [read32 $result_address]
@@ -116,7 +117,7 @@ proc run_baremetal {} {
     # Post-run checks use DAP/PSU access; the A53 target's default memory map
     # rejects PL AXI apertures after force-mem-access is disabled for execution.
     targets -set -nocase -filter {name =~ "PSU"}
-    expect32 0xa0000044 0x10000002 "version after ELF"
+    expect32 0xa0000044 0x1000000a "version after ELF"
     expect32 0xa0000164 $SPAD_BYTES "capacity after ELF"
     expect32 0xa000003c 0x00000000 "IRQ cleared by ISR"
     log_line "CIMFORGE_BAREMETAL_PASS"

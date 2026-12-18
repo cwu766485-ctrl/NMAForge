@@ -38,3 +38,8 @@ addresses by design.
 - `golden/`: `nma_golden.c` (independent C11 reference models)
 - Build & run host tests: `make -C sw test`
 - Run DPI-C + UVM Phase 4 RTL verification: `make -C dv/system/sw_validation/sim sw_val_phase4_ops`
+- `models/`: `nma_model_tiny_gpt2.c`, `nma_model_tiny_vit.c` (Phase 6 real AI models + independent bit-exact CPU references)
+- `benchmark/`: `nma_cpu_baseline.c`, `nma_benchmark.c` (Phase 7 11-metric benchmark suite + optimized CPU baseline)
+- `baremetal/nma_v111_fpga_app.c`: unified ZU15EG A53 bare-metal bring-up, models, and benchmark app
+- `tools/parse_fpga_bench.py`: parses `NMA_BENCH_CSV` lines from UART/simulation logs into Markdown
+- Run Phase 6 & 7 RTL verification: `make -C dv/system/sw_validation/sim sw_val_phase6_models`

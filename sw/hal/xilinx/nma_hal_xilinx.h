@@ -14,6 +14,8 @@ typedef struct {
 } nma_xilinx_ctx_t;
 
 void nma_hal_xilinx_init(nma_xilinx_ctx_t *ctx, nma_hal_t *hal, uintptr_t base_addr);
+uint64_t nma_hal_xilinx_timer_hz(void);
+uint64_t nma_hal_xilinx_ticks_to_us(uint64_t ticks);
 
 #ifdef __cplusplus
 }

@@ -13,6 +13,7 @@ extern int sw_val_run_gate5(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_gate6(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_gate7(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_phase4_ops(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
+extern int sw_val_run_phase6_models(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 
 static int run_smoke(nma_dev_t *dev)
 {
@@ -127,6 +128,8 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
         status = sw_val_run_gate7(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase4_ops") == 0) {
         status = sw_val_run_phase4_ops(&dev, seed, case_id);
+    } else if (strcmp(test_name, "phase6_models") == 0) {
+        status = sw_val_run_phase6_models(&dev, seed, case_id);
     } else {
         fprintf(stderr, "FAIL: unknown SW_TEST=%s\n", test_name);
         status = 98;

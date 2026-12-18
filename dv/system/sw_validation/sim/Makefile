@@ -27,6 +27,10 @@ SW_C_SRCS := \
 	$(SW_ROOT)/operators/nma_ops_sfu.c \
 	$(SW_ROOT)/operators/nma_ops_kv.c \
 	$(SW_ROOT)/operators/nma_ops_transformer.c \
+	$(SW_ROOT)/models/nma_model_tiny_gpt2.c \
+	$(SW_ROOT)/models/nma_model_tiny_vit.c \
+	$(SW_ROOT)/benchmark/nma_cpu_baseline.c \
+	$(SW_ROOT)/benchmark/nma_benchmark.c \
 	$(SW_DPI)/nma_sw_dpi_bridge.c \
 	$(SW_TEST_C)/sw_val_gate1_csr.c \
 	$(SW_TEST_C)/sw_val_gate2_dma_spad.c \
@@ -35,7 +39,8 @@ SW_C_SRCS := \
 	$(SW_TEST_C)/sw_val_gate5_rand_ops.c \
 	$(SW_TEST_C)/sw_val_gate6_rand_multi.c \
 	$(SW_TEST_C)/sw_val_gate7_rand_lifecycle.c \
-	$(SW_TEST_C)/sw_val_phase4_ops.c
+	$(SW_TEST_C)/sw_val_phase4_ops.c \
+	$(SW_TEST_C)/sw_val_phase6_models.c
 
 SW_CFLAGS := -std=c11 -O2 -Wall -Wextra -I$(SW_ROOT)/include -I$(SW_ROOT)/hal/dpi -I$(SW_TEST_C)
 
@@ -64,6 +69,9 @@ sw_val_cnm_disabled:
 
 sw_val_phase4_ops:
 	$(MAKE) sw_val_run SW_TEST=phase4_ops SW_CASE=0
+
+sw_val_phase6_models:
+	$(MAKE) sw_val_run SW_TEST=phase6_models SW_CASE=0
 
 clean:
 	rm -rf csrc simv_sw_val* *.log ucli.key *.vpd vc_hdrs.h DVE* novas* *.daidir *.vdb *.key

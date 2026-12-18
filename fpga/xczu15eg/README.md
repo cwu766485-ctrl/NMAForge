@@ -112,3 +112,8 @@ recovery steps.
 - Do not use a PL-only asynchronous reset during a live PS AXI transaction.
   The board flow distributes the PS reset through `proc_sys_reset` to the
   accelerator and its AXI interconnects.
+
+
+## V1.11 Turnkey Deployment (200 MHz + Models + Benchmark)
+
+See [../../docs/verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md](../../docs/verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md) for the complete Phase 5–7 playbook, frequency sweep (`run_freq_sweep.{ps1,sh}`), and unified A53 bare-metal build/run (`build_v111_baremetal.{ps1,sh}`, `run_v111_baremetal.{ps1,sh}`).

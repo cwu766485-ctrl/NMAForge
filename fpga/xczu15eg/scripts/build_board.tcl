@@ -11,6 +11,12 @@ set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
 set PART_NAME "xczu15eg-ffvb1156-2-i"
 set BUILD_DIR "$FPGA_DIR/build/board"
 set REPORT_DIR "$BUILD_DIR/reports"
+set PL_FREQ_MHZ [expr {[info exists ::env(NMAFORGE_PL_FREQ_MHZ)] ? $::env(NMAFORGE_PL_FREQ_MHZ) : 200}]
+if {$PL_FREQ_MHZ ni {100 150 200 250}} {
+    error "NMAFORGE_PL_FREQ_MHZ must be one of 100, 150, 200, 250 (got: $PL_FREQ_MHZ)"
+}
+set ENABLE_ILA [expr {[info exists ::env(NMAFORGE_ENABLE_ILA)] ? ($::env(NMAFORGE_ENABLE_ILA) ne "0") : 1}]
+set ALLOW_NEG_SLACK [expr {[info exists ::env(NMAFORGE_ALLOW_NEGATIVE_SLACK)] ? ($::env(NMAFORGE_ALLOW_NEGATIVE_SLACK) ne "0") : 0}]
 set VENDOR_XPR ""
 if {[info exists ::env(NMAFORGE_VENDOR_XPR)]} {
     set VENDOR_XPR [file normalize $::env(NMAFORGE_VENDOR_XPR)]
@@ -58,18 +64,18 @@ file mkdir $BUILD_DIR
 file mkdir $REPORT_DIR
 create_project -force cimforge_board $BUILD_DIR -part $PART_NAME
 set_property target_language Verilog [current_project]
-source "$FPGA_DIR/filelists/ai_accel_rtl.tcl"
+source "$FPGA_DIR/ai_accel_rtl.tcl"
 add_files -norecurse $AI_ACCEL_RTL_FILES
 update_compile_order -fileset sources_1
 
 create_bd_design cimforge_system
 set ps [create_bd_cell -type ip -vlnv xilinx.com:ip:zynq_ultra_ps_e:* ps8]
 set_property -dict $ps_config $ps
-# PL0 is the single 100 MHz clock domain. GP0 is M_AXI_HPM0_FPD; GP2 is
-# S_AXI_HP0_FPD on ZynqMP. IRQ0 feeds pl_ps_irq0.
+# PL0 is the single configurable clock domain (default 200 MHz). GP0 is
+# M_AXI_HPM0_FPD; GP2 is S_AXI_HP0_FPD on ZynqMP. IRQ0 feeds pl_ps_irq0.
 set_property -dict [list \
     CONFIG.PSU__FPGA_PL0_ENABLE {1} \
-    CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ {100} \
+    CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ $PL_FREQ_MHZ \
     CONFIG.PSU__USE__M_AXI_GP0 {1} \
     CONFIG.PSU__USE__S_AXI_GP2 {1} \
     CONFIG.PSU__USE__IRQ0 {1}] $ps
@@ -85,11 +91,13 @@ set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1}] $ctrl_ic
 set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1} CONFIG.NUM_CLKS {1}] $data_smc
 set irq_concat [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:* irq_concat]
 set_property CONFIG.NUM_PORTS {1} $irq_concat
-set ila [create_bd_cell -type ip -vlnv xilinx.com:ip:ila:* ila_accel]
-set_property -dict [list CONFIG.C_NUM_OF_PROBES {9} CONFIG.C_DATA_DEPTH {4096} \
-    CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_ADV_TRIGGER {true}] $ila
-set ctrl_ila [create_bd_cell -type ip -vlnv xilinx.com:ip:system_ila:* system_ila_ctrl]
-set_property -dict [list CONFIG.C_NUM_MONITOR_SLOTS {2} CONFIG.C_DATA_DEPTH {4096}] $ctrl_ila
+if {$ENABLE_ILA} {
+    set ila [create_bd_cell -type ip -vlnv xilinx.com:ip:ila:* ila_accel]
+    set_property -dict [list CONFIG.C_NUM_OF_PROBES {9} CONFIG.C_DATA_DEPTH {4096} \
+        CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_ADV_TRIGGER {true}] $ila
+    set ctrl_ila [create_bd_cell -type ip -vlnv xilinx.com:ip:system_ila:* system_ila_ctrl]
+    set_property -dict [list CONFIG.C_NUM_MONITOR_SLOTS {2} CONFIG.C_DATA_DEPTH {4096}] $ctrl_ila
+}
 
 # ai_accel_top carries explicit X_INTERFACE metadata, so Vivado exposes S_AXI
 # and M_AXI as module-reference interfaces.
@@ -99,13 +107,15 @@ set_property CONFIG.SPAD_WORDS_PER_BANK $SPAD_WORDS_PER_BANK $accel
 connect_bd_intf_net [get_bd_intf_pins ps8/M_AXI_HPM0_FPD] [get_bd_intf_pins ctrl_ic/S00_AXI]
 connect_bd_intf_net -intf_net ctrl_axi_lite \
     [get_bd_intf_pins ctrl_ic/M00_AXI] [get_bd_intf_pins accel_0/S_AXI]
-connect_bd_intf_net -intf_net ctrl_axi_lite \
-    [get_bd_intf_pins accel_0/S_AXI] [get_bd_intf_pins system_ila_ctrl/SLOT_0_AXI]
 connect_bd_intf_net -intf_net data_axi \
     [get_bd_intf_pins accel_0/M_AXI] [get_bd_intf_pins data_smc/S00_AXI]
-connect_bd_intf_net -intf_net data_axi \
-    [get_bd_intf_pins accel_0/M_AXI] [get_bd_intf_pins system_ila_ctrl/SLOT_1_AXI]
 connect_bd_intf_net [get_bd_intf_pins data_smc/M00_AXI] [get_bd_intf_pins ps8/S_AXI_HP0_FPD]
+if {$ENABLE_ILA} {
+    connect_bd_intf_net -intf_net ctrl_axi_lite \
+        [get_bd_intf_pins accel_0/S_AXI] [get_bd_intf_pins system_ila_ctrl/SLOT_0_AXI]
+    connect_bd_intf_net -intf_net data_axi \
+        [get_bd_intf_pins accel_0/M_AXI] [get_bd_intf_pins system_ila_ctrl/SLOT_1_AXI]
+}
 
 connect_bd_net [get_bd_pins ps8/pl_clk0] \
     [get_bd_pins ps8/maxihpm0_fpd_aclk] \
@@ -115,36 +125,32 @@ connect_bd_net [get_bd_pins ps8/pl_clk0] \
     [get_bd_pins ctrl_ic/S00_ACLK] \
     [get_bd_pins ctrl_ic/M00_ACLK] \
     [get_bd_pins data_smc/aclk] \
-    [get_bd_pins accel_0/aclk] \
-    [get_bd_pins system_ila_ctrl/clk]
+    [get_bd_pins accel_0/aclk]
 connect_bd_net [get_bd_pins ps8/pl_resetn0] [get_bd_pins rst_pl/ext_reset_in]
 connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] \
     [get_bd_pins ctrl_ic/ARESETN] \
     [get_bd_pins ctrl_ic/S00_ARESETN] \
     [get_bd_pins ctrl_ic/M00_ARESETN] \
     [get_bd_pins data_smc/aresetn] \
-    [get_bd_pins accel_0/aresetn] \
-    [get_bd_pins system_ila_ctrl/resetn]
+    [get_bd_pins accel_0/aresetn]
 connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins irq_concat/In0]
 connect_bd_net [get_bd_pins irq_concat/dout] [get_bd_pins ps8/pl_ps_irq0]
-# Native ILA probes must not attach to any member of a module-reference AXI
-# interface.  Even an accelerator-driven output such as S_AXI/BVALID is
-# detached from the interface net when it is also connected as a scalar pin.
-# Complete AXI response-side monitoring is therefore owned by System ILA.
-# Internal scheduler state remains visible through register/perf readback.
-connect_bd_net [get_bd_pins ps8/pl_clk0] [get_bd_pins ila_accel/clk]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe0]
-# Keep the native ILA strictly on non-interface health/status signals.  The
-# duplicated IRQ probes preserve its configured widths without touching AXI;
-# both complete AXI interfaces are monitored by the two System ILA slots.
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe1]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe2]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe3]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe4]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe5]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe6]
-connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe7]
-connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins ila_accel/probe8]
+if {$ENABLE_ILA} {
+    connect_bd_net [get_bd_pins ps8/pl_clk0] [get_bd_pins system_ila_ctrl/clk]
+    connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins system_ila_ctrl/resetn]
+    # Native ILA probes must not attach to any member of a module-reference AXI
+    # interface.  Complete AXI response-side monitoring is owned by System ILA.
+    connect_bd_net [get_bd_pins ps8/pl_clk0] [get_bd_pins ila_accel/clk]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe0]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe1]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe2]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe3]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe4]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe5]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe6]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe7]
+    connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins ila_accel/probe8]
+}
 
 assign_bd_address
 # Reserve a 1 MiB power-of-two aperture: the register page starts at offset 0,
@@ -192,11 +198,27 @@ file copy -force \
     "$BUILD_DIR/cimforge_board.runs/impl_1/cimforge_system_wrapper.bit" \
     "$BUILD_DIR/cimforge_board.bit"
 write_hw_platform -fixed -include_bit -force "$BUILD_DIR/cimforge_board.xsa"
-write_debug_probes -force "$BUILD_DIR/cimforge_board.ltx"
+if {$ENABLE_ILA} {
+    write_debug_probes -force "$BUILD_DIR/cimforge_board.ltx"
+}
 
 set setup_slack [get_property SLACK [get_timing_paths -delay_type max -max_paths 1]]
 set hold_slack [get_property SLACK [get_timing_paths -delay_type min -max_paths 1]]
-puts "CIMForge board routed timing: setup_slack=$setup_slack hold_slack=$hold_slack"
-if {$setup_slack < 0.0 || $hold_slack < 0.0} {
+set git_commit "unknown"
+catch {set git_commit [string trim [exec git -C $REPO_ROOT rev-parse --short HEAD]]}
+
+set sum_fd [open "$REPORT_DIR/board_summary.txt" w]
+puts $sum_fd "PART=$PART_NAME"
+puts $sum_fd "PL_FREQ_MHZ=$PL_FREQ_MHZ"
+puts $sum_fd "SPAD_WORDS_PER_BANK=$SPAD_WORDS_PER_BANK"
+puts $sum_fd "SPAD_BYTES=$SPAD_BYTES"
+puts $sum_fd "ENABLE_ILA=$ENABLE_ILA"
+puts $sum_fd "SETUP_SLACK_NS=$setup_slack"
+puts $sum_fd "HOLD_SLACK_NS=$hold_slack"
+puts $sum_fd "GIT_COMMIT=$git_commit"
+close $sum_fd
+
+puts "CIMForge board routed timing (${PL_FREQ_MHZ} MHz): setup_slack=$setup_slack hold_slack=$hold_slack"
+if {!$ALLOW_NEG_SLACK && ($setup_slack < 0.0 || $hold_slack < 0.0)} {
     error "CIMForge board timing closure failed"
 }
