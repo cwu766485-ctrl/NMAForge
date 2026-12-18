@@ -26,3 +26,15 @@ README does not claim a clean-clone board deployment flow.
 External AXI, DMA, tile and external command-queue addresses are 64-bit in ABI
 v7.2. Compute tensor and completion addresses remain 32-bit scratchpad-relative
 addresses by design.
+
+
+## V1.11 Portable C Driver, Runtime & Operator Library
+
+- `include/`: `nma_regs.h`, `nma_hal.h`, `nma_driver.h`, `nma_golden.h`, `nma_runtime.h`, `nma_operators.h` (legacy `cimforge_regs.h` preserved)
+- `driver/`: `nma_driver.c` (ABI v7.4 portable driver, SPAD bank-conflict-safe polling)
+- `hal/`: `mock/`, `dpi/`, `xilinx/` (`nma_hal_mock`, `nma_hal_dpi`, `nma_hal_xilinx`)
+- `runtime/`: `nma_layout.c`, `nma_spad_alloc.c`, `nma_runtime.c` (arena allocator, tensor staging, DAG event scheduler)
+- `operators/`: `nma_ops_matrix.c`, `nma_ops_fp.c`, `nma_ops_cnn.c`, `nma_ops_sfu.c`, `nma_ops_kv.c`, `nma_ops_transformer.c` (P0/P1/P2 operators + Attention/FFN + CPU fallback)
+- `golden/`: `nma_golden.c` (independent C11 reference models)
+- Build & run host tests: `make -C sw test`
+- Run DPI-C + UVM Phase 4 RTL verification: `make -C dv/system/sw_validation/sim sw_val_phase4_ops`

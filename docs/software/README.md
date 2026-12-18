@@ -9,3 +9,8 @@ For full software usage details, see [sw/README.md](../../sw/README.md).
   - [sw/tools/cimforge_mapper.py](../../sw/tools/cimforge_mapper.py) — Transformer micro-workload mapper (`86` descriptors, `60` tensors).
 - **Bare-Metal Bring-Up**: [sw/baremetal/cimforge_bringup.c](../../sw/baremetal/cimforge_bringup.c) (FPGA / SoC integration).
 - **Workloads**: [workloads/README.md](../../workloads/README.md) and [sw/workloads/transformer_micro/](../../sw/workloads/transformer_micro/README.md).
+
+
+## V1.11 Software & Validation Docs
+- [V1_11_PHASE0_INTERFACE_AUDIT.md](V1_11_PHASE0_INTERFACE_AUDIT.md) — RTL-traced CSR, opcode, descriptor/completion, and address-space audit.
+- [../verification/V1_11_SW_VALIDATION_REPORT.md](../verification/V1_11_SW_VALIDATION_REPORT.md) — Phase 3 (300/300 DPI-C+UVM regression) and Phase 4 (host + real-RTL operator library) verification report.

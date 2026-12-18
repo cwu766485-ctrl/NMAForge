@@ -1,0 +1,69 @@
+# Software-driven DPI-C + UVM validation Makefile
+# Run from dv/system/sw_validation/sim
+
+VCS_HOME := /opt/Synopsys/vcs/V-2023.12-SP1
+SPAD_KIB ?= 512
+ENABLE_CNM ?= 1
+SW_TEST ?= smoke
+SW_SEED ?= 20261218
+SW_CASE ?= 0
+RUN_LOG ?= sw_val_$(SW_TEST)_case$(SW_CASE).log
+
+SPAD_WORDS_PER_BANK := $(shell expr $(SPAD_KIB) \* 64)
+
+SW_ROOT := $(abspath ../../../../sw)
+SW_TEST_C := $(abspath ../tests/c)
+SW_DPI := $(abspath ../dpi)
+SW_C_SRCS := \
+	$(SW_ROOT)/driver/nma_driver.c \
+	$(SW_ROOT)/golden/nma_golden.c \
+	$(SW_ROOT)/hal/dpi/nma_hal_dpi.c \
+	$(SW_ROOT)/runtime/nma_layout.c \
+	$(SW_ROOT)/runtime/nma_spad_alloc.c \
+	$(SW_ROOT)/runtime/nma_runtime.c \
+	$(SW_ROOT)/operators/nma_ops_matrix.c \
+	$(SW_ROOT)/operators/nma_ops_fp.c \
+	$(SW_ROOT)/operators/nma_ops_cnn.c \
+	$(SW_ROOT)/operators/nma_ops_sfu.c \
+	$(SW_ROOT)/operators/nma_ops_kv.c \
+	$(SW_ROOT)/operators/nma_ops_transformer.c \
+	$(SW_DPI)/nma_sw_dpi_bridge.c \
+	$(SW_TEST_C)/sw_val_gate1_csr.c \
+	$(SW_TEST_C)/sw_val_gate2_dma_spad.c \
+	$(SW_TEST_C)/sw_val_gate3_engines.c \
+	$(SW_TEST_C)/sw_val_gate4_faults.c \
+	$(SW_TEST_C)/sw_val_gate5_rand_ops.c \
+	$(SW_TEST_C)/sw_val_gate6_rand_multi.c \
+	$(SW_TEST_C)/sw_val_gate7_rand_lifecycle.c \
+	$(SW_TEST_C)/sw_val_phase4_ops.c
+
+SW_CFLAGS := -std=c11 -O2 -Wall -Wextra -I$(SW_ROOT)/include -I$(SW_ROOT)/hal/dpi -I$(SW_TEST_C)
+
+VCS_SW := $(VCS_HOME)/bin/vcs -full64 -sverilog -ntb_opts uvm-1.2 -debug_access+all -kdb \
+	-timescale=1ns/1ns +define+VCS \
+	+define+AI_SPAD_WORDS_PER_BANK=$(SPAD_WORDS_PER_BANK) \
+	+define+AI_ENABLE_CNM=$(ENABLE_CNM) \
+	-CFLAGS "$(SW_CFLAGS)"
+
+.PHONY: sw_val_compile sw_val_run sw_val_smoke sw_val_cnm_disabled sw_val_phase4_ops clean
+
+sw_val_compile:
+	rm -rf simv_sw_val simv_sw_val.daidir csrc
+	$(VCS_SW) -top tb_ai_accel_uvm -f sw_validation.f $(SW_C_SRCS) -o simv_sw_val -l sw_val_compile.log
+
+sw_val_run: sw_val_compile
+	./simv_sw_val +UVM_TESTNAME=nma_sw_validation_test +SW_TEST=$(SW_TEST) +SW_SEED=$(SW_SEED) +SW_CASE=$(SW_CASE) -l $(RUN_LOG)
+	@grep -q '\*\* Report counts by severity' $(RUN_LOG) || { echo "ERROR: UVM report summary missing"; exit 1; }
+	@! grep -Eq 'UVM_(WARNING|ERROR|FATAL)[[:space:]]*:[[:space:]]*[1-9][0-9]*' $(RUN_LOG) || { echo "ERROR: UVM warning/error/fatal nonzero in $(RUN_LOG)"; exit 1; }
+
+sw_val_smoke:
+	$(MAKE) sw_val_run SW_TEST=smoke SW_CASE=0
+
+sw_val_cnm_disabled:
+	$(MAKE) sw_val_run ENABLE_CNM=0 SW_TEST=cnm_disabled SW_CASE=0
+
+sw_val_phase4_ops:
+	$(MAKE) sw_val_run SW_TEST=phase4_ops SW_CASE=0
+
+clean:
+	rm -rf csrc simv_sw_val* *.log ucli.key *.vpd vc_hdrs.h DVE* novas* *.daidir *.vdb *.key

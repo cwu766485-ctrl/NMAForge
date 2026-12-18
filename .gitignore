@@ -150,3 +150,7 @@ asic/gls/sdf/*.sdf
 asic/gls/work/
 asic/gls/reports/*_private.*
 asic/gls/reports/*.trace
+
+# V1.11 C software build directory
+sw/build/
+verdi_config_file
