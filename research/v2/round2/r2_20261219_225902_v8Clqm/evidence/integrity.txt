@@ -1,0 +1,15 @@
+Original status identical
+Original HEAD identical
+Original branch identical
+Protected refs identical
+Research diff --check passed
+base tracked source differences: [] matrix sha256: f30c2bb20e621157436632c6cd150b5d4b412f5315b2ae79c18139b276810a13
+exact tracked source differences: ['sw/operators/nma_ops_matrix.c'] matrix sha256: 5bbdbd7785e0609ff7ea59ae7cf300d4642b1ffeb97598805706c98944b09af2
+k64 tracked source differences: ['sw/operators/nma_ops_matrix.c'] matrix sha256: c63bc73d02e99ceefb5b872e9db15f57beffce2284eb800d0f9378a92cc3eb61
+roll tracked source differences: ['sw/operators/nma_ops_matrix.c'] matrix sha256: 902087578537ea3f03e242439b3492972ab6afc54cc517646d222fd041f2ac3e
+exact RTL identical
+k64 RTL identical
+roll RTL identical
+797b0efa6f57afaf4895e69c1cd990b69d0c669e
+Final research worktree status:
+?? research/

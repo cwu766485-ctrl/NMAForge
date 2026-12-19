@@ -1,0 +1,278 @@
+{
+  "project": "cwu766485-ctrl/NMAForge",
+  "source_branch": "nmaforge_v1.11_fpga_prototyping_software_validation",
+  "source_tip": "ec0936a3db3ec23022a40e3e94881043c01a5060",
+  "research_branch": "research/nmaforge-v2.0-screening",
+  "pin": "797b0efa6f57afaf4895e69c1cd990b69d0c669e",
+  "worktree": "<WORKTREE>",
+  "run_root": "<RUN>",
+  "execution_host": "Rocky Linux 8.10 WSL2 x86_64, local host",
+  "completed_local": "2026-12-19T23:17:49.115378+08:00",
+  "tool": "VCS V-2023.12-SP1_Full64 / UVM 1.2 / GCC 8.5.0 / Python 3.12.13",
+  "license": "available; successful compile and simulation",
+  "config": {
+    "profile": "asic_product",
+    "SPAD_WORDS_PER_BANK": 32768,
+    "banks": 4,
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "long_task": true,
+    "cmdq": 65,
+    "cplq": 65,
+    "batch": 64,
+    "event_on_complete": 1,
+    "policy": "HW_ONLY",
+    "guarded": 1,
+    "threshold": 256,
+    "R_gap": 1,
+    "AR_AW_W_gap": 0,
+    "jitter": 0,
+    "OOO": 0,
+    "seed": 20261218,
+    "jobs": 2,
+    "top": "tb_ai_accel_uvm",
+    "test": "nma_sw_validation_test"
+  },
+  "input_hashes": [
+    "170eda5eef4ba13e504613af76f39d8b6583da4fefef68bd9e4f497a6a70d32b  <LAB>/input/NMAForge_V2.0_Round2.zip",
+    "029def07787fe77e0f038dec3a9b74a8f16ac78b9d33f46c5b7ea719de7d68d5  <RUN>/tools/NMAForge_V2.0_Screening_Kit.zip",
+    "c7ea5c179f731d3707b9354efb87f671c1aa25eb15bb30171b088cf8febae0e2  <RUN>/tools/NMAForge_V2.0_Screening_Kit/rtl_focus.py",
+    "611577c3fb46f9d43fdb5b2d8c93592b8e4d4d23ae82eeed8140811aef2e5ff7  <RUN>/tools/NMAForge_V2.0_Screening_Kit/run_host.py",
+    "a349a2895123fc2ff23e09039cddc3e9753eeaaff7365b9545a45b6af40b5db6  <RUN>/tools/run_arm.sh",
+    "1a866650a94ba926dfe923dec6b04595397763d79fb3b8a80497c571d3912eff  <RUN>/tools/audit_round2.py"
+  ],
+  "arms": {
+    "base": {
+      "run": {
+        "sha": "797b0efa6f57afaf4895e69c1cd990b69d0c669e",
+        "variant": "base",
+        "domain": "RTL_REVIEW_REQUIRED",
+        "cases": [
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "cmd": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "dv/system/sw_validation/scripts/run_sw_regress.py",
+          "--profile",
+          "asic_product",
+          "--long-task",
+          "--jobs",
+          "2",
+          "--out",
+          "<RUN>/base/vcs",
+          "--cases",
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "collector": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "sw/tools/collect_runtime_ablation.py",
+          "--run",
+          "asic_product:<RUN>/base/vcs",
+          "--baseline",
+          "docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv",
+          "--out",
+          "<RUN>/base/tables"
+        ],
+        "matrix_sha256": "f30c2bb20e621157436632c6cd150b5d4b412f5315b2ae79c18139b276810a13"
+      },
+      "exit_status": 0,
+      "compile_started": "Sat Dec 19 22:59:28 2026",
+      "end_times": {
+        "case6": "Sat Dec 19 23:01:43 2026",
+        "case7": "Sat Dec 19 23:01:41 2026",
+        "case8": "Sat Dec 19 23:03:31 2026",
+        "case9": "Sat Dec 19 23:03:30 2026"
+      },
+      "tracked_source_differences": [],
+      "rtl_hash_manifest_sha256": "288604c64bd14faec1386b9d98fe899bd10df9a31c0a234212c6b10e19aaa008",
+      "wrapper_command": "bash <BUNDLE>/run_arm.sh <WT> <RUN> base 2",
+      "compile_warnings": 2,
+      "audit": "4/4 CHECKED"
+    },
+    "exact": {
+      "run": {
+        "sha": "797b0efa6f57afaf4895e69c1cd990b69d0c669e",
+        "variant": "exact",
+        "domain": "RTL_REVIEW_REQUIRED",
+        "cases": [
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "cmd": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "dv/system/sw_validation/scripts/run_sw_regress.py",
+          "--profile",
+          "asic_product",
+          "--long-task",
+          "--jobs",
+          "2",
+          "--out",
+          "<RUN>/exact/vcs",
+          "--cases",
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "collector": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "sw/tools/collect_runtime_ablation.py",
+          "--run",
+          "asic_product:<RUN>/exact/vcs",
+          "--baseline",
+          "docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv",
+          "--out",
+          "<RUN>/exact/tables"
+        ],
+        "matrix_sha256": "5bbdbd7785e0609ff7ea59ae7cf300d4642b1ffeb97598805706c98944b09af2"
+      },
+      "exit_status": 0,
+      "compile_started": "Sat Dec 19 23:03:46 2026",
+      "end_times": {
+        "case6": "Sat Dec 19 23:06:00 2026",
+        "case7": "Sat Dec 19 23:05:57 2026",
+        "case8": "Sat Dec 19 23:07:51 2026",
+        "case9": "Sat Dec 19 23:07:50 2026"
+      },
+      "tracked_source_differences": [
+        "sw/operators/nma_ops_matrix.c"
+      ],
+      "rtl_hash_manifest_sha256": "288604c64bd14faec1386b9d98fe899bd10df9a31c0a234212c6b10e19aaa008",
+      "wrapper_command": "bash <BUNDLE>/run_arm.sh <WT> <RUN> exact 2",
+      "compile_warnings": 2,
+      "audit": "4/4 CHECKED"
+    },
+    "k64": {
+      "run": {
+        "sha": "797b0efa6f57afaf4895e69c1cd990b69d0c669e",
+        "variant": "k64",
+        "domain": "RTL_REVIEW_REQUIRED",
+        "cases": [
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "cmd": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "dv/system/sw_validation/scripts/run_sw_regress.py",
+          "--profile",
+          "asic_product",
+          "--long-task",
+          "--jobs",
+          "2",
+          "--out",
+          "<RUN>/k64/vcs",
+          "--cases",
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "collector": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "sw/tools/collect_runtime_ablation.py",
+          "--run",
+          "asic_product:<RUN>/k64/vcs",
+          "--baseline",
+          "docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv",
+          "--out",
+          "<RUN>/k64/tables"
+        ],
+        "matrix_sha256": "c63bc73d02e99ceefb5b872e9db15f57beffce2284eb800d0f9378a92cc3eb61"
+      },
+      "exit_status": 0,
+      "compile_started": "Sat Dec 19 23:08:21 2026",
+      "end_times": {
+        "case6": "Sat Dec 19 23:10:06 2026",
+        "case7": "Sat Dec 19 23:10:03 2026",
+        "case8": "Sat Dec 19 23:11:46 2026",
+        "case9": "Sat Dec 19 23:11:49 2026"
+      },
+      "tracked_source_differences": [
+        "sw/operators/nma_ops_matrix.c"
+      ],
+      "rtl_hash_manifest_sha256": "288604c64bd14faec1386b9d98fe899bd10df9a31c0a234212c6b10e19aaa008",
+      "wrapper_command": "bash <BUNDLE>/run_arm.sh <WT> <RUN> k64 2",
+      "compile_warnings": 2,
+      "audit": "4/4 CHECKED"
+    },
+    "roll": {
+      "run": {
+        "sha": "797b0efa6f57afaf4895e69c1cd990b69d0c669e",
+        "variant": "roll",
+        "domain": "RTL_REVIEW_REQUIRED",
+        "cases": [
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "cmd": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "dv/system/sw_validation/scripts/run_sw_regress.py",
+          "--profile",
+          "asic_product",
+          "--long-task",
+          "--jobs",
+          "2",
+          "--out",
+          "<RUN>/roll/vcs",
+          "--cases",
+          "phase10:6:20261218",
+          "phase10:7:20261218",
+          "phase10:8:20261218",
+          "phase10:9:20261218"
+        ],
+        "collector": [
+          "<HOME>/.local/venvs/nmaforge-py312/bin/python",
+          "sw/tools/collect_runtime_ablation.py",
+          "--run",
+          "asic_product:<RUN>/roll/vcs",
+          "--baseline",
+          "docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv",
+          "--out",
+          "<RUN>/roll/tables"
+        ],
+        "matrix_sha256": "902087578537ea3f03e242439b3492972ab6afc54cc517646d222fd041f2ac3e"
+      },
+      "exit_status": 0,
+      "compile_started": "Sat Dec 19 23:12:07 2026",
+      "end_times": {
+        "case6": "Sat Dec 19 23:14:14 2026",
+        "case7": "Sat Dec 19 23:14:12 2026",
+        "case8": "Sat Dec 19 23:15:50 2026",
+        "case9": "Sat Dec 19 23:15:50 2026"
+      },
+      "tracked_source_differences": [
+        "sw/operators/nma_ops_matrix.c"
+      ],
+      "rtl_hash_manifest_sha256": "288604c64bd14faec1386b9d98fe899bd10df9a31c0a234212c6b10e19aaa008",
+      "wrapper_command": "bash <BUNDLE>/run_arm.sh <WT> <RUN> roll 2",
+      "compile_warnings": 2,
+      "audit": "4/4 CHECKED"
+    }
+  },
+  "counts": {
+    "pass": 16,
+    "fail": 0,
+    "insufficient": 0,
+    "not_run": 0,
+    "layers": 64
+  },
+  "protected_refs_unchanged": true,
+  "original_worktree_unchanged": true,
+  "commit_push_merge_rebase_cherry_pick_pr": false,
+  "upstream": null,
+  "summary_audit_exit_status": 0,
+  "source_integrity": "all 5,338 tracked files checked in each snapshot; matrix C only differences; RTL exactly identical"
+}

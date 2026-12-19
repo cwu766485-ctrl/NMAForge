@@ -1,0 +1,166 @@
+--- base/sw/operators/nma_ops_matrix.c
++++ roll/sw/operators/nma_ops_matrix.c
+@@ -30,7 +30,7 @@
+ static void pack_a_slot(const int8_t *a, uint32_t k, uint32_t row, uint32_t col,
+                         uint32_t tm, uint32_t tk, uint32_t *slot)
+ {
+-    int8_t sub[TILE_BYTES];
++    int8_t sub[16u * 256u];
+     uint32_t r;
+     for (r = 0; r < tm; ++r) memcpy(sub + r * tk, a + (size_t)(row + r) * k + col, tk);
+     nma_layout_pack_matrix_a(sub, tm, tk, slot);
+@@ -39,7 +39,7 @@
+ static void pack_b_slot(const int8_t *b, uint32_t n, uint32_t row, uint32_t col,
+                         uint32_t tk, uint32_t tn, uint32_t *slot)
+ {
+-    int8_t sub[TILE_BYTES];
++    int8_t sub[16u * 256u];
+     uint32_t r;
+     for (r = 0; r < tk; ++r) memcpy(sub + r * tn, b + (size_t)(row + r) * n + col, tn);
+     nma_layout_pack_matrix_b(sub, tk, tn, slot);
+@@ -59,51 +59,70 @@
+                                   int32_t *c, int8_t *post, uint32_t m, uint32_t n,
+                                   uint32_t k, uint8_t req_shift, int gelu)
+ {
+-    uint32_t mt = (m + 15u) / 16u, nt = (n + 15u) / 16u, kt = (k + 15u) / 16u;
++    /* Host experiment. Merge only complete, evenly divisible K segments. */
++    const unsigned int kcap = 16u, rolling = 1u;
++    uint32_t step = kcap;
++    while (step > 16u && k % step != 0u) step /= 2u;
++    uint32_t slot_bytes = 16u * step;
++    uint32_t mt = (m + 15u) / 16u, nt = (n + 15u) / 16u, kt = (k + step - 1u) / step;
+     uint32_t mark = rt->spad.cursor, ddmark = rt->ddr_cursor;
+     uint32_t sp_a, sp_b, sp_c, sp_q = 0, mi, ni, ki, ti, r;
+     uint32_t a_slots = rt->mode == NMA_RT_M2 ? kt : mt * kt;
+     uint32_t b_slots = rt->mode == NMA_RT_M2 ? kt : nt * kt;
+     uint32_t c_slots = rt->mode == NMA_RT_M2 ? 1u : mt * nt;
++    if (rolling) {
++        uint32_t live = rt->mode == NMA_RT_M4 ? 2u : 1u;
++        if (c_slots > live) c_slots = live;
++    }
+     uint32_t b_resident_slots = rt->mode == NMA_RT_M4 ? 2u * kt : b_slots;
+     uint32_t *ap = NULL, *bp = NULL;
+     nma_status_t st = NMA_ERR_RANGE;
+-    if (mt > 64u || nt > 64u || kt > 64u ||
+-        (uint64_t)a_slots * TILE_BYTES + (uint64_t)b_resident_slots * TILE_BYTES +
+-        (uint64_t)c_slots * (C_TILE_BYTES + (post ? TILE_BYTES : 0u)) > nma_spad_alloc_free_bytes(&rt->spad))
+-        return st;
+-    if (nma_spad_alloc_bytes(&rt->spad, a_slots * TILE_BYTES, 16u, &sp_a) != NMA_OK ||
+-        nma_spad_alloc_bytes(&rt->spad, b_resident_slots * TILE_BYTES, 16u, &sp_b) != NMA_OK ||
++    /* Predict exactly these four allocations, without side effects. */
++    if (mt>64u || nt>64u || kt>64u || rt->spad.fault ||
++        rt->spad.generation != rt->dev->generation) return st;
++    {
++        uint32_t sizes[4]={a_slots*slot_bytes, b_resident_slots*slot_bytes,
++                           c_slots*C_TILE_BYTES, TILE_BYTES};
++        uint32_t objects=post ? 4u : 3u;
++        uint64_t cursor=mark, guard=rt->spad.guards ? 4u : 0u;
++        if (rt->spad.count > NMA_SPAD_MAX_OBJECTS-objects) return st;
++        for(uint32_t obj=0;obj<objects;obj++){
++            cursor=((cursor+guard+15u)&~UINT64_C(15))+sizes[obj]+guard;
++            if(cursor>rt->spad.limit) return st;
++        }
++    }
++    if (nma_spad_alloc_bytes(&rt->spad, a_slots * slot_bytes, 16u, &sp_a) != NMA_OK ||
++        nma_spad_alloc_bytes(&rt->spad, b_resident_slots * slot_bytes, 16u, &sp_b) != NMA_OK ||
+         nma_spad_alloc_bytes(&rt->spad, c_slots * C_TILE_BYTES, 16u, &sp_c) != NMA_OK ||
+         (post && nma_spad_alloc_bytes(&rt->spad, TILE_BYTES, 16u, &sp_q) != NMA_OK))
+         goto done;
+     if (rt->trace_map) {
+-        rt->trace_map(rt, "A_packed", sp_a, a_slots * TILE_BYTES);
++        rt->trace_map(rt, "A_packed", sp_a, a_slots * slot_bytes);
+         rt->trace_map(rt, rt->mode == NMA_RT_M4 ? "B_double_buffer" : "B_packed", sp_b,
+-                      b_resident_slots * TILE_BYTES);
++                      b_resident_slots * slot_bytes);
+         rt->trace_map(rt, "C_accumulator", sp_c, c_slots * C_TILE_BYTES);
+         if (post) rt->trace_map(rt, "requant", sp_q, TILE_BYTES);
+     }
+-    ap = calloc(a_slots * TILE_BYTES / 4u, sizeof(*ap));
+-    bp = calloc(b_slots * TILE_BYTES / 4u, sizeof(*bp));
++    ap = calloc(a_slots * slot_bytes / 4u, sizeof(*ap));
++    bp = calloc(b_slots * slot_bytes / 4u, sizeof(*bp));
+     if (!ap || !bp) goto done;
+
+     if (rt->mode >= NMA_RT_M3) {
+         for (mi = 0; mi < mt; ++mi)
+             for (ki = 0; ki < kt; ++ki)
+-                pack_a_slot(a, k, mi * 16u, ki * 16u,
++                pack_a_slot(a, k, mi * 16u, ki * step,
+                             m - mi * 16u < 16u ? m - mi * 16u : 16u,
+-                            k - ki * 16u < 16u ? k - ki * 16u : 16u,
+-                            ap + (mi * kt + ki) * TILE_BYTES / 4u);
++                            k - ki * step < step ? k - ki * step : step,
++                            ap + (mi * kt + ki) * slot_bytes / 4u);
+         for (ni = 0; ni < nt; ++ni)
+             for (ki = 0; ki < kt; ++ki)
+-                pack_b_slot(b, n, ki * 16u, ni * 16u,
+-                            k - ki * 16u < 16u ? k - ki * 16u : 16u,
++                pack_b_slot(b, n, ki * step, ni * 16u,
++                            k - ki * step < step ? k - ki * step : step,
+                             n - ni * 16u < 16u ? n - ni * 16u : 16u,
+-                            bp + (ni * kt + ki) * TILE_BYTES / 4u);
+-        st = nma_rt_stage_to_spad(rt, ap, sp_a, a_slots * TILE_BYTES);
++                            bp + (ni * kt + ki) * slot_bytes / 4u);
++        st = nma_rt_stage_to_spad(rt, ap, sp_a, a_slots * slot_bytes);
+         if (st == NMA_OK && rt->mode == NMA_RT_M3)
+-            st = nma_rt_stage_to_spad(rt, bp, sp_b, b_slots * TILE_BYTES);
++            st = nma_rt_stage_to_spad(rt, bp, sp_b, b_slots * slot_bytes);
+         if (st != NMA_OK) goto done;
+         rt->stats.resident_reuses += (uint64_t)mt * kt * (nt - 1u);
+         if (rt->mode == NMA_RT_M3) rt->stats.resident_reuses += (uint64_t)nt * kt * (mt - 1u);
+@@ -126,32 +145,32 @@
+             mi = index / nt; ni = index % nt;
+             tm = m - mi * 16u < 16u ? m - mi * 16u : 16u;
+             tn = n - ni * 16u < 16u ? n - ni * 16u : 16u;
+-            aa = sp_a + (rt->mode == NMA_RT_M2 ? 0u : mi * kt * TILE_BYTES);
+-            bb = sp_b + (rt->mode == NMA_RT_M2 ? 0u : ni * kt * TILE_BYTES);
+-            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : index * C_TILE_BYTES);
++            aa = sp_a + (rt->mode == NMA_RT_M2 ? 0u : mi * kt * slot_bytes);
++            bb = sp_b + (rt->mode == NMA_RT_M2 ? 0u : ni * kt * slot_bytes);
++            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : (rolling ? slot : index) * C_TILE_BYTES);
+             if (rt->mode == NMA_RT_M2) {
+                 for (ki = 0; ki < kt; ++ki) {
+-                    uint32_t tk = k - ki * 16u < 16u ? k - ki * 16u : 16u;
+-                    pack_a_slot(a, k, mi * 16u, ki * 16u, tm, tk, ap + ki * TILE_BYTES / 4u);
+-                    pack_b_slot(b, n, ki * 16u, ni * 16u, tk, tn, bp + ki * TILE_BYTES / 4u);
++                    uint32_t tk = k - ki * step < step ? k - ki * step : step;
++                    pack_a_slot(a, k, mi * 16u, ki * step, tm, tk, ap + ki * slot_bytes / 4u);
++                    pack_b_slot(b, n, ki * step, ni * 16u, tk, tn, bp + ki * slot_bytes / 4u);
+                 }
+-                st = nma_rt_stage_to_spad(rt, ap, aa, kt * TILE_BYTES);
+-                if (st == NMA_OK) st = nma_rt_stage_to_spad(rt, bp, bb, kt * TILE_BYTES);
++                st = nma_rt_stage_to_spad(rt, ap, aa, kt * slot_bytes);
++                if (st == NMA_OK) st = nma_rt_stage_to_spad(rt, bp, bb, kt * slot_bytes);
+                 if (st != NMA_OK) goto done;
+             }
+             if (rt->mode == NMA_RT_M4) {
+                 uint64_t ddr;
+                 ready = (uint16_t)(1u << slot);
+-                bb = sp_b + slot * kt * TILE_BYTES;
+-                st = nma_rt_ddr_alloc(rt, kt * TILE_BYTES, &ddr);
+-                if (st == NMA_OK) st = nma_rt_ddr_write(rt, ddr, bp + ni * kt * TILE_BYTES / 4u, kt * TILE_BYTES);
++                bb = sp_b + slot * kt * slot_bytes;
++                st = nma_rt_ddr_alloc(rt, kt * slot_bytes, &ddr);
++                if (st == NMA_OK) st = nma_rt_ddr_write(rt, ddr, bp + ni * kt * slot_bytes / 4u, kt * slot_bytes);
+                 if (st != NMA_OK) goto done;
+-                nma_desc_init_qdma_1d(&ds[count++], 0, ddr, bb, (uint16_t)(kt * TILE_BYTES / 4u),
++                nma_desc_init_qdma_1d(&ds[count++], 0, ddr, bb, (uint16_t)(kt * slot_bytes / 4u),
+                                       0, 0, 0, ready, 0);
+             }
+             for (ki = 0; ki < kt; ++ki)
+-                tile_desc(&ds[count++], aa + ki * TILE_BYTES, bb + ki * TILE_BYTES, cc, tm, tn,
+-                          k - ki * 16u < 16u ? k - ki * 16u : 16u, ki, ki == 0 ? ready : 0);
++                tile_desc(&ds[count++], aa + ki * slot_bytes, bb + ki * slot_bytes, cc, tm, tn,
++                          k - ki * step < step ? k - ki * step : step, ki, ki == 0 ? ready : 0);
+         }
+         st = run_batches(rt, ds, count);
+         if (st != NMA_OK) goto done;
+@@ -168,7 +187,7 @@
+             mi = index / nt; ni = index % nt;
+             tm = m - mi * 16u < 16u ? m - mi * 16u : 16u;
+             tn = n - ni * 16u < 16u ? n - ni * 16u : 16u;
+-            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : index * C_TILE_BYTES);
++            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : (rolling ? slot : index) * C_TILE_BYTES);
+             if (post) {
+                 int8_t q[TILE_BYTES];
+                 nma_desc_t d;
