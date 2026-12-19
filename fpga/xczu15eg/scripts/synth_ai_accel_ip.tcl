@@ -5,6 +5,7 @@ source [file join [file dirname [info script]] spad_config.tcl]
 
 set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set REPO_ROOT [file normalize [file join $SCRIPT_DIR .. .. ..]]
+source "$SCRIPT_DIR/configure_vivado_threads.tcl"
 set CLOCK_PERIOD_NS [expr {1000.0 / $PL_FREQ_MHZ}]
 set BUILD_DIR [expr {[info exists ::env(CIMFORGE_FPGA_BUILD_DIR)] ?
                      [file normalize $::env(CIMFORGE_FPGA_BUILD_DIR)] :

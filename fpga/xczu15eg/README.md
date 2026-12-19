@@ -142,3 +142,7 @@ Linux equivalents use `deploy/deploy.sh --mode Preflight`, `--mode DryRun`,
 Python 3.10+ is needed for the controller and pyserial for actual UART.
 See the [readiness report](../../docs/verification/V1_11_FPGA_DEPLOYMENT_READINESS.md)
 and [bring-up checklist](../../docs/verification/V1_11_BOARD_BRINGUP_CHECKLIST.md).
+
+### Matrix DSP mapping examination
+
+`probe_matrix_dsp.tcl` runs real OOC synthesis of the standalone array at 4×4 or 16×16 and emits utilization and estimated timing. Supply `NMAFORGE_DSP_PROBE_RTL`, `NMAFORGE_DSP_PROBE_OUT` and optionally `NMAFORGE_DSP_ARRAY_SIZE=16`. Use separate working/output directories for concurrent Vivado sessions. `NMAFORGE_VIVADO_THREADS=8` configures the parent and supported child run hooks, with two simultaneous IP runs in the board flow. `NMAFORGE_IMPL_STRATEGY=Performance_Explore` is an explicit implementation experiment; retain the default strategy for reproducible baseline builds. See the Phase 12 readiness report for measured baseline and DSP-mapped utilization.

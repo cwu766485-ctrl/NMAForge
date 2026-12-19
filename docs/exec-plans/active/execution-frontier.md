@@ -7,13 +7,16 @@ Phase 10/11 pushed at `b129f91f`. Phase 12 on the same V1.11 branch.
 Actual OOC and full-board implementation routed at nominal 100 MHz. OOC
 WNS -3.631 ns, board WNS -2.602 ns; both FAIL setup closure. Board BIT
 produced with zero DRC errors, routed no-clock/unconstrained internal
-endpoints zero. Parent export of final XSA/LTX/PSU_INIT remains pending.
+endpoints zero. Final BIT/XSA/LTX/PSU_INIT exported; actual matching XSA BSP/FSBL and 8/8
+A53 ELF build PASS. Diagnostic RC ZIP generated, release BLOCKED.
 Vitis 2026.1 Standalone platform, FSBL and 8/8 real A53 preliminary app ELF
 builds PASS. OCM hello attempted and overflowed, DDR fallback passed.
 RTL focused replay 3/3 each for 512 KiB and 128 KiB, Host Mock fixed model
 fixture 12/12 PASS, offline test 15/15 on Linux and Windows. Actual internal
-ILA probe audit 21/21 PASS. A bounded local Windows monitor is running with
-5-minute checks; next action is review/export and matched XSA A53 build.
+ILA probe audit 21/21 PASS. DSP mapping root cause reproduced: 4x4 OOC baseline 0 DSP, 2386 LUT;
+signal attribute candidate 16 DSP, 1204 LUT. VCS focused array 4/4 and top
+smoke PASS. Fresh 16x16 OOC mapping audit and 100 MHz board implementation
+with 8-thread budget, Performance_Explore are running under a bounded monitor.
 Release BLOCKED due to negative setup; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 

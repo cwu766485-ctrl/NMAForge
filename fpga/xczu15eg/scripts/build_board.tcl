@@ -11,6 +11,12 @@ set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
 set PART_NAME $FPGA_PART
 set BUILD_DIR [expr {[info exists ::env(NMAFORGE_BOARD_BUILD)] ? [file normalize $::env(NMAFORGE_BOARD_BUILD)] : "$FPGA_DIR/build/board"}]
 set REPORT_DIR "$BUILD_DIR/reports"
+set jobs 8
+if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
+    source "$SCRIPT_DIR/configure_vivado_threads.tcl"
+    # Avoid launching eight high-memory synth runs concurrently.
+    set jobs 2
+}
 set VENDOR_XPR ""
 if {[info exists ::env(NMAFORGE_VENDOR_XPR)]} {
     set VENDOR_XPR [file normalize $::env(NMAFORGE_VENDOR_XPR)]
@@ -169,7 +175,12 @@ if {[info exists ::env(NMAFORGE_VALIDATE_ONLY)] &&
 
 generate_target all [get_files cimforge_system.bd]
 write_hw_platform -fixed -force "$BUILD_DIR/cimforge_board_preimpl.xsa"
-launch_runs synth_1 -jobs 8
+if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
+    foreach run [get_runs -filter {IS_SYNTHESIS == 1}] {
+        set_property STEPS.SYNTH_DESIGN.TCL.PRE "$SCRIPT_DIR/configure_vivado_threads.tcl" $run
+    }
+}
+launch_runs synth_1 -jobs $jobs
 wait_on_run synth_1
 open_run synth_1
 report_utilization -hierarchical -file "$REPORT_DIR/utilization_synth.rpt"
@@ -180,7 +191,13 @@ close_design
 if {$ENABLE_ILA && [info exists ::env(NMAFORGE_INTERNAL_ILA)] && $::env(NMAFORGE_INTERNAL_ILA) eq "1"} {
     set_property STEPS.OPT_DESIGN.TCL.PRE "$SCRIPT_DIR/insert_internal_ila.tcl" [get_runs impl_1]
 }
-launch_runs impl_1 -to_step write_bitstream -jobs 8
+if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
+    set_property STEPS.INIT_DESIGN.TCL.PRE "$SCRIPT_DIR/configure_vivado_threads.tcl" [get_runs impl_1]
+}
+if {[info exists ::env(NMAFORGE_IMPL_STRATEGY)]} {
+    set_property strategy $::env(NMAFORGE_IMPL_STRATEGY) [get_runs impl_1]
+}
+launch_runs impl_1 -to_step write_bitstream -jobs $jobs
 wait_on_run impl_1
 open_run impl_1
 report_timing_summary -delay_type min_max -report_unconstrained -check_timing_verbose \

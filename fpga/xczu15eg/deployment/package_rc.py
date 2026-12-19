@@ -41,6 +41,8 @@ def main():
         # has no Git metadata; match actual files byte-for-byte to the frozen tree.
         src=a.source_snapshot.resolve();names=[str(x.relative_to(repo)) for x in (repo/'rtl').rglob('*') if x.is_file()]
         names += ['fpga/xczu15eg/ai_accel_rtl.tcl','fpga/xczu15eg/scripts/build_board.tcl','fpga/xczu15eg/scripts/spad_config.tcl',f'config/profiles/{a.profile}.json']
+        if (repo/'fpga/xczu15eg/scripts/configure_vivado_threads.tcl').is_file():
+            names.append('fpga/xczu15eg/scripts/configure_vivado_threads.tcl')
         hashes={name:digest(src/name) for name in names}
         snapshot_match=all(hashes[name]==digest(repo/name) for name in names)
         m['board_source_snapshot']={'matches_frozen_commit':snapshot_match,'sha256':hashes}

@@ -76,8 +76,9 @@ module ai_tensor_matrix_array #(
                     gemv_kfold_mode ?
                     operand_b_matrix_buffer[mac_bank][PRODUCT_INDEX*8 +: 8] :
                     operand_b_buffer[mac_bank][col*8 +: 8];
-                (* use_dsp = "yes" *)
-                assign product[PRODUCT_INDEX] = a_value * b_value;
+                (* use_dsp = "yes" *) wire signed [15:0] dsp_product;
+                assign dsp_product = a_value * b_value;
+                assign product[PRODUCT_INDEX] = dsp_product;
             end
         end
         for (acc_index = 0; acc_index < RESULT_COUNT; acc_index = acc_index + 1) begin : g_accumulator_export

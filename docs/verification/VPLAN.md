@@ -17,6 +17,8 @@ This document defines the verification layers, closure flow, and acceptance rule
 | 12.6 rehearsal | Missing files, checksum/config mismatch, UART/JTAG errors, stale logs, model and benchmark parser checks in simulated control-plane tests. |
 | 12.7 RC | Portable manifest and actual artifact set. Release requires implementation, software and consistency gate PASS. Physical board remains a separate measurement domain. |
 
+The DSP mapping optimization uses actual 4×4 baseline/candidate synthesis (0 versus 16 DSPs; 2,386 versus 1,204 LUTs) and VCS bit-exact array regressions at 8/16 sizes and seeds 20261218/20261219, plus top smoke. The 16×16 product-level DSP count, actual 100 MHz routed timing, and higher-frequency checks remain independent hardware gates. The failed-timing baseline BIT and matched BSP/ELFs are retained in the BLOCKED diagnostic package.
+
 Refer to [Phase 12 readiness](V1_11_FPGA_DEPLOYMENT_READINESS.md) and
 [deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md) for actual evidence.
 

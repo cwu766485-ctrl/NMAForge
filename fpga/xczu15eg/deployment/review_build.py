@@ -17,12 +17,18 @@ def board_review(path):
     # explicit zero counts; unknown report formats intentionally block release.
     checks={name:re.search(rf'\b{name}\s*\(\s*(\d+)\s*\)',timing) for name in ('no_clock','unconstrained_internal_endpoints')}
     no_unconstrained=all(m and int(m[1])==0 for m in checks.values())
-    critical=re.search(r'Critical Warnings?\s*[:|]\s*(\d+)',method,re.I)
-    if critical is None:
-        # Methodology report table gives one row per check and severity.
-        methodology_ok='Ruledeck' in method and 'Critical Warning' not in method and not re.search(r'\bERROR\b',method)
-    else: methodology_ok=int(critical[1])==0
-    review=dict(unconstrained_paths='PASS' if no_unconstrained else 'BLOCKED', methodology='PASS' if methodology_ok else 'BLOCKED', xsa_sha256=digest(path/'cimforge_board.xsa'))
+    # Newer Vivado reports list one row per methodology rule with severity
+    # and a violation count. Preserve the counts for release review.
+    method_rows=re.findall(r'^\s*\|\s*([A-Z0-9]+-\d+)\s*\|\s*(Critical Warning|Warning|Error|Advisory)\s*\|[^|]+\|\s*(\d+)\s*\|',method,re.M|re.I)
+    method_counts={rule:{'severity':severity,'count':int(count)} for rule,severity,count in method_rows}
+    if method_counts:
+        methodology_ok=all(row['severity'].lower() not in ('critical warning','error') or row['count']==0 for row in method_counts.values())
+    else:
+        critical=re.search(r'Critical Warnings?\s*[:|]\s*(\d+)',method,re.I)
+        methodology_ok=bool(critical and int(critical[1])==0)
+        if critical is None:
+            methodology_ok='Ruledeck' in method and 'Critical Warning' not in method and not re.search(r'\bERROR\b',method)
+    review=dict(unconstrained_paths='PASS' if no_unconstrained else 'BLOCKED', methodology='PASS' if methodology_ok else 'BLOCKED', methodology_checks=method_counts, xsa_sha256=digest(path/'cimforge_board.xsa'))
     (path/'reports/release_review.json').write_text(json.dumps(review,indent=2)+'\n')
     return all(review[k]=='PASS' for k in ('unconstrained_paths','methodology')) and float(summary['SETUP_SLACK_NS'])>=0 and float(summary['HOLD_SLACK_NS'])>=0 and summary['DRC_ERRORS']=='0'
 
