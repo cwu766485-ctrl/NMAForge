@@ -1,0 +1,5 @@
+case_id,mode,model,verdict,exact_cycles,k64_cycles,roll_cycles,combo_cycles,exact_workspace_B,k64_workspace_B,roll_workspace_B,combo_workspace_B,cycle_reduction_vs_exact_pct,cycle_overhead_vs_k64_pct,workspace_reduction_vs_k64_pct,interaction_cycles,cycle_limit,workspace_limit_B,mac_dma_match
+6,M3,TinyGPT2,PASS,1386624,1104960,1386624,1104960,34420,34420,21860,21860,20.31293,0.0,36.49041,0,1127059,27536,True
+7,M3,TinyViT,PASS,1355521,1089325,1355521,1089325,34116,34116,21556,21556,19.63791,0.0,36.81557,0,1111111,27292,True
+8,M4,TinyGPT2,PASS,1395452,1117388,1395452,1117388,20084,20084,14692,14692,19.92645,0.0,26.84724,0,1139735,16067,True
+9,M4,TinyViT,PASS,1363692,1100736,1363692,1100736,19780,19780,14388,14388,19.28265,0.0,27.25986,0,1122750,15824,True
