@@ -296,6 +296,14 @@ nma_status_t nma_model_tiny_vit_forward_layers(
 
     /* 2. Transformer Encoder Layers */
     for (l = 0u; l < c->n_layers; ++l) {
+        uint64_t layer_start = rt->dev->hal->get_time(rt->dev->hal->ctx);
+        uint64_t layer_guard = rt->spad.validation_ticks;
+        uint64_t layer_ddr = rt->stats.ddr_host_ticks;
+        uint32_t layer_allocs = rt->spad.total_allocations;
+        uint64_t layer_reuses = rt->stats.resident_reuses;
+        uint64_t layer_saved = rt->stats.intermediate_bytes_saved;
+        rt->layer_index = l + 1u;
+        rt->spad.layer_highwater = rt->spad.cursor;
         const int8_t *wq = &w->wq[(size_t)l * dm * dm];
         const int8_t *wk = &w->wk[(size_t)l * dm * dm];
         const int8_t *wv = &w->wv[(size_t)l * dm * dm];
@@ -314,21 +322,33 @@ nma_status_t nma_model_tiny_vit_forward_layers(
         st = nma_op_sfu_requant(rt, tmp_m, x_i8, np * dm, 1u, 1);
         if (st != NMA_OK) goto cleanup;
 
-        st = nma_op_int8_gemm(rt, x_i8, wq, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup;
-        st = nma_op_sfu_requant(rt, tmp_m, q_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
-        if (st != NMA_OK) goto cleanup;
-
-
-        st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup;
-        st = nma_op_sfu_requant(rt, tmp_m, k_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wq, q_i8, np, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wq, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup;
+            st = nma_op_sfu_requant(rt, tmp_m, q_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup;
 
 
-        st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wk, k_i8, np, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup;
+            st = nma_op_sfu_requant(rt, tmp_m, k_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup;
-        st = nma_op_sfu_requant(rt, tmp_m, v_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+
+
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wv, v_i8, np, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, np, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup;
+            st = nma_op_sfu_requant(rt, tmp_m, v_i8, np * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup;
 
 
@@ -350,12 +370,14 @@ nma_status_t nma_model_tiny_vit_forward_layers(
             st = nma_op_sfu_requant(rt, probs_q15, prob_i8, np * np, 9u, 1);
             if (st != NMA_OK) goto cleanup;
 
-            st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
-                                  np, dh, np, 0u, NMA_ACT_NONE, 0);
-            if (st != NMA_OK) goto cleanup;
-
-
-            st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, np * dh, c->av_shift, 1);
+            if (rt->mode >= NMA_RT_M3) {
+                st = nma_op_int8_gemm_post(rt, prob_i8, vh, ctx_h, np, dh, np, c->av_shift, 0);
+            } else {
+                st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
+                np, dh, np, 0u, NMA_ACT_NONE, 0);
+                if (st != NMA_OK) goto cleanup;
+                st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, np * dh, c->av_shift, 1);
+            }
             if (st != NMA_OK) goto cleanup;
             vit_scatter_head(ctx_h, concat_i8, np, dm, h, dh);
             cpu_ops += 1u;
@@ -376,17 +398,22 @@ nma_status_t nma_model_tiny_vit_forward_layers(
         st = nma_op_sfu_requant(rt, tmp_m, x_i8, np * dm, 1u, 1);
         if (st != NMA_OK) goto cleanup;
 
-        st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
-                              np, dff, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup;
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wu, ffn_i8, np, dff, dm, c->req_shift, 1);
+            if (st != NMA_OK) goto cleanup;
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
+                                  np, dff, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup;
 
 
-        for (p = 0u; p < np; ++p) {
-            st = nma_op_sfu_gelu(rt, &ffn_up_i32[p * dff], &ffn_up_i32[p * dff], dff);
-            if (st != NMA_OK) goto cleanup;
-            st = nma_op_sfu_requant(rt, &ffn_up_i32[p * dff], &ffn_i8[p * dff],
-                                    dff, c->req_shift, 1);
-            if (st != NMA_OK) goto cleanup;
+            for (p = 0u; p < np; ++p) {
+                st = nma_op_sfu_gelu(rt, &ffn_up_i32[p * dff], &ffn_up_i32[p * dff], dff);
+                if (st != NMA_OK) goto cleanup;
+                st = nma_op_sfu_requant(rt, &ffn_up_i32[p * dff], &ffn_i8[p * dff],
+                                        dff, c->req_shift, 1);
+                if (st != NMA_OK) goto cleanup;
+            }
         }
 
         st = nma_op_int8_gemm(rt, ffn_i8, wd, NULL, tmp_m,
@@ -400,9 +427,19 @@ nma_status_t nma_model_tiny_vit_forward_layers(
             st = NMA_ERR_HW_ERROR;
             goto cleanup;
         }
+        if (l < 16u) {
+            rt->layer_ticks[l] = rt->dev->hal->get_time(rt->dev->hal->ctx) - layer_start;
+            rt->layer_validation_ticks[l] = rt->spad.validation_ticks - layer_guard;
+            rt->layer_ddr_ticks[l] = rt->stats.ddr_host_ticks - layer_ddr;
+            rt->layer_spad_highwater[l] = rt->spad.layer_highwater;
+            rt->layer_allocations[l] = rt->spad.total_allocations - layer_allocs;
+            rt->layer_reuses[l] = rt->stats.resident_reuses - layer_reuses;
+            rt->layer_intermediate_saved[l] = rt->stats.intermediate_bytes_saved - layer_saved;
+        }
         if (layer_outputs) memcpy(layer_outputs + (size_t)l * np * dm, x_i32, (size_t)np * dm * sizeof(int32_t));
     }
 
+    rt->layer_index = c->n_layers + 1u;
     /* 3. Final LN + Mean Token Pool (CPU) + Classification Head (HW) */
     for (p = 0u; p < np; ++p) {
         st = nma_op_sfu_layernorm(rt, &x_i32[p * dm], w->gamma_f, w->beta_f,

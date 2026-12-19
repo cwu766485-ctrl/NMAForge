@@ -104,7 +104,68 @@ static int test_p0_operators_and_fallback(void)
     return 0;
 }
 
+static int test_runtime_modes(void)
+{
+    nma_mock_ctx_t ctx;
+    nma_hal_t hal;
+    nma_dev_t dev;
+    nma_rt_ctx_t rt;
+    nma_config_t cfg;
+    int8_t a[400], b[400], q[400], qref[400];
+    int32_t c[400], ref[400];
+    uint32_t mode, i;
+    for (i = 0; i < 400u; ++i) {
+        a[i] = (int8_t)((int32_t)(i % 9u) - 4);
+        b[i] = (int8_t)((int32_t)(i % 7u) - 3);
+    }
+    nma_golden_gemm_i8(a, b, NULL, ref, 20, 20, 20, 0, 0, 0, NULL);
+    nma_golden_requant_i8(ref, qref, 400, 3, 1);
+    for (mode = 0; mode <= NMA_RT_M4; ++mode) {
+        uint32_t addr, mark, neighbor;
+        uint8_t tail[65], back[65];
+        nma_hal_mock_init(&ctx, &hal, NMA_SPAD_BYTES_128K, 0);
+        nma_config_default(&cfg);
+        cfg.cmdq_size = 65; cfg.cplq_size = 65; cfg.event_on_complete = 1;
+        RT_CHECK(nma_init(&dev, &hal, &cfg) == NMA_OK);
+        RT_CHECK(nma_rt_init(&rt, &dev, NMA_POLICY_HW_ONLY) == NMA_OK);
+        RT_CHECK(nma_rt_configure(&rt, (nma_rt_mode_t)mode, 64, 64, 0x10000u, 0x60000u) == NMA_OK);
+        rt.check_alloc_bounds = 1; rt.spad.guards = 1;
+        RT_CHECK(nma_op_int8_gemm(&rt, a, b, NULL, c, 20, 20, 20, 0, 0, 0) == NMA_OK);
+        RT_CHECK(memcmp(c, ref, sizeof(c)) == 0);
+        if (mode >= NMA_RT_M3) {
+            RT_CHECK(nma_op_int8_gemm_post(&rt, a, b, q, 20, 20, 20, 3, 0) == NMA_OK);
+            RT_CHECK(memcmp(q, qref, sizeof(q)) == 0);
+        }
+        mark = rt.spad.cursor;
+        RT_CHECK(nma_spad_alloc_bytes(&rt.spad, sizeof(tail), 16, &addr) == NMA_OK);
+        RT_CHECK(nma_spad_alloc_bytes(&rt.spad, 64, 16, &neighbor) == NMA_OK);
+        memset(tail, 0xaf, sizeof(tail));
+        RT_CHECK(nma_rt_stage_to_spad(&rt, tail, addr, sizeof(tail)) == NMA_OK);
+        RT_CHECK(nma_rt_read_from_spad(&rt, addr, back, sizeof(back)) == NMA_OK);
+        RT_CHECK(memcmp(back, tail, sizeof(tail)) == 0);
+        RT_CHECK(nma_rt_stage_to_spad(&rt, tail, addr + 4, sizeof(tail)) == NMA_ERR_RANGE);
+        RT_CHECK(nma_rt_read_from_spad(&rt, addr, back, 66) == NMA_ERR_RANGE);
+        nma_spad_alloc_release(&rt.spad, mark);
+        RT_CHECK(!rt.spad.fault && rt.spad.count == 0);
+        RT_CHECK(nma_rt_read_from_spad(&rt, addr, back, sizeof(back)) == NMA_ERR_RANGE);
+        RT_CHECK(rt.stats.cpu_fallback_ops == 0);
+        RT_CHECK(nma_spad_alloc_bytes(&rt.spad, 64, 16, &addr) == NMA_OK);
+        RT_CHECK(nma_spad_write32(&dev, addr + 64, 0) == NMA_OK);
+        nma_spad_alloc_release(&rt.spad, mark);
+        RT_CHECK(rt.spad.fault);
+        printf("PASS: runtime M%u mock, GEMM, tail, ownership and corrupted canary\n", mode);
+    }
+    {
+        nma_rt_graph_t g;
+        nma_rt_graph_init(&g);
+        for (i = 0; i < 16u; ++i) RT_CHECK(nma_rt_graph_alloc_event(&g) == (uint16_t)(1u << i));
+        RT_CHECK(nma_rt_graph_alloc_event(&g) == 0);
+    }
+    return 0;
+}
+
 int main(void)
 {
-    return test_p0_operators_and_fallback();
+    if (test_p0_operators_and_fallback()) return 1;
+    return test_runtime_modes();
 }

@@ -547,11 +547,21 @@ static void mock_delay_ticks(void *vctx, uint32_t ticks)
     c->ticks += (uint64_t)(ticks ? ticks : 1u);
 }
 
+static int mock_ddr_map(void *ctx, uint64_t addr, uint64_t bytes, uint64_t *canonical)
+{
+    uint64_t off = addr & (NMA_MOCK_DDR_MAX_BYTES - 1u);
+    (void)ctx;
+    if (!canonical || off > NMA_MOCK_DDR_MAX_BYTES ||
+        !bytes || bytes > NMA_MOCK_DDR_MAX_BYTES - off) return -1;
+    *canonical = off;
+    return 0;
+}
+
 static int mock_ddr_write(void *vctx, uint64_t addr, const void *src, size_t bytes)
 {
     nma_mock_ctx_t *c = (nma_mock_ctx_t *)vctx;
-    uint64_t off = addr & (NMA_MOCK_DDR_MAX_BYTES - 1u);
-    if (off + bytes > NMA_MOCK_DDR_MAX_BYTES)
+    uint64_t off;
+    if (mock_ddr_map(vctx, addr, bytes, &off) != 0)
         return -1;
     memcpy(&c->ddr[off], src, bytes);
     return 0;
@@ -560,8 +570,8 @@ static int mock_ddr_write(void *vctx, uint64_t addr, const void *src, size_t byt
 static int mock_ddr_read(void *vctx, uint64_t addr, void *dst, size_t bytes)
 {
     nma_mock_ctx_t *c = (nma_mock_ctx_t *)vctx;
-    uint64_t off = addr & (NMA_MOCK_DDR_MAX_BYTES - 1u);
-    if (off + bytes > NMA_MOCK_DDR_MAX_BYTES)
+    uint64_t off;
+    if (mock_ddr_map(vctx, addr, bytes, &off) != 0)
         return -1;
     memcpy(dst, &c->ddr[off], bytes);
     return 0;
@@ -595,6 +605,7 @@ void nma_hal_mock_init(nma_mock_ctx_t *ctx, nma_hal_t *hal,
     hal->write32_checked= mock_write32_checked;
     hal->get_time       = mock_get_time;
     hal->delay_ticks    = mock_delay_ticks;
+    hal->ddr_map = mock_ddr_map;
     hal->ddr_write      = mock_ddr_write;
     hal->ddr_read       = mock_ddr_read;
     hal->hw_reset       = mock_hw_reset;

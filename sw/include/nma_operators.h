@@ -12,6 +12,11 @@ extern "C" {
  * P0 Operators (Matrix, GEMV, VDOT, FP16/BF16 Dot)
  * ========================================================================== */
 
+/* M3/M4 resident GEMM -> optional GELU -> packed requant. */
+nma_status_t nma_op_int8_gemm_post(nma_rt_ctx_t *rt, const int8_t *a, const int8_t *b,
+                                  int8_t *out, uint32_t m, uint32_t n, uint32_t k,
+                                  uint8_t req_shift, int gelu);
+
 nma_status_t nma_op_int8_gemm(
     nma_rt_ctx_t *rt,
     const int8_t *a, const int8_t *b, const int32_t *bias, int32_t *c,

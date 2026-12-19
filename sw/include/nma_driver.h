@@ -93,6 +93,10 @@ typedef struct {
     uint16_t         next_task_id;
     uint64_t         wait_ticks; /* Time inside command and DMA wait/poll calls. */
     uint8_t          initialized;
+    uint8_t          recovery_required; /* Explicit abort has invalidated outstanding owners. */
+    uint8_t          pending_ids[65536u / 8u];
+    uint32_t         last_wait_count; /* FIFO records consumed by the last wait. */
+    uint32_t         generation; /* Changes after recovery/reset; invalidates runtime allocations. */
 } nma_dev_t;
 
 const char *nma_status_str(nma_status_t st);
@@ -137,7 +141,10 @@ nma_status_t nma_dma_gather(nma_dev_t *dev, uint64_t ext_base, uint32_t spad_add
 nma_status_t nma_submit(nma_dev_t *dev, const nma_desc_t *desc, uint16_t *out_task_id);
 nma_status_t nma_submit_batch(nma_dev_t *dev, const nma_desc_t *descs, uint32_t count,
                               uint16_t *out_task_ids);
+/* Diagnostic raw descriptor submission deliberately allows RTL rejection tests. */
+nma_status_t nma_submit_raw(nma_dev_t *dev, const nma_desc_t *desc, uint16_t *out_task_id);
 nma_status_t nma_poll(nma_dev_t *dev, nma_completion_t *cpl, int *completed);
+/* FIFO wait: a different head task returns NMA_ERR_BUSY without consuming it. */
 nma_status_t nma_wait(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
                       uint32_t timeout_ticks);
 nma_status_t nma_wait_all(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls,

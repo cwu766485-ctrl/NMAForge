@@ -29,6 +29,11 @@ interface ai_sys_ctrl_if(
     logic [31:0] ddr_wdata;
     logic [31:0] ddr_rdata;
     int          ooo_read_swaps_obs;
+    bit perf_observe;
+    longint unsigned obs_overlap, obs_matrix_overlap, obs_dma_stall, obs_spad_contention;
+    longint unsigned obs_host_conflict, obs_queue_sum, obs_queue_peak, obs_cycles;
+    longint unsigned obs_desc, obs_cpl, obs_read_bus, obs_write_bus, obs_write_valid;
+
 
     initial begin
         aresetn                 = 1'b0;

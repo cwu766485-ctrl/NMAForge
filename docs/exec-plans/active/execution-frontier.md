@@ -4,23 +4,32 @@
 ## Active branch — 2026-12-18
 
 V1.11 on `nmaforge_v1.11_fpga_prototyping_software_validation`
-(starting commit `1ebce5e4`, working-tree results). Phase 8 software
-closure has real pre/post VCS evidence for all three requested RTL flaws.
-Original 300 and new 1,000 cases pass, with 8/8 focused ASIC audit and
-2/2 FPGA-profile RTL smoke. Phase 9 full GPT-2 and ViT each pass two
-seeds and all layer logits checks. MMIO runtime baseline is recorded;
-Phase 10 DMA runtime optimization awaits owner direction. V1.10 is
-frozen at `d6e96311`, and V2.0 multi-clock design is outside this work.
+(starting commit `3fba472e`, working-tree results). Phase 8/9 closure
+preserved. Phase 10 implements checked driver ownership/ranges, guarded
+SPAD objects and M0–M4 Runtime modes; Phase 11 provides observed model
+cycle/AXI/queue and layer accounting. No design RTL edits. V1.10 frozen
+at `d6e96311`; V2.0 multi-clock architecture remains outside this work.
 
+- Completed: Host Mock, independent DV timing fix, ASIC/FPGA guarded full
+  model ablation (20/20 per profile), execution seed (10/10 per profile),
+  14/14 threshold/batch/ownership/overlap/recovery scans per profile,
+  ASIC threshold-128 tuning (2/2), original Phase 9 entry (2/2) and
+  Phase 4 operators. Latest original 300 and Phase 8 1,000 replay passed.
+- Final focused range/gather/M4 recovery gates 4/4 ASIC and 3/3 FPGA
+  pass. Main ablation has 60/60 plus 2/2 tuning, 248 layer comparisons.
+- Measured ASIC seed 20261218: M3 GPT 2.1549x, ViT 2.1516x relative
+  to matched M0; M4 overlap 21,008/19,436 cycles, slightly slower than M3.
+- [Phase 10 report](../../verification/V1_11_PHASE10_RUNTIME_OPTIMIZATION.md)
+- [Phase 11 report](../../benchmark/V1_11_PHASE11_PERFORMANCE_REPORT.md)
+- [Runtime ablation](../../benchmark/V1_11_RUNTIME_ABLATION.csv)
+- [Layer performance](../../benchmark/V1_11_LAYER_PERFORMANCE.csv)
+- [SPAD memory map](../../benchmark/V1_11_SPAD_MEMORY_MAP.md)
 - [Phase 8 report](../../verification/V1_11_PHASE8_SW_CLOSURE_REPORT.md)
 - [Phase 9 report](../../verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
-- [RTL bug tracker](../../verification/V1_11_RTL_BUG_TRACKER.md)
-- [Performance baseline](../../benchmark/V1_11_PERFORMANCE_BASELINE.csv)
-- Evidence: `runs/v111_phase8_phase9_20261218/` (local, ignored).
-- Remaining: configuration-specific coverage holes, generic driver
-  ownership/address constraints, ASIC PPA/LEC and FPGA implementation
-  and board measurement on the new RTL. No new performance claims for
-  unmeasured domains.
+- [Historical performance baseline](../../benchmark/V1_11_PERFORMANCE_BASELINE.csv)
+- Evidence: `runs/v111_phase10_1218/` and `runs/v111_phase8_phase9_20261218/`
+  (local, ignored). Remaining physical evidence: platform DDR/cache
+  integration, FPGA board, ASIC PPA/LEC. No new measured claims in those domains.
 
 ## Historical branch context
 

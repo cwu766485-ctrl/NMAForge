@@ -193,7 +193,7 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
     int8_t  *qh = NULL, *kh_t = NULL, *vh = NULL, *prob_i8 = NULL;
     int8_t  *ctx_h = NULL, *concat_i8 = NULL, *ffn_i8 = NULL;
     uint32_t *kv_words = NULL;
-    uint32_t kv_spad_base = 0u, kv_alloc_base = 0u, kv_end = 0u;
+    uint32_t kv_spad_base = 0u, kv_alloc_base = 0u, kv_end = 0u, kv_mark_after = 0u;
     uint32_t canary = 0x7ac01eafU, observed_canary = 0u;
     uint32_t mark;
     nma_status_t st = NMA_OK;
@@ -246,6 +246,8 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
 
     kv_spad_base = kv_alloc_base + 16u;
     kv_end = kv_spad_base + dm * c->n_layers;
+    kv_mark_after = rt->spad.cursor;
+    if (rt->trace_map) rt->trace_map(rt, "KV", kv_spad_base, dm * c->n_layers);
     st = nma_spad_write32(rt->dev, kv_spad_base - 4u, canary);
     if (st == NMA_OK) st = nma_spad_write32(rt->dev, kv_end, canary);
     if (st != NMA_OK) goto cleanup_spad;
@@ -266,6 +268,14 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
     cpu_ops += 1u;
 
     for (l = 0u; l < c->n_layers; ++l) {
+        uint64_t layer_start = rt->dev->hal->get_time(rt->dev->hal->ctx);
+        uint64_t layer_guard = rt->spad.validation_ticks;
+        uint64_t layer_ddr = rt->stats.ddr_host_ticks;
+        uint32_t layer_allocs = rt->spad.total_allocations;
+        uint64_t layer_reuses = rt->stats.resident_reuses;
+        uint64_t layer_saved = rt->stats.intermediate_bytes_saved;
+        rt->layer_index = l + 1u;
+        rt->spad.layer_highwater = rt->spad.cursor;
         const int8_t *wq = &w->layers.wq[(size_t)l * dm * dm];
         const int8_t *wk = &w->layers.wk[(size_t)l * dm * dm];
         const int8_t *wv = &w->layers.wv[(size_t)l * dm * dm];
@@ -286,21 +296,33 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
         if (st != NMA_OK) goto cleanup_spad;
 
         /* Q, K, V projections (shift=0 in GEMM for multi-K-tile HW, shift applied in SFU requant) */
-        st = nma_op_int8_gemm(rt, x_i8, wq, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup_spad;
-        st = nma_op_sfu_requant(rt, tmp_m, q_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
-        if (st != NMA_OK) goto cleanup_spad;
-
-
-        st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup_spad;
-        st = nma_op_sfu_requant(rt, tmp_m, k_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wq, q_i8, seq, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wq, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup_spad;
+            st = nma_op_sfu_requant(rt, tmp_m, q_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup_spad;
 
 
-        st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wk, k_i8, seq, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wk, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup_spad;
+            st = nma_op_sfu_requant(rt, tmp_m, k_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup_spad;
-        st = nma_op_sfu_requant(rt, tmp_m, v_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+
+
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wv, v_i8, seq, dm, dm, (uint8_t)(c->qkv_shift + 1u), 0);
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wv, NULL, tmp_m, seq, dm, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup_spad;
+            st = nma_op_sfu_requant(rt, tmp_m, v_i8, seq * dm, (uint8_t)(c->qkv_shift + 1u), 1);
+        }
         if (st != NMA_OK) goto cleanup_spad;
 
 
@@ -323,7 +345,7 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
             goto cleanup_spad;
         }
         st = nma_spad_read32(rt->dev, kv_end, &observed_canary);
-        if (st != NMA_OK || observed_canary != canary || rt->spad.cursor != kv_end + 16u) {
+        if (st != NMA_OK || observed_canary != canary || rt->spad.cursor != kv_mark_after) {
             st = NMA_ERR_HW_ERROR;
             goto cleanup_spad;
         }
@@ -348,12 +370,14 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
             st = nma_op_sfu_requant(rt, probs_q15, prob_i8, seq * seq, 9u, 1);
             if (st != NMA_OK) goto cleanup_spad;
 
-            st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
-                                  seq, dh, seq, 0u, NMA_ACT_NONE, 0);
-            if (st != NMA_OK) goto cleanup_spad;
-
-
-            st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, seq * dh, c->av_shift, 1);
+            if (rt->mode >= NMA_RT_M3) {
+                st = nma_op_int8_gemm_post(rt, prob_i8, vh, ctx_h, seq, dh, seq, c->av_shift, 0);
+            } else {
+                st = nma_op_int8_gemm(rt, prob_i8, vh, NULL, ctx_i32,
+                seq, dh, seq, 0u, NMA_ACT_NONE, 0);
+                if (st != NMA_OK) goto cleanup_spad;
+                st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, seq * dh, c->av_shift, 1);
+            }
             if (st != NMA_OK) goto cleanup_spad;
             scatter_head_ctx(ctx_h, concat_i8, seq, dm, h, dh);
             cpu_ops += 1u;
@@ -376,17 +400,22 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
         st = nma_op_sfu_requant(rt, tmp_m, x_i8, seq * dm, 1u, 1);
         if (st != NMA_OK) goto cleanup_spad;
 
-        st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
-                              seq, dff, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup_spad;
+        if (rt->mode >= NMA_RT_M3) {
+            st = nma_op_int8_gemm_post(rt, x_i8, wu, ffn_i8, seq, dff, dm, c->req_shift, 1);
+            if (st != NMA_OK) goto cleanup_spad;
+        } else {
+            st = nma_op_int8_gemm(rt, x_i8, wu, NULL, ffn_up_i32,
+                                  seq, dff, dm, 0u, NMA_ACT_NONE, 0);
+            if (st != NMA_OK) goto cleanup_spad;
 
 
-        for (s = 0u; s < seq; ++s) {
-            st = nma_op_sfu_gelu(rt, &ffn_up_i32[s * dff], &ffn_up_i32[s * dff], dff);
-            if (st != NMA_OK) goto cleanup_spad;
-            st = nma_op_sfu_requant(rt, &ffn_up_i32[s * dff], &ffn_i8[s * dff],
-                                    dff, c->req_shift, 1);
-            if (st != NMA_OK) goto cleanup_spad;
+            for (s = 0u; s < seq; ++s) {
+                st = nma_op_sfu_gelu(rt, &ffn_up_i32[s * dff], &ffn_up_i32[s * dff], dff);
+                if (st != NMA_OK) goto cleanup_spad;
+                st = nma_op_sfu_requant(rt, &ffn_up_i32[s * dff], &ffn_i8[s * dff],
+                                        dff, c->req_shift, 1);
+                if (st != NMA_OK) goto cleanup_spad;
+            }
         }
 
         st = nma_op_int8_gemm(rt, ffn_i8, wd, NULL, tmp_m,
@@ -396,13 +425,23 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
 
         st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, seq * dm, c->down_shift);
         if (st != NMA_OK) goto cleanup_spad;
-        if (rt->spad.cursor != kv_end + 16u) {
+        if (rt->spad.cursor != kv_mark_after) {
             st = NMA_ERR_HW_ERROR;
             goto cleanup_spad;
+        }
+        if (l < 16u) {
+            rt->layer_ticks[l] = rt->dev->hal->get_time(rt->dev->hal->ctx) - layer_start;
+            rt->layer_validation_ticks[l] = rt->spad.validation_ticks - layer_guard;
+            rt->layer_ddr_ticks[l] = rt->stats.ddr_host_ticks - layer_ddr;
+            rt->layer_spad_highwater[l] = rt->spad.layer_highwater;
+            rt->layer_allocations[l] = rt->spad.total_allocations - layer_allocs;
+            rt->layer_reuses[l] = rt->stats.resident_reuses - layer_reuses;
+            rt->layer_intermediate_saved[l] = rt->stats.intermediate_bytes_saved - layer_saved;
         }
         if (layer_outputs) memcpy(layer_outputs + (size_t)l * seq * dm, x_i32, (size_t)seq * dm * sizeof(int32_t));
     }
 
+    rt->layer_index = c->n_layers + 1u;
     /* Final LayerNorm + Requant + LM Head */
     for (s = 0u; s < seq; ++s) {
         st = nma_op_sfu_layernorm(rt, &x_i32[s * dm], w->gamma_f, w->beta_f,

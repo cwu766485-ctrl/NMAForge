@@ -30,12 +30,25 @@ RTL cycle and transaction measurements.
 - [Phase 9 full model RTL validation](docs/verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
 - [Performance baseline CSV](docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv)
 
+Phase 10 adds checked FIFO completion ownership, bounded DMA staging,
+batched submission, packed tensor residency and measured double buffering.
+Phase 11 records matched-profile model cycles, hardware counters and
+independent UVM AXI/overlap observations for M0–M4.
+
+- [Phase 10 Runtime optimization](docs/verification/V1_11_PHASE10_RUNTIME_OPTIMIZATION.md)
+- [Phase 11 performance report](docs/benchmark/V1_11_PHASE11_PERFORMANCE_REPORT.md)
+- [Runtime ablation](docs/benchmark/V1_11_RUNTIME_ABLATION.csv)
+- [Layer performance](docs/benchmark/V1_11_LAYER_PERFORMANCE.csv)
+- [SPAD memory map](docs/benchmark/V1_11_SPAD_MEMORY_MAP.md)
+
 From the repository root:
 
 ```bash
 make -C dv/system/sw_validation/sim sw_val_phase8
 make -C dv/system/sw_validation/sim sw_val_phase9 SW_SEED=20261218
 make -C sw test
+make -C dv/system/sw_validation/sim sw_val_phase10_scan RUNTIME_PROFILE=asic_product
+make -C dv/system/sw_validation/sim sw_val_phase10 RUNTIME_PROFILE=asic_product
 ```
 
 Profiles are under `config/profiles/`. ASIC uses 512 KiB SPAD, CNM=0,

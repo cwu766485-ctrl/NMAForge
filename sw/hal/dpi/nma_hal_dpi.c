@@ -51,6 +51,16 @@ static void dpi_delay_ticks(void *vctx, uint32_t ticks)
 }
 
 /* Note: axi_memory_model aliases high 64-bit addresses onto its low word array. */
+static int dpi_ddr_map(void *ctx, uint64_t addr, uint64_t bytes, uint64_t *canonical)
+{
+    uint64_t off = (uint32_t)addr;
+    (void)ctx;
+    if (!canonical || (addr >> 32) > 1u || off > 0x80000u ||
+        !bytes || bytes > 0x80000u - off) return -1;
+    *canonical = off;
+    return 0;
+}
+
 static int dpi_ddr_write(void *vctx, uint64_t addr, const void *src, size_t bytes)
 {
     const uint8_t *p = (const uint8_t *)src;
@@ -111,6 +121,7 @@ void nma_hal_dpi_init(nma_dpi_ctx_t *ctx, nma_hal_t *hal)
     hal->write32_checked = dpi_write32_checked;
     hal->get_time        = dpi_get_time;
     hal->delay_ticks     = dpi_delay_ticks;
+    hal->ddr_map = dpi_ddr_map;
     hal->ddr_write       = dpi_ddr_write;
     hal->ddr_read        = dpi_ddr_read;
     hal->hw_reset        = dpi_hw_reset;

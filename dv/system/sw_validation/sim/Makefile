@@ -89,5 +89,13 @@ sw_val_phase8:
 	python3 ../scripts/run_sw_regress.py --profile asic_product --long-task --cov --phase8 --out $(PHASE_OUT)
 sw_val_phase9:
 	python3 ../scripts/run_sw_regress.py --profile asic_product --long-task --cov --cases phase9:0:$(SW_SEED) phase9:1:$(SW_SEED) --out $(PHASE_OUT)
+# Phase 10 keeps the same model seeds and RTL profile across runtime modes.
+.PHONY: sw_val_phase10 sw_val_phase10_scan
+RUNTIME_PROFILE ?= asic_product
+sw_val_phase10:
+	python3 ../scripts/run_runtime_ablation.py --profile $(RUNTIME_PROFILE) --out $(PHASE_OUT)
+sw_val_phase10_scan:
+	python3 ../scripts/run_sw_regress.py --profile $(RUNTIME_PROFILE) --long-task --out $(PHASE_OUT) --cases $(foreach c,0 1 2 3 4 5 6 7 8 9 10 11 12 13,phase10_scan:$(c):$(SW_SEED))
+
 clean:
 	rm -rf csrc simv_sw_val* *.log ucli.key *.vpd vc_hdrs.h DVE* novas* *.daidir *.vdb *.key

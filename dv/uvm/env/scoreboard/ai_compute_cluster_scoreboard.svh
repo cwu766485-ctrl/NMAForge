@@ -386,6 +386,28 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         expected_by_seq.delete(seq_id);
     endfunction
 
+    // Compute data becomes visible at successful engine completion, which
+    // may precede ordered CPLQ retirement. Commit the independently predicted
+    // writes before predicting any dependent launch, checking the same exact
+    // write ledger and full tensor while the producing owner is still known.
+    function void commit_completed_engines(ai_compute_cluster_obs obs);
+        for (int e = 0; e < 7; e++) begin
+            if (obs.engine_done[e] && !obs.engine_error[e]) begin
+                foreach (task_queue[index]) begin
+                    if (task_queue[index].launch_seen &&
+                        !opcode_is_macro(task_queue[index].opcode) &&
+                        engine_index_for_opcode(task_queue[index].opcode) == e &&
+                        task_queue[index].issue_sequence == engine_owner_seq[e]) begin
+                        verify_and_commit_full_tensor(task_queue[index].issue_sequence,
+                                                      task_queue[index].task_id,
+                                                      task_queue[index].opcode);
+                        break;
+                    end
+                end
+            end
+        end
+    endfunction
+
     function void retire_no_completion_task(ai_compute_cluster_obs obs);
         task_lifecycle_t item;
         if (!obs.event_valid) return;
@@ -726,6 +748,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
         reset_active_previous = 1'b0;
 
         capture_task_descriptor(obs);
+        commit_completed_engines(obs);
         match_task_launch(obs);
         start_task_completion(obs);
         accept_task_completion_word(obs);

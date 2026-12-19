@@ -154,6 +154,52 @@ static int test_timeout_fault_recover_and_cnm_disable(void)
     return 0;
 }
 
+static int test_phase10_fifo_ranges(void)
+{
+    nma_mock_ctx_t ctx;
+    nma_hal_t hal;
+    nma_dev_t dev;
+    nma_config_t cfg;
+    nma_desc_t d[2];
+    nma_completion_t cpl;
+    uint16_t ids[2];
+    nma_hal_mock_init(&ctx, &hal, NMA_SPAD_BYTES_512K, 1u);
+    nma_config_default(&cfg);
+    CHECK(nma_init(&dev, &hal, &cfg) == NMA_OK);
+    nma_desc_init_compute(&d[0], NMA_OP_VDOT_INT8, 0u, 0x4000u, 0x4040u, 0u, 0x4080u,
+                          1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    d[1] = d[0];
+    CHECK(nma_spad_write32(&dev, 0x4000u, 0x01010101u) == NMA_OK);
+    CHECK(nma_spad_write32(&dev, 0x4040u, 0x02020202u) == NMA_OK);
+    CHECK(nma_submit_batch(&dev, d, 2u, ids) == NMA_OK);
+    CHECK(nma_wait(&dev, ids[1], &cpl, 1000u) == NMA_ERR_BUSY);
+    CHECK(dev.sw_cplq_head == 0u);
+    nma_desc_set_task_id(&d[0], ids[0]);
+    CHECK(nma_submit(&dev, d, NULL) == NMA_ERR_BUSY);
+    CHECK(nma_wait(&dev, ids[0], &cpl, 1000u) == NMA_OK && cpl.task_id == ids[0]);
+    CHECK(nma_wait(&dev, ids[1], &cpl, 1000u) == NMA_OK && cpl.task_id == ids[1]);
+    CHECK(nma_dma_load(&dev, UINT64_MAX - 3u, 0x4000u, 2u, 1000u) == NMA_ERR_RANGE);
+    CHECK(nma_dma_store_2d(&dev, 0x4000u, UINT64_MAX - 15u, 4u, 2u, 16u, 16u, 1000u) == NMA_ERR_RANGE);
+    nma_desc_init_qdma_1d(&d[0], 0u, UINT64_MAX - 3u, 0x4000u, 2u, 0, 0, 0u, 0u, 0u);
+    CHECK(nma_submit(&dev, d, NULL) == NMA_ERR_RANGE);
+    nma_config_default(&cfg);
+    cfg.cplq_base = 64u;
+    CHECK(nma_init(&dev, &hal, &cfg) == NMA_ERR_RANGE);
+    CHECK(dev.initialized && dev.cfg.cplq_base == 0x2000u);
+    nma_config_default(&cfg);
+    cfg.cmdq_external = 1;
+    cfg.cmdq_base = 0x100008000ULL;
+    CHECK(nma_init(&dev, &hal, &cfg) == NMA_OK);
+    CHECK(nma_dma_load(&dev, 0x8000u, 0x4000u, 4u, 1000u) == NMA_ERR_RANGE);
+    CHECK(nma_spad_write32(&dev, 0x5000u, 0x8000u) == NMA_OK);
+    CHECK(nma_dma_gather(&dev, 0, 0x4000u, 0x5000u, 4u, 1u, 16u, 1000u) == NMA_ERR_RANGE);
+    CHECK(nma_spad_write32(&dev, 0x5000u, 0x8001u) == NMA_OK);
+    CHECK(nma_dma_gather(&dev, 0, 0x4000u, 0x5000u, 4u, 1u, 16u, 1000u) == NMA_ERR_ALIGN);
+    nma_desc_init_qdma_1d(&d[0], 0u, 0x8000u, 0x4000u, 4u, 0, 0, 0u, 0u, 0u);
+    CHECK(nma_submit(&dev, d, NULL) == NMA_ERR_RANGE);
+    return 0;
+}
+
 static int test_golden_math_sanity(void)
 {
     uint16_t fa[2] = { 0x3c00u, 0x4000u }; /* 1.0, 2.0 */
@@ -171,7 +217,8 @@ int main(void)
     if (test_spad_and_dma_boundaries() != 0) return 1;
     if (test_cmdq_wrap_and_vdot() != 0) return 1;
     if (test_timeout_fault_recover_and_cnm_disable() != 0) return 1;
+    if (test_phase10_fifo_ranges() != 0) return 1;
     if (test_golden_math_sanity() != 0) return 1;
-    printf("PASS: test_driver_mock (all 5 suites)\n");
+    printf("PASS: test_driver_mock (all 6 suites)\n");
     return 0;
 }

@@ -1,10 +1,226 @@
 #include "nma_operators.h"
 #include "nma_golden.h"
 #include <string.h>
+#include <stdlib.h>
 
 #define GEMM_TILE_M 16u
 #define GEMM_TILE_N 16u
 #define GEMM_TILE_K 16u
+
+/* Packed 16x16 slots retain the exact original per-K accumulation order. */
+#define TILE_BYTES 256u
+#define C_TILE_BYTES 1024u
+
+static nma_status_t run_batches(nma_rt_ctx_t *rt, const nma_desc_t *descs, uint32_t count)
+{
+    uint32_t limit = rt->batch_size;
+    if (limit > rt->dev->cfg.cmdq_size - 1u) limit = rt->dev->cfg.cmdq_size - 1u;
+    if (limit > rt->dev->cfg.cplq_size - 1u) limit = rt->dev->cfg.cplq_size - 1u;
+    if (!limit) return NMA_ERR_INVAL;
+    while (count) {
+        uint32_t n = count < limit ? count : limit;
+        nma_status_t st = nma_rt_submit_wait(rt, descs, n);
+        if (st != NMA_OK) return st;
+        count -= n;
+        descs += n;
+    }
+    return NMA_OK;
+}
+
+static void pack_a_slot(const int8_t *a, uint32_t k, uint32_t row, uint32_t col,
+                        uint32_t tm, uint32_t tk, uint32_t *slot)
+{
+    int8_t sub[TILE_BYTES];
+    uint32_t r;
+    for (r = 0; r < tm; ++r) memcpy(sub + r * tk, a + (size_t)(row + r) * k + col, tk);
+    nma_layout_pack_matrix_a(sub, tm, tk, slot);
+}
+
+static void pack_b_slot(const int8_t *b, uint32_t n, uint32_t row, uint32_t col,
+                        uint32_t tk, uint32_t tn, uint32_t *slot)
+{
+    int8_t sub[TILE_BYTES];
+    uint32_t r;
+    for (r = 0; r < tk; ++r) memcpy(sub + r * tn, b + (size_t)(row + r) * n + col, tn);
+    nma_layout_pack_matrix_b(sub, tk, tn, slot);
+}
+
+static void tile_desc(nma_desc_t *d, uint32_t a, uint32_t b, uint32_t c,
+                      uint32_t tm, uint32_t tn, uint32_t tk, uint32_t part,
+                      uint16_t ready)
+{
+    nma_desc_init_compute(d, NMA_OP_TENSOR_GEMM, 0, a, b, 0, c,
+                          (uint16_t)tm, (uint16_t)tn, (uint16_t)(tk / 4u),
+                          part ? NMA_DESC_F_GEMM_ACC : 0u, 0, 0, 0,
+                          0, 0, 0, 0, 0, ready, 0, ready);
+}
+
+static nma_status_t gemm_optimized(nma_rt_ctx_t *rt, const int8_t *a, const int8_t *b,
+                                  int32_t *c, int8_t *post, uint32_t m, uint32_t n,
+                                  uint32_t k, uint8_t req_shift, int gelu)
+{
+    uint32_t mt = (m + 15u) / 16u, nt = (n + 15u) / 16u, kt = (k + 15u) / 16u;
+    uint32_t mark = rt->spad.cursor, ddmark = rt->ddr_cursor;
+    uint32_t sp_a, sp_b, sp_c, sp_q = 0, mi, ni, ki, ti, r;
+    uint32_t a_slots = rt->mode == NMA_RT_M2 ? kt : mt * kt;
+    uint32_t b_slots = rt->mode == NMA_RT_M2 ? kt : nt * kt;
+    uint32_t c_slots = rt->mode == NMA_RT_M2 ? 1u : mt * nt;
+    uint32_t b_resident_slots = rt->mode == NMA_RT_M4 ? 2u * kt : b_slots;
+    uint32_t *ap = NULL, *bp = NULL;
+    nma_status_t st = NMA_ERR_RANGE;
+    if (mt > 64u || nt > 64u || kt > 64u ||
+        (uint64_t)a_slots * TILE_BYTES + (uint64_t)b_resident_slots * TILE_BYTES +
+        (uint64_t)c_slots * (C_TILE_BYTES + (post ? TILE_BYTES : 0u)) > nma_spad_alloc_free_bytes(&rt->spad))
+        return st;
+    if (nma_spad_alloc_bytes(&rt->spad, a_slots * TILE_BYTES, 16u, &sp_a) != NMA_OK ||
+        nma_spad_alloc_bytes(&rt->spad, b_resident_slots * TILE_BYTES, 16u, &sp_b) != NMA_OK ||
+        nma_spad_alloc_bytes(&rt->spad, c_slots * C_TILE_BYTES, 16u, &sp_c) != NMA_OK ||
+        (post && nma_spad_alloc_bytes(&rt->spad, TILE_BYTES, 16u, &sp_q) != NMA_OK))
+        goto done;
+    if (rt->trace_map) {
+        rt->trace_map(rt, "A_packed", sp_a, a_slots * TILE_BYTES);
+        rt->trace_map(rt, rt->mode == NMA_RT_M4 ? "B_double_buffer" : "B_packed", sp_b,
+                      b_resident_slots * TILE_BYTES);
+        rt->trace_map(rt, "C_accumulator", sp_c, c_slots * C_TILE_BYTES);
+        if (post) rt->trace_map(rt, "requant", sp_q, TILE_BYTES);
+    }
+    ap = calloc(a_slots * TILE_BYTES / 4u, sizeof(*ap));
+    bp = calloc(b_slots * TILE_BYTES / 4u, sizeof(*bp));
+    if (!ap || !bp) goto done;
+
+    if (rt->mode >= NMA_RT_M3) {
+        for (mi = 0; mi < mt; ++mi)
+            for (ki = 0; ki < kt; ++ki)
+                pack_a_slot(a, k, mi * 16u, ki * 16u,
+                            m - mi * 16u < 16u ? m - mi * 16u : 16u,
+                            k - ki * 16u < 16u ? k - ki * 16u : 16u,
+                            ap + (mi * kt + ki) * TILE_BYTES / 4u);
+        for (ni = 0; ni < nt; ++ni)
+            for (ki = 0; ki < kt; ++ki)
+                pack_b_slot(b, n, ki * 16u, ni * 16u,
+                            k - ki * 16u < 16u ? k - ki * 16u : 16u,
+                            n - ni * 16u < 16u ? n - ni * 16u : 16u,
+                            bp + (ni * kt + ki) * TILE_BYTES / 4u);
+        st = nma_rt_stage_to_spad(rt, ap, sp_a, a_slots * TILE_BYTES);
+        if (st == NMA_OK && rt->mode == NMA_RT_M3)
+            st = nma_rt_stage_to_spad(rt, bp, sp_b, b_slots * TILE_BYTES);
+        if (st != NMA_OK) goto done;
+        rt->stats.resident_reuses += (uint64_t)mt * kt * (nt - 1u);
+        if (rt->mode == NMA_RT_M3) rt->stats.resident_reuses += (uint64_t)nt * kt * (mt - 1u);
+    }
+
+    for (ti = 0; ti < mt * nt;) {
+        nma_desc_t ds[130]; /* Two output tiles, each with <=64 K descriptors and one load. */
+        uint32_t count = 0, slot, group = (rt->mode == NMA_RT_M4 && ti + 1u < mt * nt) ? 2u : 1u;
+        if (rt->mode == NMA_RT_M4) {
+            uint32_t events;
+            st = nma_reg_read(rt->dev, NMA_REG_EVENT_STATUS, &events);
+            if (st != NMA_OK || (events & 3u) || !rt->dev->cfg.event_on_complete) {
+                st = NMA_ERR_STATE; goto done;
+            }
+        }
+        for (slot = 0; slot < group; ++slot) {
+            uint32_t index = ti + slot;
+            uint32_t aa, bb, cc, tm, tn;
+            uint16_t ready = 0;
+            mi = index / nt; ni = index % nt;
+            tm = m - mi * 16u < 16u ? m - mi * 16u : 16u;
+            tn = n - ni * 16u < 16u ? n - ni * 16u : 16u;
+            aa = sp_a + (rt->mode == NMA_RT_M2 ? 0u : mi * kt * TILE_BYTES);
+            bb = sp_b + (rt->mode == NMA_RT_M2 ? 0u : ni * kt * TILE_BYTES);
+            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : index * C_TILE_BYTES);
+            if (rt->mode == NMA_RT_M2) {
+                for (ki = 0; ki < kt; ++ki) {
+                    uint32_t tk = k - ki * 16u < 16u ? k - ki * 16u : 16u;
+                    pack_a_slot(a, k, mi * 16u, ki * 16u, tm, tk, ap + ki * TILE_BYTES / 4u);
+                    pack_b_slot(b, n, ki * 16u, ni * 16u, tk, tn, bp + ki * TILE_BYTES / 4u);
+                }
+                st = nma_rt_stage_to_spad(rt, ap, aa, kt * TILE_BYTES);
+                if (st == NMA_OK) st = nma_rt_stage_to_spad(rt, bp, bb, kt * TILE_BYTES);
+                if (st != NMA_OK) goto done;
+            }
+            if (rt->mode == NMA_RT_M4) {
+                uint64_t ddr;
+                ready = (uint16_t)(1u << slot);
+                bb = sp_b + slot * kt * TILE_BYTES;
+                st = nma_rt_ddr_alloc(rt, kt * TILE_BYTES, &ddr);
+                if (st == NMA_OK) st = nma_rt_ddr_write(rt, ddr, bp + ni * kt * TILE_BYTES / 4u, kt * TILE_BYTES);
+                if (st != NMA_OK) goto done;
+                nma_desc_init_qdma_1d(&ds[count++], 0, ddr, bb, (uint16_t)(kt * TILE_BYTES / 4u),
+                                      0, 0, 0, ready, 0);
+            }
+            for (ki = 0; ki < kt; ++ki)
+                tile_desc(&ds[count++], aa + ki * TILE_BYTES, bb + ki * TILE_BYTES, cc, tm, tn,
+                          k - ki * 16u < 16u ? k - ki * 16u : 16u, ki, ki == 0 ? ready : 0);
+        }
+        st = run_batches(rt, ds, count);
+        if (st != NMA_OK) goto done;
+        /* Both queued buffer owners have retired; DDR and the two B slots are reusable. */
+        rt->ddr_cursor = ddmark;
+        if (rt->mode == NMA_RT_M4) {
+            uint32_t events;
+            st = nma_reg_read(rt->dev, NMA_REG_EVENT_STATUS, &events);
+            if (st != NMA_OK || (events & 3u)) { st = NMA_ERR_STATE; goto done; }
+        }
+        for (slot = 0; slot < group; ++slot) {
+            uint32_t index = ti + slot;
+            uint32_t tm, tn, cc;
+            mi = index / nt; ni = index % nt;
+            tm = m - mi * 16u < 16u ? m - mi * 16u : 16u;
+            tn = n - ni * 16u < 16u ? n - ni * 16u : 16u;
+            cc = sp_c + (rt->mode == NMA_RT_M2 ? 0u : index * C_TILE_BYTES);
+            if (post) {
+                int8_t q[TILE_BYTES];
+                nma_desc_t d;
+                if (gelu) {
+                    nma_desc_init_compute(&d, NMA_OP_GELU_Q8_8, 0, cc, 0, 0, cc,
+                                          1, 1, (uint16_t)(tm * tn), 0, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0, 0, 0);
+                    st = nma_rt_submit_wait(rt, &d, 1);
+                    if (st != NMA_OK) goto done;
+                }
+                nma_desc_init_compute(&d, NMA_OP_REQUANT_I8, 0, cc, 0, 0, sp_q,
+                                      1, 1, (uint16_t)(tm * tn),
+                                      NMA_DESC_F_PACK_I8 | NMA_DESC_F_SFU_LUT_OR_RND, req_shift, 0, 0,
+                                      0, 0, 0, 0, 0, 0, 0, 0);
+                st = nma_rt_submit_wait(rt, &d, 1);
+                if (st == NMA_OK) st = nma_rt_read_from_spad(rt, sp_q, q, tm * tn);
+                if (st != NMA_OK) goto done;
+                for (r = 0; r < tm; ++r)
+                    memcpy(post + (size_t)(mi * 16u + r) * n + ni * 16u, q + r * tn, tn);
+                rt->stats.intermediate_bytes_saved += (uint64_t)tm * tn * (gelu ? 16u : 8u);
+                rt->stats.hw_ops += gelu ? 2u : 1u;
+            } else {
+                int32_t tile[TILE_BYTES];
+                st = nma_rt_read_from_spad(rt, cc, tile, tm * tn * 4u);
+                if (st != NMA_OK) goto done;
+                for (r = 0; r < tm; ++r)
+                    memcpy(c + (size_t)(mi * 16u + r) * n + ni * 16u, tile + r * tn, tn * 4u);
+            }
+        }
+        ti += group;
+    }
+    rt->stats.hw_ops++;
+    rt->stats.tiles_executed += mt * nt * kt;
+    rt->stats.gemm_hw_macs += (uint64_t)m * n * k;
+    st = NMA_OK;
+done:
+    free(ap); free(bp);
+    if (st == NMA_OK) rt->ddr_cursor = ddmark;
+    nma_spad_alloc_release(&rt->spad, mark);
+    return st == NMA_OK && rt->spad.fault ? NMA_ERR_HW_ERROR : st;
+}
+
+nma_status_t nma_op_int8_gemm_post(nma_rt_ctx_t *rt, const int8_t *a, const int8_t *b,
+                                  int8_t *out, uint32_t m, uint32_t n, uint32_t k,
+                                  uint8_t req_shift, int gelu)
+{
+    if (!rt || !a || !b || !out || rt->mode < NMA_RT_M3 || !m || !n || !k ||
+        ((m | n | k) & 3u) || m > 1024u || n > 1024u || k > 1024u || req_shift > 31u ||
+        rt->policy == NMA_POLICY_CPU_ONLY || !rt->dev->caps.has_tensor_matrix || !rt->dev->caps.has_tensor_sfu)
+        return NMA_ERR_INVAL;
+    return gemm_optimized(rt, a, b, NULL, out, m, n, k, req_shift, gelu);
+}
 
 nma_status_t nma_op_int8_gemm(
     nma_rt_ctx_t *rt,
@@ -34,6 +250,10 @@ nma_status_t nma_op_int8_gemm(
         rt->stats.gemm_cpu_macs += (uint64_t)m * n * k;
         return NMA_OK;
     }
+
+    if (rt->mode >= NMA_RT_M2 && !bias && !accumulate && !shift && activation == NMA_ACT_NONE &&
+        m <= 1024u && n <= 1024u && k <= 1024u)
+        return gemm_optimized(rt, a, b, c, NULL, m, n, k, 0u, 0);
 
     mark = nma_spad_alloc_mark(&rt->spad);
     if (nma_spad_alloc_bytes(&rt->spad, GEMM_TILE_M * GEMM_TILE_K, 16u, &sp_a) != NMA_OK ||

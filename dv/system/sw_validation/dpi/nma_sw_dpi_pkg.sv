@@ -28,6 +28,8 @@ package nma_sw_dpi_pkg;
     export "DPI-C" task nma_dpi_sv_hw_reset;
     export "DPI-C" task nma_dpi_sv_get_irq;
     export "DPI-C" task nma_dpi_sv_get_cycles;
+    export "DPI-C" task nma_dpi_sv_obs_start;
+    export "DPI-C" task nma_dpi_sv_obs_stop;
     export "DPI-C" task nma_dpi_sv_cfg_axi_slave;
     export "DPI-C" task nma_dpi_sv_set_test_ctrl;
 
@@ -122,6 +124,37 @@ package nma_sw_dpi_pkg;
             return;
         end
         irq_val = g_vsqr.sys_vif.irq ? 32'd1 : 32'd0;
+    endtask
+
+    task automatic nma_dpi_sv_obs_start();
+        g_vsqr.sys_vif.perf_observe = 1;
+        g_vsqr.sys_vif.obs_overlap = 0;
+        g_vsqr.sys_vif.obs_matrix_overlap = 0;
+        g_vsqr.sys_vif.obs_dma_stall = 0;
+        g_vsqr.sys_vif.obs_spad_contention = 0;
+        g_vsqr.sys_vif.obs_host_conflict = 0;
+        g_vsqr.sys_vif.obs_queue_sum = 0;
+        g_vsqr.sys_vif.obs_queue_peak = 0;
+        g_vsqr.sys_vif.obs_cycles = 0;
+        g_vsqr.sys_vif.obs_desc = 0;
+        g_vsqr.sys_vif.obs_cpl = 0;
+        g_vsqr.sys_vif.obs_read_bus = 0;
+        g_vsqr.sys_vif.obs_write_bus = 0;
+        g_vsqr.sys_vif.obs_write_valid = 0;
+    endtask
+
+    task automatic nma_dpi_sv_obs_stop(output longint unsigned overlap,
+                                      output longint unsigned matrix_overlap);
+        g_vsqr.sys_vif.perf_observe = 0;
+        overlap = g_vsqr.sys_vif.obs_overlap;
+        matrix_overlap = g_vsqr.sys_vif.obs_matrix_overlap;
+        `uvm_info("PHASE11_OBS", $sformatf("[PHASE11_OBS] overlap=%0d matrix_overlap=%0d dma_stall=%0d spad_contention=%0d host_conflict=%0d queue_sum=%0d queue_peak=%0d observed_cycles=%0d descriptors=%0d completions=%0d axi_dma_read_bus=%0d axi_dma_write_bus=%0d axi_dma_write_valid=%0d",
+            overlap, matrix_overlap, g_vsqr.sys_vif.obs_dma_stall,
+            g_vsqr.sys_vif.obs_spad_contention, g_vsqr.sys_vif.obs_host_conflict,
+            g_vsqr.sys_vif.obs_queue_sum, g_vsqr.sys_vif.obs_queue_peak,
+            g_vsqr.sys_vif.obs_cycles, g_vsqr.sys_vif.obs_desc, g_vsqr.sys_vif.obs_cpl,
+            g_vsqr.sys_vif.obs_read_bus, g_vsqr.sys_vif.obs_write_bus,
+            g_vsqr.sys_vif.obs_write_valid), UVM_LOW)
     endtask
 
     task automatic nma_dpi_sv_get_cycles(output longint unsigned cycles);

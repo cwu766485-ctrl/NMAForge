@@ -17,6 +17,8 @@ extern void nma_dpi_sv_wait_cycles(uint32_t cycles);
 extern void nma_dpi_sv_hw_reset(uint32_t hold_cycles, uint32_t reset_ddr);
 extern void nma_dpi_sv_get_irq(uint32_t *irq_val);
 extern void nma_dpi_sv_get_cycles(uint64_t *cycles);
+extern void nma_dpi_sv_obs_start(void);
+extern void nma_dpi_sv_obs_stop(uint64_t *overlap, uint64_t *matrix_overlap);
 extern void nma_dpi_sv_cfg_axi_slave(uint32_t ar_gap, uint32_t aw_gap,
                                      uint32_t r_gap, uint32_t w_gap,
                                      uint32_t jitter_en, uint32_t ooo_en,

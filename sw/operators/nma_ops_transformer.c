@@ -290,7 +290,7 @@ nma_status_t nma_op_ffn(
     nma_desc_init_compute(&d, NMA_OP_TENSOR_GEMM, 0u, sp_req, sp_wd, 0u, sp_down,
                           (uint16_t)seq_len, (uint16_t)d_model, (uint16_t)(d_ff / 4u),
                           0u, down_shift, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
-    nma_rt_graph_add(&g, &d, ev3, ev4, ev3);
+    nma_rt_graph_add(&g, &d, ev3, (residual_i32 || gamma_q15) ? ev4 : 0u, ev3);
 
     {
         uint32_t norm_src = sp_down;
@@ -300,7 +300,7 @@ nma_status_t nma_op_ffn(
             nma_desc_init_compute(&d, NMA_OP_RESIDUAL_I32, 0u, sp_down, sp_res, 0u, res_dst,
                                   1u, 1u, (uint16_t)(seq_len * d_model),
                                   0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
-            nma_rt_graph_add(&g, &d, ev4, ev5, ev4);
+            nma_rt_graph_add(&g, &d, ev4, gamma_q15 ? ev5 : 0u, ev4);
             norm_src = res_dst;
             norm_wait = ev5;
         }

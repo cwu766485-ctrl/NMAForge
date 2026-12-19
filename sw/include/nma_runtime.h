@@ -44,11 +44,27 @@ typedef struct {
     uint8_t      in_ddr;
 } nma_tensor_t;
 
+typedef enum {
+    NMA_RT_M0 = 0, NMA_RT_M1, NMA_RT_M2, NMA_RT_M3, NMA_RT_M4
+} nma_rt_mode_t;
+
+#define NMA_SPAD_MAX_OBJECTS 64u
+typedef struct {
+    uint32_t start, bytes, logical_bytes, previous_cursor;
+} nma_spad_object_t;
+
 typedef struct {
     uint32_t base;
     uint32_t limit;
     uint32_t cursor;
-    uint32_t highwater;
+    uint32_t highwater, layer_highwater;
+    void (*trace)(void *ctx, int allocated, uint32_t addr, uint32_t bytes);
+    void *trace_ctx;
+    nma_dev_t *dev;
+    uint32_t generation, count, total_allocations, guard_checks;
+    uint8_t guards, fault;
+    uint64_t validation_ticks;
+    nma_spad_object_t objects[NMA_SPAD_MAX_OBJECTS];
 } nma_spad_alloc_t;
 
 typedef struct {
@@ -58,6 +74,10 @@ typedef struct {
     uint64_t gemm_hw_macs; /* Shape-based count of successfully completed GEMM operations. */
     uint64_t gemm_cpu_macs; /* Shape-based count of CPU GEMM fallback operations. */
     uint64_t mmio_bytes_in; /* Payload bytes staged by AXI-Lite. */
+    uint64_t ddr_host_bytes_in, ddr_host_bytes_out, ddr_host_ticks;
+    uint64_t resident_reuses, intermediate_bytes_saved;
+    uint64_t descriptors, completions;
+    uint32_t ddr_highwater;
     uint64_t mmio_bytes_out; /* Payload bytes retrieved by AXI-Lite. */
 } nma_rt_stats_t;
 
@@ -74,20 +94,37 @@ typedef struct {
     nma_spad_alloc_t  spad;
     nma_exec_policy_t policy;
     uint32_t          timeout_ticks;
+    nma_rt_mode_t     mode;
+    uint32_t          dma_threshold, batch_size;
+    uint64_t          ddr_base;
+    uint32_t          ddr_size, ddr_cursor;
+    uint32_t          layer_index;
+    uint64_t          layer_ticks[16], layer_validation_ticks[16], layer_ddr_ticks[16];
+    uint32_t          layer_spad_highwater[16], layer_allocations[16];
+    uint64_t          layer_reuses[16], layer_intermediate_saved[16];
+    void             (*trace_map)(void *ctx, const char *role, uint32_t addr, uint32_t bytes);
     uint8_t           check_alloc_bounds; /* Verify MMIO staging is inside the active arena. */
     nma_rt_stats_t    stats;
 } nma_rt_ctx_t;
 
 /* Runtime lifecycle & stats */
 nma_status_t nma_rt_init(nma_rt_ctx_t *rt, nma_dev_t *dev, nma_exec_policy_t policy);
+nma_status_t nma_rt_configure(nma_rt_ctx_t *rt, nma_rt_mode_t mode,
+                              uint32_t threshold, uint32_t batch_size,
+                              uint64_t ddr_base, uint32_t ddr_size);
+nma_status_t nma_rt_ddr_alloc(nma_rt_ctx_t *rt, uint32_t bytes, uint64_t *addr);
+nma_status_t nma_rt_ddr_write(nma_rt_ctx_t *rt, uint64_t addr, const void *src, uint32_t bytes);
+nma_status_t nma_rt_ddr_read(nma_rt_ctx_t *rt, uint64_t addr, void *dst, uint32_t bytes);
+nma_status_t nma_rt_submit_wait(nma_rt_ctx_t *rt, const nma_desc_t *descs, uint32_t count);
 void         nma_rt_reset_stats(nma_rt_ctx_t *rt);
 
 /* Capacity-aware SPAD arena allocator (reserves CMDQ + CPLQ) */
-nma_status_t nma_spad_alloc_init(nma_spad_alloc_t *alloc, const nma_dev_t *dev);
+nma_status_t nma_spad_alloc_init(nma_spad_alloc_t *alloc, nma_dev_t *dev);
 nma_status_t nma_spad_alloc_bytes(nma_spad_alloc_t *alloc, uint32_t bytes,
                                   uint32_t align, uint32_t *out_addr);
 uint32_t     nma_spad_alloc_mark(const nma_spad_alloc_t *alloc);
 void         nma_spad_alloc_release(nma_spad_alloc_t *alloc, uint32_t mark);
+int          nma_spad_alloc_contains(const nma_spad_alloc_t *alloc, uint32_t addr, uint32_t bytes);
 uint32_t     nma_spad_alloc_free_bytes(const nma_spad_alloc_t *alloc);
 
 /* Tensor staging (Host -> SPAD, SPAD -> Host) */

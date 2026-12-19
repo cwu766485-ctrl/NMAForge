@@ -23,7 +23,7 @@ static int expect_desc_error(nma_dev_t *dev, const nma_desc_t *bad_desc, uint8_t
     nma_completion_t cpl;
     uint16_t tid = 0u;
     nma_dpi_sv_set_test_ctrl(0u, 0u, 0u);
-    SW_CHECK_OK(nma_submit(dev, bad_desc, &tid));
+    SW_CHECK_OK(nma_submit_raw(dev, bad_desc, &tid));
     SW_CHECK(nma_wait(dev, tid, &cpl, 50000u) == NMA_ERR_HW_ERROR);
     SW_CHECK(cpl.status == NMA_CPL_STATUS_ERROR);
     SW_CHECK(cpl.error_code == exp_err);

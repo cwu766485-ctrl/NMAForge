@@ -110,6 +110,40 @@ module tb_ai_accel_uvm;
     cover property (@(posedge aclk) disable iff (!aresetn)
         dut.core_abort && dut.dma_u.rd_outstanding != 0);
 
+    // Passive cycle/AXI observations for Phase 11. Host DDR writes are
+    // outside AXI4 DMA accounting; a read beat is counted at its AxSIZE.
+    logic [2:0] obs_rsize[16], obs_wsize;
+    wire [31:0] obs_depth = (dut.cmdq_tail >= dut.processor_cmdq_head) ?
+        dut.cmdq_tail - dut.processor_cmdq_head :
+        dut.cmdq_size - dut.processor_cmdq_head + dut.cmdq_tail;
+    always @(posedge aclk) if (aresetn && sys_ctrl.perf_observe) begin
+        sys_ctrl.obs_cycles++;
+        sys_ctrl.obs_queue_sum += obs_depth;
+        if (obs_depth > sys_ctrl.obs_queue_peak) sys_ctrl.obs_queue_peak = obs_depth;
+        if (dut.desc_done) sys_ctrl.obs_desc++;
+        if (dut.cpl_done) sys_ctrl.obs_cpl++;
+        if (dut.dma_busy && dut.core_busy) sys_ctrl.obs_overlap++;
+        if (dut.dma_busy && dut.matrix_busy) sys_ctrl.obs_matrix_overlap++;
+        if ((axi4.arvalid && axi4.arid != 0 && !axi4.arready) ||
+            (axi4.awvalid && !axi4.awready) ||
+            (axi4.rvalid && axi4.rid != 0 && !axi4.rready) ||
+            (axi4.wvalid && !axi4.wready)) sys_ctrl.obs_dma_stall++;
+        if ((dut.dma_spad_valid || dut.dma_spad_line_valid) &&
+            (dut.banked_read_valid || dut.matrix_line_valid ||
+             (dut.core_spad_valid && (dut.dma_spad_line_valid ||
+              dut.core_spad_addr[3:2] == dut.dma_spad_addr_o[3:2]))))
+            sys_ctrl.obs_spad_contention++;
+        if (dut.spad_subsystem_u.scratchpad_u.host_conflict) sys_ctrl.obs_host_conflict++;
+        if (axi4.arvalid && axi4.arready) obs_rsize[axi4.arid] = axi4.arsize;
+        if (axi4.awvalid && axi4.awready) obs_wsize = axi4.awsize;
+        if (axi4.rvalid && axi4.rready && axi4.rid != 0)
+            sys_ctrl.obs_read_bus += 64'd1 << obs_rsize[axi4.rid];
+        if (axi4.wvalid && axi4.wready) begin
+            sys_ctrl.obs_write_bus += 64'd1 << obs_wsize;
+            sys_ctrl.obs_write_valid += $countones(axi4.wstrb);
+        end
+    end
+
     // 512 KiB DDR model (131072 x 32-bit words) with high-addr alias for 64-bit pointer tests
     axi_memory_model #(
         .WORDS(131072),

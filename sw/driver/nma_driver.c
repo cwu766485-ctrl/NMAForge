@@ -31,6 +31,28 @@ static uint32_t ring_next(uint32_t ptr, uint32_t size)
     return (ptr + 1u >= size) ? 0u : (ptr + 1u);
 }
 
+static int span_fits(uint64_t addr, uint64_t bytes)
+{
+    return bytes != 0u && bytes - 1u <= UINT64_MAX - addr;
+}
+
+static int spans_overlap(uint64_t a, uint64_t as, uint64_t b, uint64_t bs)
+{
+    return a <= b ? b - a < as : a - b < bs;
+}
+
+static int id_pending(const nma_dev_t *dev, uint16_t id)
+{
+    return (dev->pending_ids[id / 8u] & (1u << (id % 8u))) != 0u;
+}
+
+static void set_id_pending(nma_dev_t *dev, uint16_t id, int pending)
+{
+    uint8_t mask = (uint8_t)(1u << (id % 8u));
+    if (pending) dev->pending_ids[id / 8u] |= mask;
+    else dev->pending_ids[id / 8u] &= (uint8_t)~mask;
+}
+
 static int is_timed_out(nma_dev_t *dev, uint64_t start_tick, uint32_t poll_iters,
                         uint32_t timeout_ticks)
 {
@@ -177,12 +199,16 @@ static nma_status_t program_queues_and_ctrl(nma_dev_t *dev)
 
     dev->sw_cmdq_tail = 0u;
     dev->sw_cplq_head = 0u;
+    memset(dev->pending_ids, 0, sizeof(dev->pending_ids));
+    dev->generation++;
+    dev->recovery_required = 0;
     return NMA_OK;
 }
 
 nma_status_t nma_init(nma_dev_t *dev, const nma_hal_t *hal, const nma_config_t *cfg)
 {
     nma_config_t local_cfg;
+    nma_dev_t candidate;
     nma_status_t st;
     uint64_t cmdq_bytes;
     uint64_t cplq_bytes;
@@ -192,15 +218,12 @@ nma_status_t nma_init(nma_dev_t *dev, const nma_hal_t *hal, const nma_config_t *
     if (!dev || !hal || !hal->read32 || !hal->write32)
         return NMA_ERR_INVAL;
 
-    memset(dev, 0, sizeof(*dev));
-    dev->hal = hal;
-    dev->next_task_id = 1u;
+    if (cfg) local_cfg = *cfg;
+    else nma_config_default(&local_cfg);
+    memset(&candidate, 0, sizeof(candidate));
+    candidate.hal = hal;
+    candidate.next_task_id = 1u;
 
-    if (cfg) {
-        local_cfg = *cfg;
-    } else {
-        nma_config_default(&local_cfg);
-    }
 
     if (local_cfg.cmdq_size < 2u || local_cfg.cplq_size < 2u)
         return NMA_ERR_INVAL;
@@ -209,32 +232,39 @@ nma_status_t nma_init(nma_dev_t *dev, const nma_hal_t *hal, const nma_config_t *
     if (local_cfg.dma_read_outstanding > 4u)
         return NMA_ERR_INVAL;
 
-    st = nma_probe(dev, NULL);
+    st = nma_probe(&candidate, NULL);
     if (st != NMA_OK)
         return st;
 
-    if (dev->caps.version != NMA_VERSION_A10 || dev->caps.spad_bytes == 0u)
+    if (candidate.caps.version != NMA_VERSION_A10 || candidate.caps.spad_bytes == 0u)
         return NMA_ERR_UNSUPPORTED;
 
     cplq_bytes = (uint64_t)local_cfg.cplq_size * NMA_COMPLETION_BYTES;
-    if ((uint64_t)local_cfg.cplq_base + cplq_bytes > (uint64_t)dev->caps.spad_bytes)
+    if ((uint64_t)local_cfg.cplq_base + cplq_bytes > (uint64_t)candidate.caps.spad_bytes)
         return NMA_ERR_RANGE;
 
+    cmdq_bytes = (uint64_t)local_cfg.cmdq_size * NMA_DESC_BYTES;
+    if (!span_fits(local_cfg.cmdq_base, cmdq_bytes)) return NMA_ERR_RANGE;
     if (!local_cfg.cmdq_external) {
         if ((local_cfg.cmdq_base >> 32) != 0u)
             return NMA_ERR_RANGE;
-        cmdq_bytes = (uint64_t)local_cfg.cmdq_size * NMA_DESC_BYTES;
-        if (local_cfg.cmdq_base + cmdq_bytes > (uint64_t)dev->caps.spad_bytes)
+        if (local_cfg.cmdq_base + cmdq_bytes > (uint64_t)candidate.caps.spad_bytes ||
+            spans_overlap(local_cfg.cmdq_base, cmdq_bytes, local_cfg.cplq_base, cplq_bytes))
             return NMA_ERR_RANGE;
-    } else if (!dev->hal->ddr_write) {
-        return NMA_ERR_INVAL;
+    } else {
+        uint64_t mapped;
+        if (!candidate.hal->ddr_write) return NMA_ERR_INVAL;
+        if (candidate.hal->ddr_map &&
+            candidate.hal->ddr_map(candidate.hal->ctx, local_cfg.cmdq_base, cmdq_bytes, &mapped) != 0)
+            return NMA_ERR_RANGE;
     }
 
-    st_reg = hal_rd32(dev, NMA_REG_STATUS);
-    dma_reg = hal_rd32(dev, NMA_REG_DMA_STATUS);
+    st_reg = hal_rd32(&candidate, NMA_REG_STATUS);
+    dma_reg = hal_rd32(&candidate, NMA_REG_DMA_STATUS);
     if ((st_reg & NMA_STATUS_BUSY) || (dma_reg & NMA_DMA_STATUS_BUSY))
         return NMA_ERR_BUSY;
 
+    *dev = candidate;
     dev->cfg = local_cfg;
     st = program_queues_and_ctrl(dev);
     if (st != NMA_OK)
@@ -274,7 +304,7 @@ static nma_status_t check_spad_range(const nma_dev_t *dev, uint32_t addr, uint64
         return NMA_ERR_ALIGN;
     if (bytes == 0u)
         return NMA_ERR_INVAL;
-    if ((uint64_t)addr + bytes > (uint64_t)dev->caps.spad_bytes)
+    if (addr > dev->caps.spad_bytes || bytes > (uint64_t)dev->caps.spad_bytes - addr)
         return NMA_ERR_RANGE;
     return NMA_OK;
 }
@@ -388,19 +418,68 @@ static nma_status_t poll_dma_done(nma_dev_t *dev, uint32_t timeout_ticks)
     return st;
 }
 
+static int dma_external_fits(const nma_dev_t *dev, uint64_t addr, uint64_t span)
+{
+    uint64_t canonical = addr, cmdq = dev->cfg.cmdq_base;
+    uint64_t cmd_bytes = (uint64_t)dev->cfg.cmdq_size * NMA_DESC_BYTES;
+    if (!span_fits(addr, span)) return 0;
+    if (dev->hal->ddr_map) {
+        if (dev->hal->ddr_map(dev->hal->ctx, addr, span, &canonical) != 0) return 0;
+        if (dev->cfg.cmdq_external &&
+            dev->hal->ddr_map(dev->hal->ctx, cmdq, cmd_bytes, &cmdq) != 0) return 0;
+    }
+    return !dev->cfg.cmdq_external || !spans_overlap(canonical, span, cmdq, cmd_bytes);
+}
+
+static nma_status_t check_dma_spad(const nma_dev_t *dev, uint32_t addr, uint64_t bytes)
+{
+    nma_status_t st = check_spad_range(dev, addr, bytes);
+    if (st != NMA_OK) return st;
+    if ((!dev->cfg.cmdq_external &&
+         spans_overlap(addr, bytes, dev->cfg.cmdq_base, (uint64_t)dev->cfg.cmdq_size * NMA_DESC_BYTES)) ||
+        spans_overlap(addr, bytes, dev->cfg.cplq_base, (uint64_t)dev->cfg.cplq_size * NMA_COMPLETION_BYTES))
+        return NMA_ERR_RANGE;
+    return NMA_OK;
+}
+
+static nma_status_t validate_qdma(const nma_dev_t *dev, const nma_desc_t *d)
+{
+    uint32_t rows = d->word[5] & 0xffffu;
+    uint32_t words = d->word[6] & 0xffffu;
+    uint64_t ext = ((uint64_t)d->word[2] << 32) | d->word[1];
+    uint32_t spad = d->word[4];
+    uint64_t ext_span = (uint64_t)words * 4u;
+    uint64_t spad_span = ext_span;
+    if (!words) return NMA_ERR_INVAL;
+    if ((ext & 3u) || (spad & 3u)) return NMA_ERR_ALIGN;
+    if (rows) {
+        if ((d->word[10] | d->word[12]) & 3u) return NMA_ERR_ALIGN;
+        ext_span += (uint64_t)(rows - 1u) * d->word[10];
+        spad_span += (uint64_t)(rows - 1u) * d->word[12];
+    }
+    if (d->word[7] & NMA_DESC_F_DMA_EXPAND_I4) {
+        if (rows || (words & 63u) || (ext & 255u) || (spad & 15u) ||
+            (d->word[7] & NMA_DESC_F_DMA_STORE)) return NMA_ERR_INVAL;
+        spad_span = (uint64_t)(words / 64u) * 480u;
+    }
+    if (!dma_external_fits(dev, ext, ext_span)) return NMA_ERR_RANGE;
+    return check_dma_spad(dev, spad, spad_span);
+}
+
 static nma_status_t run_dma_1d(nma_dev_t *dev, uint64_t ext_addr, uint32_t spad_addr,
                                uint32_t words, int is_store, uint32_t timeout_ticks)
 {
     nma_status_t st;
     uint32_t cfg_reg;
 
-    if (!dev || !dev->initialized)
+    if (!dev || !dev->initialized || dev->recovery_required)
         return NMA_ERR_STATE;
     if ((ext_addr & 3u) != 0u || (spad_addr & 3u) != 0u)
         return NMA_ERR_ALIGN;
     if (words == 0u || words > 65535u)
         return NMA_ERR_INVAL;
-    st = check_spad_range(dev, spad_addr, (uint64_t)words * 4u);
+    if (!dma_external_fits(dev, ext_addr, (uint64_t)words * 4u)) return NMA_ERR_RANGE;
+    st = check_dma_spad(dev, spad_addr, (uint64_t)words * 4u);
     if (st != NMA_OK)
         return st;
     if ((hal_rd32(dev, NMA_REG_STATUS) & NMA_STATUS_BUSY) ||
@@ -449,10 +528,10 @@ static nma_status_t run_dma_2d(nma_dev_t *dev, uint64_t ext_addr, uint32_t spad_
                                int is_store, uint32_t timeout_ticks)
 {
     nma_status_t st;
-    uint64_t spad_span;
+    uint64_t spad_span, ext_span;
     uint32_t cfg_reg;
 
-    if (!dev || !dev->initialized)
+    if (!dev || !dev->initialized || dev->recovery_required)
         return NMA_ERR_STATE;
     if ((ext_addr & 3u) != 0u || (spad_addr & 3u) != 0u ||
         (ext_stride & 3u) != 0u || (spad_stride & 3u) != 0u)
@@ -460,15 +539,15 @@ static nma_status_t run_dma_2d(nma_dev_t *dev, uint64_t ext_addr, uint32_t spad_
     if (row_words == 0u || row_count == 0u)
         return NMA_ERR_INVAL;
     spad_span = (uint64_t)(row_count - 1u) * (uint64_t)spad_stride + (uint64_t)row_words * 4u;
-    if ((uint64_t)spad_addr + spad_span > (uint64_t)dev->caps.spad_bytes)
-        return NMA_ERR_RANGE;
+    ext_span = (uint64_t)(row_count - 1u) * ext_stride + (uint64_t)row_words * 4u;
+    if (!dma_external_fits(dev, ext_addr, ext_span) || ext_span > SIZE_MAX) return NMA_ERR_RANGE;
+    st = check_dma_spad(dev, spad_addr, spad_span);
+    if (st != NMA_OK) return st;
     if ((hal_rd32(dev, NMA_REG_STATUS) & NMA_STATUS_BUSY) ||
         (hal_rd32(dev, NMA_REG_DMA_STATUS) & NMA_DMA_STATUS_BUSY))
         return NMA_ERR_BUSY;
 
     if (!is_store && dev->hal->cache_flush) {
-        uint64_t ext_span = (uint64_t)(row_count - 1u) * (uint64_t)ext_stride +
-                            (uint64_t)row_words * 4u;
         dev->hal->cache_flush(dev->hal->ctx, ext_addr, (size_t)ext_span);
     }
 
@@ -489,8 +568,6 @@ static nma_status_t run_dma_2d(nma_dev_t *dev, uint64_t ext_addr, uint32_t spad_
 
     st = poll_dma_done(dev, timeout_ticks);
     if (st == NMA_OK && is_store && dev->hal->cache_invalidate) {
-        uint64_t ext_span = (uint64_t)(row_count - 1u) * (uint64_t)ext_stride +
-                            (uint64_t)row_words * 4u;
         dev->hal->cache_invalidate(dev->hal->ctx, ext_addr, (size_t)ext_span);
     }
     return st;
@@ -523,7 +600,7 @@ nma_status_t nma_dma_gather(nma_dev_t *dev, uint64_t ext_base, uint32_t spad_add
     uint64_t spad_span;
     uint32_t cfg_reg;
 
-    if (!dev || !dev->initialized)
+    if (!dev || !dev->initialized || dev->recovery_required)
         return NMA_ERR_STATE;
     if ((ext_base & 3u) != 0u || (spad_addr & 3u) != 0u ||
         (index_spad_addr & 3u) != 0u || (spad_stride & 3u) != 0u)
@@ -531,13 +608,26 @@ nma_status_t nma_dma_gather(nma_dev_t *dev, uint64_t ext_base, uint32_t spad_add
     if (row_words == 0u || row_count == 0u)
         return NMA_ERR_INVAL;
     spad_span = (uint64_t)(row_count - 1u) * (uint64_t)spad_stride + (uint64_t)row_words * 4u;
-    if ((uint64_t)spad_addr + spad_span > (uint64_t)dev->caps.spad_bytes)
-        return NMA_ERR_RANGE;
-    if ((uint64_t)index_spad_addr + (uint64_t)row_count * 4u > (uint64_t)dev->caps.spad_bytes)
+    st = check_dma_spad(dev, spad_addr, spad_span);
+    if (st != NMA_OK) return st;
+    st = check_dma_spad(dev, index_spad_addr, (uint64_t)row_count * 4u);
+    if (st != NMA_OK) return st;
+    if (spans_overlap(spad_addr, spad_span, index_spad_addr, (uint64_t)row_count * 4u))
         return NMA_ERR_RANGE;
     if ((hal_rd32(dev, NMA_REG_STATUS) & NMA_STATUS_BUSY) ||
         (hal_rd32(dev, NMA_REG_DMA_STATUS) & NMA_DMA_STATUS_BUSY))
         return NMA_ERR_BUSY;
+
+    /* Gather entries are absolute 32-bit external byte addresses. Validate
+     * each row while the engines are idle, before issuing any DMA request. */
+    for (uint32_t row = 0; row < row_count; ++row) {
+        uint32_t external;
+        st = nma_spad_read32(dev, index_spad_addr + row * 4u, &external);
+        if (st != NMA_OK) return st;
+        if (external & 3u) return NMA_ERR_ALIGN;
+        if (!dma_external_fits(dev, external, (uint64_t)row_words * 4u))
+            return NMA_ERR_RANGE;
+    }
 
     cfg_reg = NMA_DMA_CFG_GATHER |
               NMA_DMA_CFG_RD_OUTSTANDING(
@@ -573,8 +663,10 @@ static nma_status_t write_desc_slot(nma_dev_t *dev, uint32_t slot, const nma_des
             dev->hal->cache_flush(dev->hal->ctx, addr, NMA_DESC_BYTES);
     } else {
         uint32_t base = (uint32_t)dev->cfg.cmdq_base + slot * NMA_DESC_BYTES;
-        for (i = 0u; i < 16u; ++i)
-            hal_wr32(dev, NMA_SPAD_WINDOW + base + i * 4u, desc->word[i]);
+        for (i = 0u; i < 16u; ++i) {
+            nma_status_t st = nma_reg_write(dev, NMA_SPAD_WINDOW + base + i * 4u, desc->word[i]);
+            if (st != NMA_OK) return st;
+        }
     }
     return NMA_OK;
 }
@@ -594,83 +686,116 @@ nma_status_t nma_submit(nma_dev_t *dev, const nma_desc_t *desc, uint16_t *out_ta
     return nma_submit_batch(dev, desc, 1u, out_task_id);
 }
 
-nma_status_t nma_submit_batch(nma_dev_t *dev, const nma_desc_t *descs, uint32_t count,
-                              uint16_t *out_task_ids)
+static nma_status_t submit_batch(nma_dev_t *dev, const nma_desc_t *descs,
+                                 uint32_t count, uint16_t *out_task_ids, int raw)
 {
-    uint32_t head;
-    uint32_t tail;
-    uint32_t used;
-    uint32_t free_slots;
-    uint32_t i;
-
-    if (!dev || !dev->initialized)
-        return NMA_ERR_STATE;
-    if (!descs || count == 0u)
-        return NMA_ERR_INVAL;
-
+    uint32_t head, tail, used, i, reserved = 0u;
+    nma_status_t st = NMA_OK;
+    if (!dev || !dev->initialized || dev->recovery_required) return NMA_ERR_STATE;
+    if (!descs || !count || count >= 65536u) return NMA_ERR_INVAL;
     head = hal_rd32(dev, NMA_REG_CMD_HEAD);
     tail = dev->sw_cmdq_tail;
-    used = (tail >= head) ? (tail - head) : (dev->cfg.cmdq_size - head + tail);
-    free_slots = (dev->cfg.cmdq_size - 1u) - used;
-    if (count > free_slots)
-        return NMA_ERR_QUEUE_FULL;
-
+    if (head >= dev->cfg.cmdq_size || tail >= dev->cfg.cmdq_size) return NMA_ERR_STATE;
+    used = (tail >= head) ? tail - head : dev->cfg.cmdq_size - head + tail;
+    if (count > dev->cfg.cmdq_size - 1u - used) return NMA_ERR_QUEUE_FULL;
+    /* Validate all ranges before publishing or writing any descriptor. */
     for (i = 0u; i < count; ++i) {
-        nma_desc_t tmp = descs[i];
-        uint16_t tid = (uint16_t)(tmp.word[0] >> 16);
-        nma_status_t st;
-        if (tid == 0u) {
-            tid = dev->next_task_id++;
-            if (dev->next_task_id == 0u)
-                dev->next_task_id = 1u;
-            tmp.word[0] = ((uint32_t)tid << 16) | (tmp.word[0] & 0xffffu);
+        if (!raw && (descs[i].word[0] & 0xffu) == NMA_OP_DMA_COPY) {
+            st = validate_qdma(dev, &descs[i]);
+            if (st != NMA_OK) return st;
         }
-        st = write_desc_slot(dev, tail, &tmp);
-        if (st != NMA_OK)
-            return st;
-        if (out_task_ids)
-            out_task_ids[i] = tid;
-        tail = ring_next(tail, dev->cfg.cmdq_size);
     }
-
+    {
+        uint16_t ids[count];
+        for (i = 0u; i < count; ++i) {
+            nma_desc_t tmp = descs[i];
+            uint16_t tid = (uint16_t)(tmp.word[0] >> 16);
+            if (!tid) {
+                uint32_t attempts = 0;
+                do {
+                    tid = dev->next_task_id++;
+                    if (!dev->next_task_id) dev->next_task_id = 1;
+                    attempts++;
+                } while (id_pending(dev, tid) && attempts < 65535u);
+            }
+            if (id_pending(dev, tid)) { st = NMA_ERR_BUSY; break; }
+            set_id_pending(dev, tid, 1);
+            ids[reserved++] = tid;
+            tmp.word[0] = ((uint32_t)tid << 16) | (tmp.word[0] & 0xffffu);
+            st = write_desc_slot(dev, tail, &tmp);
+            if (st != NMA_OK) break;
+            tail = ring_next(tail, dev->cfg.cmdq_size);
+        }
+        if (st == NMA_OK) st = nma_reg_write(dev, NMA_REG_CMD_TAIL, tail);
+        if (st != NMA_OK) {
+            for (i = 0u; i < reserved; ++i) set_id_pending(dev, ids[i], 0);
+            return st;
+        }
+        if (out_task_ids) memcpy(out_task_ids, ids, count * sizeof(*ids));
+    }
     dev->sw_cmdq_tail = tail;
-    hal_wr32(dev, NMA_REG_CMD_TAIL, tail);
     kick_doorbell_if_needed(dev);
     return NMA_OK;
 }
 
-nma_status_t nma_poll(nma_dev_t *dev, nma_completion_t *cpl, int *completed)
+nma_status_t nma_submit_batch(nma_dev_t *dev, const nma_desc_t *descs, uint32_t count,
+                              uint16_t *out_task_ids)
+{
+    return submit_batch(dev, descs, count, out_task_ids, 0);
+}
+
+nma_status_t nma_submit_raw(nma_dev_t *dev, const nma_desc_t *desc, uint16_t *out_task_id)
+{
+    return submit_batch(dev, desc, 1u, out_task_id, 1);
+}
+
+static nma_status_t poll_owned(nma_dev_t *dev, uint16_t requested, nma_completion_t *cpl, int *completed)
 {
     uint32_t tail;
     uint32_t addr;
     uint32_t w0, w1, w2, w3;
+    nma_status_t st;
 
-    if (!dev || !dev->initialized)
+    if (!dev || !dev->initialized || dev->recovery_required)
         return NMA_ERR_STATE;
     if (!cpl || !completed)
         return NMA_ERR_INVAL;
 
     *completed = 0;
     tail = hal_rd32(dev, NMA_REG_CPL_TAIL);
+    if (tail >= dev->cfg.cplq_size || dev->sw_cplq_head >= dev->cfg.cplq_size) return NMA_ERR_STATE;
     if (tail == dev->sw_cplq_head)
         return NMA_OK;
 
     addr = dev->cfg.cplq_base + dev->sw_cplq_head * NMA_COMPLETION_BYTES;
-    w0 = hal_rd32(dev, NMA_SPAD_WINDOW + addr + 0u);
-    w1 = hal_rd32(dev, NMA_SPAD_WINDOW + addr + 4u);
-    w2 = hal_rd32(dev, NMA_SPAD_WINDOW + addr + 8u);
-    w3 = hal_rd32(dev, NMA_SPAD_WINDOW + addr + 12u);
+    st = nma_reg_read(dev, NMA_SPAD_WINDOW + addr, &w0);
+    if (st != NMA_OK) return st;
+    if (requested && (uint16_t)w0 != requested) return NMA_ERR_BUSY;
+    if ((uint16_t)w0 && !id_pending(dev, (uint16_t)w0)) return NMA_ERR_STATE;
+    st = nma_reg_read(dev, NMA_SPAD_WINDOW + addr + 4u, &w1);
+    if (st == NMA_OK) st = nma_reg_read(dev, NMA_SPAD_WINDOW + addr + 8u, &w2);
+    if (st == NMA_OK) st = nma_reg_read(dev, NMA_SPAD_WINDOW + addr + 12u, &w3);
+    if (st != NMA_OK) return st;
 
+    if (!(uint16_t)w0 && (w1 & 0xfu) != NMA_CPL_STATUS_ERROR) return NMA_ERR_STATE;
     cpl->task_id       = (uint16_t)(w0 & 0xffffu);
     cpl->status        = (uint8_t)(w1 & 0xfu);
     cpl->error_code    = (uint8_t)((w1 >> 4) & 0xfu);
     cpl->result        = w2;
     cpl->element_count = w3;
 
-    dev->sw_cplq_head = ring_next(dev->sw_cplq_head, dev->cfg.cplq_size);
-    hal_wr32(dev, NMA_REG_CPL_HEAD, dev->sw_cplq_head);
+    tail = ring_next(dev->sw_cplq_head, dev->cfg.cplq_size);
+    st = nma_reg_write(dev, NMA_REG_CPL_HEAD, tail);
+    if (st != NMA_OK) return st;
+    dev->sw_cplq_head = tail;
+    set_id_pending(dev, cpl->task_id, 0);
     *completed = 1;
     return NMA_OK;
+}
+
+nma_status_t nma_poll(nma_dev_t *dev, nma_completion_t *cpl, int *completed)
+{
+    return poll_owned(dev, 0, cpl, completed);
 }
 
 static nma_status_t nma_wait_impl(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
@@ -690,20 +815,14 @@ static nma_status_t nma_wait_impl(nma_dev_t *dev, uint16_t task_id, nma_completi
         uint32_t qs_reg = hal_rd32(dev, NMA_REG_QUEUE_STATUS);
         /* Avoid SPAD bank conflict with active engines/DMA unless CPLQ is full */
         if ((st_reg & NMA_STATUS_BUSY) == 0u || (qs_reg & NMA_QUEUE_STATUS_CPL_FULL) != 0u) {
-            nma_status_t st = nma_poll(dev, &local_cpl, &got);
+            nma_status_t st = poll_owned(dev, task_id, &local_cpl, &got);
             if (st != NMA_OK)
                 return st;
             if (got) {
-                if (cpl)
-                    *cpl = local_cpl;
-                if (task_id == 0u || local_cpl.task_id == task_id) {
-                    if (local_cpl.status != NMA_CPL_STATUS_DONE || local_cpl.error_code != 0u)
-                        return NMA_ERR_HW_ERROR;
-                    return NMA_OK;
-                }
-                if (local_cpl.status != NMA_CPL_STATUS_DONE || local_cpl.error_code != 0u)
-                    return NMA_ERR_HW_ERROR;
-                continue;
+                dev->last_wait_count = 1;
+                if (cpl) *cpl = local_cpl;
+                return (local_cpl.status != NMA_CPL_STATUS_DONE || local_cpl.error_code) ?
+                       NMA_ERR_HW_ERROR : NMA_OK;
             }
             if ((st_reg & NMA_STATUS_BUSY) == 0u && (st_reg & NMA_STATUS_ERROR) != 0u) {
                 return NMA_ERR_HW_ERROR;
@@ -743,6 +862,7 @@ static nma_status_t nma_wait_all_impl(nma_dev_t *dev, uint32_t count, nma_comple
                 if (cpls)
                     cpls[done_cnt] = local_cpl;
                 done_cnt++;
+                dev->last_wait_count = done_cnt;
                 if ((local_cpl.status != NMA_CPL_STATUS_DONE || local_cpl.error_code != 0u) &&
                     first_err == NMA_OK) {
                     first_err = NMA_ERR_HW_ERROR;
@@ -771,6 +891,7 @@ nma_status_t nma_wait(nma_dev_t *dev, uint16_t task_id, nma_completion_t *cpl,
     nma_status_t st;
     if (!dev || !dev->initialized) return NMA_ERR_STATE;
     start = hal_now(dev);
+    dev->last_wait_count = 0;
     st = nma_wait_impl(dev, task_id, cpl, timeout_ticks);
     dev->wait_ticks += hal_now(dev) - start;
     return st;
@@ -783,6 +904,7 @@ nma_status_t nma_wait_all(nma_dev_t *dev, uint32_t count, nma_completion_t *cpls
     nma_status_t st;
     if (!dev || !dev->initialized) return NMA_ERR_STATE;
     start = hal_now(dev);
+    dev->last_wait_count = 0;
     st = nma_wait_all_impl(dev, count, cpls, timeout_ticks);
     dev->wait_ticks += hal_now(dev) - start;
     return st;
@@ -814,6 +936,7 @@ nma_status_t nma_recover(nma_dev_t *dev, uint32_t timeout_ticks)
     if (!dev || !dev->hal)
         return NMA_ERR_INVAL;
 
+    dev->recovery_required = 1;
     hal_wr32(dev, NMA_REG_ABORT, 1u);
     start = hal_now(dev);
     for (;;) {
@@ -821,6 +944,14 @@ nma_status_t nma_recover(nma_dev_t *dev, uint32_t timeout_ticks)
         uint32_t ds = hal_rd32(dev, NMA_REG_DMA_STATUS);
         if ((st & NMA_STATUS_BUSY) == 0u && (ds & NMA_DMA_STATUS_BUSY) == 0u)
             break;
+        /* Explicit recovery abandons queued owners. Free committed CPLQ
+         * entries when full so abort retirement cannot deadlock on them. */
+        if (hal_rd32(dev, NMA_REG_QUEUE_STATUS) & NMA_QUEUE_STATUS_CPL_FULL) {
+            uint32_t tail = hal_rd32(dev, NMA_REG_CPL_TAIL);
+            nma_status_t rc = nma_reg_write(dev, NMA_REG_CPL_HEAD, tail);
+            if (rc != NMA_OK) return rc;
+            dev->sw_cplq_head = tail;
+        }
         if (is_timed_out(dev, start, iters, timeout_ticks))
             return NMA_ERR_TIMEOUT;
         hal_delay(dev, 4u);
@@ -837,6 +968,9 @@ nma_status_t nma_recover(nma_dev_t *dev, uint32_t timeout_ticks)
     dev->sw_cplq_head = hw_cpl_tail;
     hal_wr32(dev, NMA_REG_CMD_TAIL, hw_head);
     hal_wr32(dev, NMA_REG_CPL_HEAD, hw_cpl_tail);
+    memset(dev->pending_ids, 0, sizeof(dev->pending_ids));
+    dev->generation++;
+    dev->recovery_required = 0;
     return NMA_OK;
 }
 

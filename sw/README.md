@@ -70,3 +70,28 @@ successful GEMM launch shapes. Driver `wait_ticks` measures elapsed
 wait/poll time. See the [Phase 9 report](../docs/verification/V1_11_PHASE9_FULL_MODEL_RTL_REPORT.md)
 and [baseline CSV](../docs/benchmark/V1_11_PERFORMANCE_BASELINE.csv).
 Host Mock timing and FPGA board timing require their own measurement sources.
+
+### Phase 10 and Phase 11
+
+Initialize the Runtime with `nma_rt_init`, then call `nma_rt_configure` to
+select M0 (MMIO), M1 (DMA sequential), M2 (DMA batch), M3 (packed
+residency) or M4 (two queued B-load buffers). M1–M4 require a caller-owned
+DDR address range and HAL DDR read/write support. Use the same model
+`default_cfg`, seed and profile when comparing modes. The FIFO completion
+contract returns `NMA_ERR_BUSY` on an out-of-order named wait without
+consuming the head; reinitialize the Runtime after device recovery/reset.
+
+```sh
+make -C dv/system/sw_validation/sim sw_val_phase10_scan RUNTIME_PROFILE=asic_product
+make -C dv/system/sw_validation/sim sw_val_phase10 RUNTIME_PROFILE=asic_product
+make -C dv/system/sw_validation/sim sw_val_phase10 RUNTIME_PROFILE=fpga_optimized
+```
+
+The runner executes both required guarded seeds and a third execution
+seed with per-allocation timed canary accesses disabled. Numerical,
+allocation-range, model boundary and UVM checks remain enabled. The
+collector `sw/tools/collect_runtime_ablation.py` takes repeated
+`--run PROFILE:PATH` arguments, `--baseline` and `--out`. See the
+[Runtime optimization report](../docs/verification/V1_11_PHASE10_RUNTIME_OPTIMIZATION.md)
+and [performance report](../docs/benchmark/V1_11_PHASE11_PERFORMANCE_REPORT.md)
+for measurement domains, raw evidence and scope.

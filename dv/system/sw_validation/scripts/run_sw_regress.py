@@ -136,6 +136,8 @@ def run_one(simv: Path, out_dir: Path, gate: str, case_id: int, seed: int, cov: 
             counters.update({tag + "." + k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", match.group(1)) if k != "err"})
             counters.update({tag + "." + k + "_errors": int(v) for k, v in
                              re.findall(r"(\w+)=\d+\(err=(\d+)\)", match.group(1))})
+    if gate == "phase10":
+        ok = ok and "[PHASE10_BASELINE]" in res.stdout and res.stdout.count("[PHASE10_LAYER_PASS]") == 4
     if gate == "phase9":
         ok = ok and "[PHASE9_BASELINE]" in res.stdout and res.stdout.count("[PHASE9_LAYER_PASS]") == 4
     if gate == "phase8":

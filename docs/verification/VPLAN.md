@@ -4,6 +4,32 @@ Status: 2026-12-18 · Release: **V1.10 (`nmaforge-v1.10-frontend-final`)** · Un
 
 This document defines the verification layers, closure flow, and acceptance rules. See [TRACEABILITY_MATRIX.md](TRACEABILITY_MATRIX.md) for Requirement → Feature → Testpoint → Checker traceability, [COVERAGE_REPORT.md](COVERAGE_REPORT.md) for code/functional coverage closure, [WAIVER_REGISTER.md](WAIVER_REGISTER.md) for active waivers and deferred items (`R01`–`R08`), and [VERIFICATION_SUMMARY.md](VERIFICATION_SUMMARY.md) for the consolidated 8-domain summary.
 
+## V1.11 Phase 10/11 supplement — 2026-12-18
+
+Baseline `3fba472e17429e3cede96ebe718028169f56498f`. Phase 10/11 uses
+only the existing RTL interface. Validation is profile-specific.
+
+| Requirement | Testpoint / entry | Required checks and evidence |
+|---|---|---|
+| 10.0 range/ownership | Host Mock driver, Phase 10 scan 12, Phase 8 and legacy replay | Overflow, aliased DDR windows, 2D bounds, raw fault submission, FIFO head preserved on out-of-order wait, duplicate IDs, abort/recovery and queue wrap. |
+| 10.0 lifetime | Host Mock Runtime, guarded full models | Object canary corruption and range rejection, generation invalidation, queue region exclusion, per-layer lifetime and KV guards, all released at model return. |
+| 10.1 staged DMA | Scan 0–5, full M1 | Six thresholds, seven payload sizes including tail, real AXI and byte checks, cache hooks and timed host DDR transfer. |
+| 10.2 batch | Scan 6–11, full M2 | Six batch sizes, 128 VDOT retirement per scan, ring wrap, exact accumulation and completion IDs. |
+| 10.3 residency | Full M3, Host Mock | Packed A/B reuse, C/post-operation residency, 128/512 KiB highwater and explicit object maps, exact four-layer and final results. |
+| 10.4 double buffer | Scan 13 and full M4 | Event-bit ownership, distinct B slots/C outputs, DMA+compute overlap measured at DUT, backpressure/OOO, fault and recovery. |
+| 11 matched model ablation | `sw_val_phase10` per profile | M0–M4, two default models, guarded seeds 20261218/20261219 and execution seed 20261220. Full Golden/bit-exact outputs, zero CPU GEMM fallback, zero UVM error/fatal, no unmatched completions. |
+| 11 metric integrity | `sw/tools/collect_runtime_ablation.py` | Direct clock observation, HW counter and AXI payload agreement, issued MAC and independent UVM shape agreement, FIFO retirement, no overlapping-time sum, DDR host-copy model cost, guard overhead recorded. |
+
+The scan entry is `sw_val_phase10_scan`; choose `RUNTIME_PROFILE=asic_product`
+or `fpga_optimized`. The [Runtime report](V1_11_PHASE10_RUNTIME_OPTIMIZATION.md)
+and [performance report](../benchmark/V1_11_PHASE11_PERFORMANCE_REPORT.md)
+record actual outcomes, evidence and limitations. Both profiles passed
+30/30 complete models and 14/14 scans; the ASIC tuning adds 2/2,
+and final focused checks passed 4/4 ASIC and 3/3 FPGA. The legacy
+300/300 and Phase 8 1,000/1,000 replay passed. Earlier Phase 8/9
+entries remain available. No waiver is added. FPGA-profile simulation,
+physical implementation and board measurement retain their own evidence domains.
+
 ## V1.11 Phase 8/9 supplement — 2026-12-18
 
 This supplement applies to the V1.11 prototyping/software-validation

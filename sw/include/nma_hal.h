@@ -28,6 +28,8 @@ typedef struct nma_hal {
     int (*ddr_read)(void *ctx, uint64_t addr, void *dst, size_t bytes);
     /* Optional hardware reset pulse (hold_cycles, reset_ddr) */
     int (*hw_reset)(void *ctx, uint32_t hold_cycles, int reset_ddr);
+    /* Optional platform external-window validation and alias normalization. */
+    int (*ddr_map)(void *ctx, uint64_t addr, uint64_t bytes, uint64_t *canonical);
     /* Optional cache maintenance hooks (required on coherent/non-coherent ARM) */
     void (*cache_flush)(void *ctx, uint64_t addr, size_t bytes);
     void (*cache_invalidate)(void *ctx, uint64_t addr, size_t bytes);
