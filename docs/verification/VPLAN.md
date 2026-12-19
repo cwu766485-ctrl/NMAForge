@@ -19,6 +19,14 @@ This document defines the verification layers, closure flow, and acceptance rule
 
 The DSP mapping optimization uses actual 4×4 baseline/candidate synthesis (0 versus 16 DSPs; 2,386 versus 1,204 LUTs) and VCS bit-exact array regressions at 8/16 sizes and seeds 20261218/20261219, plus top smoke. The 16×16 product-level DSP count, actual 100 MHz routed timing, and higher-frequency checks remain independent hardware gates. The failed-timing baseline BIT and matched BSP/ELFs are retained in the BLOCKED diagnostic package.
 
+Matrix response address timing changes require the original response-time
+address recomputation checker with nonzero hits, exact baseline cycle counts,
+directed abort/parity/reset recovery, product GEMV shapes and full model
+replays. Actual arithmetic equivalence, VCS core and top smoke, and 128 KiB
+Phase 9/M3 full-model gates passed. A 75 MHz explicit fallback requires its own
+PS configuration, routed timing and matching A53 build. The 100 MHz target
+remains an independent acceptance gate.
+
 Refer to [Phase 12 readiness](V1_11_FPGA_DEPLOYMENT_READINESS.md) and
 [deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md) for actual evidence.
 

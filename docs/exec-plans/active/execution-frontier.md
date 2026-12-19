@@ -37,6 +37,12 @@ THS 0, zero DRC/routing errors and zero unconstrained internal endpoints.
 The Matrix response-validation/arbiter path is the physical bottleneck.
 75 MHz explicit backup support passed 16/16 offline deployment tests;
 actual backup implementation and 100 MHz timing closure remain open.
+75 MHz backup (`6087ca7`) launched with a routed incremental reference. The
+next 100 MHz candidate caches independent Matrix address-check offsets at
+request accept, retaining the response context/tag comparison. Actual
+Formality arithmetic 32/32, Matrix Core two seeds 36/36, 3,914 response
+checks, cycle parity, top smoke and full 128 KiB model checks 4/4 PASS.
+New physical implementation remains pending.
 Release BLOCKED; physical board BOARD REQUIRED.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.

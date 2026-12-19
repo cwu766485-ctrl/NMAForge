@@ -1631,6 +1631,37 @@ module tb_ai_tensor_matrix_core_random;
         dut.response_request_addr);
   end
 
+  // Check the cached address-check offset against the original response-time
+  // recomputation, including the live tile/panel context and unsigned wrap.
+  integer response_addr_check_hits = 0;
+  always @(posedge clk) begin : response_address_reference
+    logic [31:0] expected_addr;
+    logic [31:0] group_offset;
+    if (resetn && dut.banked_response_accept && !dut.response_acc &&
+        !dut.response_bias && dut.state_r != dut.ST_ERROR_DRAIN) begin
+      group_offset = (32'(dut.response_group) * 32'(dut.k_words_r) +
+                      32'(dut.response_k_group)) << 4;
+      if (dut.gemv_kfold_r) begin
+        if (dut.response_operand_b)
+          expected_addr = dut.b_tile_base_r +
+              ((32'(dut.response_k_group) * 4 + 32'(dut.response_group)) *
+               dut.gemv_b_row_stride) + dut.gemv_prefetch_col_tile_offset;
+        else
+          expected_addr = (dut.a_tile_base_r +
+              32'(dut.response_group) * dut.gemv_a_row_stride +
+              (32'(dut.response_k_group) << 2)) & 32'hffff_fff0;
+      end else begin
+        expected_addr = (dut.response_operand_b ? dut.b_tile_base_r :
+                         dut.a_tile_base_r) + group_offset;
+      end
+      assert (dut.response_expected_addr === expected_addr &&
+              !dut.response_check_tag_mismatch)
+        else $fatal(1, "Matrix cached response check differs from recomputation");
+      response_addr_check_hits = response_addr_check_hits + 1;
+    end
+  end
+  final $display("MATRIX_RESPONSE_ADDRESS_CHECK hits=%0d", response_addr_check_hits);
+
   // GEMM accumulate epilogue (accumulate=1 on 0x30/0x31):
   // C = sat32(C_old + post_process(A*B + bias)). Old C words are seeded
   // with values near both INT32 limits so saturation is exercised.

@@ -49,3 +49,7 @@ A local Windows background monitor started at 16:28. It checks file timestamps/s
 ### Final baseline artifact export (18:18 CST)
 
 The original failed-timing board run exported BIT, XSA, LTX and PSU_INIT at 16:50. An actual fresh Vitis Unified build against the implemented XSA completed all eight executables and FSBL at 18:14. Actual linker map, ELF architecture, program ranges, BSP timer and XSA SHA checks passed. The nominal 100 MHz baseline is packaged with a clean, byte-matched source snapshot (`a3af4098`) as `NMAForge_V1.11_ZU15EG_RC1.zip`, with the matched board and software assets under `nondeployable/`. The manifest and ZIP CRC checks passed; deployment Preflight and DryRun correctly returned BLOCKED. The package is a diagnostic artifact because setup timing failed.
+
+### Optimized 128 KiB implementation (2026-12-20)
+
+Actual 100 MHz routed WNS/TNS −1.355/−18,820.039 ns, WHS/THS +0.012/0 ns, 37,129 setup-failing endpoints, zero routing and DRC errors, zero no-clock or unconstrained internal endpoints. Diagnostic BIT/XSA/LTX/PSU_INIT export completed at 02:16. The 100 MHz release gate remains FAIL. The 75 MHz backup build launched at 02:17 with nominal clock override, ILA ON, the same functional parameters and a routed incremental reference. Its own timing and final matched software artifacts remain pending. See the readiness report for the response-address optimization and actual VCS/Formality evidence.

@@ -176,6 +176,8 @@ module ai_tensor_matrix_core #(
     // {operand B, 4x4 group, K group, N-tile, full bank-word address}. The fixed-latency
     // response path has no ID, so accepted request ownership is retained here.
     reg [70:0] read_response_meta_fifo [0:MAX_OUTSTANDING_READS-1];
+    reg [31:0] read_response_offset_fifo [0:MAX_OUTSTANDING_READS-1];
+    reg [19:0] read_response_offset_tag_fifo [0:MAX_OUTSTANDING_READS-1];
     reg [READ_FIFO_COUNT_WIDTH-1:0] perf_outstanding_highwater;
     reg [31:0] perf_fifo_full_cycles;
     reg [15:0] m_r, n_r, k_words_r;
@@ -606,30 +608,42 @@ module ai_tensor_matrix_core #(
         {ARRAY_GROUPS{1'b1}} >> (ARRAY_GROUPS - a_group_count);
     wire [ARRAY_GROUPS-1:0] gemm_b_cache_required_group_mask =
         {ARRAY_GROUPS{1'b1}} >> (ARRAY_GROUPS - b_group_count);
-    wire [31:0] response_group_offset =
-        (({29'd0,response_group} * {16'd0,k_words_r}) +
-         {16'd0,response_k_group}) << 4;
+    // Compute the independent address-check offset when accepting the
+    // request. Command dimensions/strides are immutable until all accepted
+    // reads drain. Keep current tile bases and panel offset in the response
+    // check, so a response against stale context is still rejected.
+    wire [31:0] request_check_group_offset =
+        (({29'd0,banked_request_group} * {16'd0,k_words_r}) +
+         {16'd0,banked_request_k_group}) << 4;
+    wire [31:0] request_check_gemv_a_offset =
+        ({29'd0,banked_request_group} * gemv_a_row_stride) +
+        ({16'd0,banked_request_k_group} << 2);
+    wire [18:0] request_check_gemv_b_row =
+        {1'b0,banked_request_k_group,2'b00} + {16'd0,banked_request_group};
+    (* use_dsp = "yes" *) wire [27:0] request_check_gemv_b_words;
+    assign request_check_gemv_b_words =
+        request_check_gemv_b_row * gemv_b_row_stride[16:4];
+    wire [31:0] request_check_offset = gemv_kfold_r ?
+        (banked_request_is_b ? {request_check_gemv_b_words,4'b0} :
+                              request_check_gemv_a_offset) :
+        request_check_group_offset;
+    wire [31:0] response_check_offset =
+        read_response_offset_fifo[read_fifo_rd_ptr];
+    wire response_check_tag_mismatch =
+        read_response_offset_tag_fifo[read_fifo_rd_ptr] !=
+        {response_operand_b,response_group,response_k_group};
     wire [31:0] gemv_response_a_addr =
-        (a_tile_base_r + ({29'd0,response_group} * gemv_a_row_stride) +
-         ({16'd0,response_k_group} << 2)) & 32'hffff_fff0;
-    // The aligned B stride is at most 65536 bytes. Compute in 16-byte
-    // units with a 19-by-13-bit product, preserving all 32 address bits
-    // even for an invalid response group that is rejected by the check.
-    wire [18:0] gemv_response_row_index =
-        {1'b0,response_k_group,2'b00} + {16'd0,response_group};
-    (* use_dsp = "yes" *) wire [27:0] gemv_response_b_row_words;
-    assign gemv_response_b_row_words =
-        gemv_response_row_index * gemv_b_row_stride[16:4];
+        (a_tile_base_r + response_check_offset) & 32'hffff_fff0;
     (* use_dsp = "no" *) wire [31:0] gemv_response_b_addr;
     assign gemv_response_b_addr = b_tile_base_r +
-        {gemv_response_b_row_words,4'b0} + gemv_prefetch_col_tile_offset;
+        response_check_offset + gemv_prefetch_col_tile_offset;
     wire [31:0] response_expected_addr = gemv_kfold_r ?
         (response_operand_b ? gemv_response_b_addr : gemv_response_a_addr) :
-        (response_operand_b ? (b_tile_base_r + response_group_offset) :
-                              (a_tile_base_r + response_group_offset));
+        (response_operand_b ? (b_tile_base_r + response_check_offset) :
+                              (a_tile_base_r + response_check_offset));
     wire banked_response_context_fault = banked_response_accept &&
         !response_acc && !response_bias && (state_r != ST_ERROR_DRAIN) &&
-        ((response_k_group >= k_words_r) ||
+        (response_check_tag_mismatch || (response_k_group >= k_words_r) ||
          (response_request_addr != response_expected_addr));
     wire [31:0] bias_read_addr =
         bias_tile_base_r + ({{(32-TILE_INDEX_WIDTH-1){1'b0}},bias_index_r} << 2);
@@ -1519,6 +1533,10 @@ module ai_tensor_matrix_core #(
                 bias_line_issue ? bias_index_r[2:0] : banked_request_group,
                 banked_request_k_group,
                 col_tile_r, banked_addr
+            };
+            read_response_offset_fifo[read_fifo_wr_ptr] <= request_check_offset;
+            read_response_offset_tag_fifo[read_fifo_wr_ptr] <= {
+                banked_request_is_b, banked_request_group, banked_request_k_group
             };
         end
         if (tile_forward_capture_fire) begin
