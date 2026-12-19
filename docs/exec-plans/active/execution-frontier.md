@@ -26,6 +26,8 @@ for the next distinct 100 MHz board build. DSP-only board placement completed; 4
 physical-optimization cutoff at 20:12 with estimated WNS -2.124 ns.
 Route NOT RUN and placed checkpoint retained. A finite native Windows queue
 starts the DSP+shared-epilogue board and checks actual routed timing.
+Actual combined product IP synthesis PASS: 106785 LUT (-38.9%), 67333 FF,
+377 DSP, 131 BRAM. Full board implementation running.
 Release BLOCKED; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
