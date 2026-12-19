@@ -30,6 +30,7 @@ def aarch64_executable(path):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--repo',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--evidence',type=Path,required=True);p.add_argument('--profile',default='zu15eg_bringup');p.add_argument('--freq',type=int,default=100);p.add_argument('--board-dir',type=Path);p.add_argument('--sw-dir',type=Path);p.add_argument('--ooc-summary',type=Path);p.add_argument('--manifest-copy',type=Path);p.add_argument('--source-snapshot',type=Path);p.add_argument('--board-status',choices=['BLOCKED','FAIL','NOT RUN'],default='BLOCKED');p.add_argument('--a53-status',choices=['BLOCKED','FAIL','NOT RUN'],default='BLOCKED')
+    p.add_argument('--docs-dir',type=Path,help='Current release reports, separate from the frozen implementation inputs')
     a=p.parse_args();repo=a.repo.resolve();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     commit=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip();dirty=bool(subprocess.check_output(['git','-C',str(repo),'status','--short'],text=True).strip())
     cfg=json.loads((repo/'config/profiles'/f'{a.profile}.json').read_text());params=cfg['parameters'];f=cfg['fpga']
@@ -52,8 +53,9 @@ def main():
     for name in ('scripts','deployment'): copy_dir(repo/'fpga/xczu15eg'/name,out/'source/fpga/xczu15eg'/name)
     for filename in ('ai_accel_rtl.tcl','README.md','BOARD_REFERENCE.md'):
         shutil.copy2(repo/'fpga/xczu15eg'/filename,out/'source/fpga/xczu15eg'/filename)
+    docs_dir=a.docs_dir.resolve() if a.docs_dir else repo/'docs/verification'
     for filename in ('V1_11_FPGA_DEPLOYMENT_READINESS.md','V1_11_BOARD_BRINGUP_CHECKLIST.md','V1_11_FPGA_DEBUG_GUIDE.md','V1_11_DEPLOYMENT_TEST_REPORT.md'):
-        path=repo/'docs/verification'/filename
+        path=docs_dir/filename
         if path.is_file(): shutil.copy2(path,out/filename)
     reports=out/'reports';reports.mkdir()
     if (a.evidence/'deps').is_dir(): copy_dir(a.evidence/'deps',out/'deps')

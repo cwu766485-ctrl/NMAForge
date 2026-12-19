@@ -43,6 +43,13 @@ request accept, retaining the response context/tag comparison. Actual
 Formality arithmetic 32/32, Matrix Core two seeds 36/36, 3,914 response
 checks, cycle parity, top smoke and full 128 KiB model checks 4/4 PASS.
 New physical implementation remains pending.
+75 MHz 128 KiB ILA-on actual board route PASS (WNS +1.966 ns, WHS +0.012 ns,
+TNS/THS 0; DRC/routing errors and unconstrained internal endpoints zero).
+Post-bitgen cleanup cutoff and recovery export/review PASS; actual XSA
+74,999,252 Hz, matched BIT/PSU_INIT. Actual A53 BSP/FSBL and 8/8 ELF build
+and review PASS. Fallback RC1 archive and Linux/Windows Preflight/DryRun
+PASS, board BOARD REQUIRED. Next 100 MHz candidate (`141f1556`,
+timing-focused incremental) launched at 04:41.
 Release BLOCKED; physical board BOARD REQUIRED.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.

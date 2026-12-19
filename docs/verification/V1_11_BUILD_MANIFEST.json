@@ -1,18 +1,18 @@
 {
   "schema": 1,
-  "git_commit": "a3af4098cdeaf6496cafd7dea238f0b74f3c0e3a",
+  "git_commit": "6087ca7a34896b7638451aabbe088ff8b37fd46d",
   "git_dirty": false,
-  "profile": "zu15eg_bringup",
+  "profile": "zu15eg_bringup_128k",
   "part": "xczu15eg-ffvb1156-2-i",
-  "spad_bytes": 524288,
+  "spad_bytes": 131072,
   "cnm": 0,
   "matrix_b_cache": 0,
   "dma_burst": 32,
-  "pl_freq_mhz": 100,
+  "pl_freq_mhz": 75,
   "ila": 1,
   "mmio_base": 2684354560,
   "hw_version": 268435466,
-  "generated_utc": "2026-12-19T10:17:58.022858+00:00",
+  "generated_utc": "2026-12-19T20:41:53.656814+00:00",
   "vivado_version": "2026.1",
   "vitis_version": "2026.1",
   "ddr_window": [
@@ -21,21 +21,21 @@
   ],
   "actual_board_parameters": {
     "PART": "xczu15eg-ffvb1156-2-i",
-    "PL_FREQ_MHZ": "100",
-    "SPAD_BYTES": "524288",
+    "PL_FREQ_MHZ": "75",
+    "SPAD_BYTES": "131072",
     "ENABLE_CNM": "0",
     "ENABLE_MATRIX_B_CACHE": "0",
     "DMA_MAX_BURST_BEATS": "32",
     "ENABLE_ILA": "1"
   },
-  "full_board_implementation": "FAIL",
+  "full_board_implementation": "PASS",
   "a53_build": "PASS",
   "timing": {
-    "setup_wns_ns": -2.602,
+    "setup_wns_ns": 1.966,
     "hold_whs_ns": 0.012
   },
   "drc": "PASS",
-  "release_status": "BLOCKED",
+  "release_status": "PASS",
   "actual_fpga_measurement": "BOARD REQUIRED",
   "board_source_snapshot": {
     "matches_frozen_commit": true,
@@ -59,8 +59,8 @@
       "rtl/memory/ai_spad_arbiter.v": "504f08d677ff1f09728d631441ca32ff9f91ed5acecf5f05adee93504799cfdd",
       "rtl/compute/pipeline/ai_tile_pipeline.v": "3b50663651c9a16f2a97a373abf86ddfe617e2a9d053c9881a7af6c684338251",
       "rtl/compute/matrix/ai_tensor_matrix_datapath.v": "c7fc6ab36d39df0f4890dec11c3c39265a0b8efec79ce4806560d96a2fe5aac9",
-      "rtl/compute/matrix/ai_tensor_matrix_core.v": "8def860e803c9b0dcce5243a1bde27616c031052a8034795d8c265eaf1d99ba1",
-      "rtl/compute/matrix/ai_tensor_matrix_array.sv": "55dd865c3fdd16d504be0f2804cedaffb071ba963d4470505964cfe43b5b6d3f",
+      "rtl/compute/matrix/ai_tensor_matrix_core.v": "c7da51ca2600942b1a0e1ee93cf387e31456c4cd5c40914f4f2e63a9b2aef067",
+      "rtl/compute/matrix/ai_tensor_matrix_array.sv": "80fbc34f77849e83708dbf5b953980027ab2b22c4e8d0452f8bbd392fb0f4f8c",
       "rtl/compute/cnm/ai_bank_local_controller.v": "fe6f0878fdda3c02a428bd9f40f0ad377bce6f8f30cca6518ccca7788aa6af27",
       "rtl/compute/cnm/ai_banked_cnm_core.v": "cbdd7a5ae0e2b636223cbbbd72aa0a1111a61f1dbb7c7e6b00c055c2ffad36a0",
       "rtl/compute/cnm/ai_bank_pe.v": "5ca9a297834d342702aea6f4c11616f53f4427a70b766d08e6fcd3ecc524d96b",
@@ -68,7 +68,7 @@
       "rtl/compute/fp/ai_bf16_mul_fp32.v": "2535f251dce7aecf797ea20a139008ef707b6110e0fac39de14416ca664c1f54",
       "rtl/compute/fp/ai_fp16_bf16_addsub.v": "f71474ec2c05710a4a855a8f0da255e7601af6cc047ac061deeca460da75e79b",
       "rtl/compute/fp/ai_fp32_accumulator.v": "decc5b61325406fbc0ae998a5b727cf2099970d05e218d0c45cf0cb0d431e3f9",
-      "rtl/compute/fp/ai_fp32_add.v": "937ae342eb22222b760fb0a755256bc653942cb54f22a8530df55f36f0ada124",
+      "rtl/compute/fp/ai_fp32_add.v": "3f33acd20246bef822e5a53f5721d492903a08fd75e091ab0be0293598ec3759",
       "rtl/compute/fp/ai_mixed_precision_dot_fp32_core.v": "aadcbf3f42acba28736a4244cbd159bea99f9908819c4c3682c8c4bd89bd7884",
       "rtl/compute/fp/ai_bf16_dot_fp32_core.v": "0aa946c062654b5e893ef2a5ca4408028e9c708610efa00c98b4b5e1511e05f5",
       "rtl/compute/kv/ai_kv_cache_engine.v": "95d9307405cce82bdf0aa662de77fb782d17de4f6126a65d8a4e70334ffcdfaf",
@@ -107,9 +107,10 @@
       "rtl/control/queue/ai_command_processor.v": "3630758229a332053ca58a5fa4d5b57cf93662008e084286feb576534e328b75",
       "rtl/control/queue/ai_completion_writer.v": "33bcbe0f52c2e78d6c45eb6a320256c8d2d10e26552b3a94afdc45c29a794cd4",
       "fpga/xczu15eg/ai_accel_rtl.tcl": "6e83e5ed4f8187701ad270e52b1c83466be3a3f0953ffbd6cb1f988eff78ae25",
-      "fpga/xczu15eg/scripts/build_board.tcl": "84b3f97bac231809d4048651d80aead8cfc67c71268949e8b5c27df83911f8de",
-      "fpga/xczu15eg/scripts/spad_config.tcl": "d6613e64be22c01f6dd685dd7c3d0f471e8caf4e1d09a9f131ebaa6dcc32164c",
-      "config/profiles/zu15eg_bringup.json": "b67e5836d797c7ae6a21b5dba12ecbdca98aed36e70e15af4a60b0a4c533e5f7"
+      "fpga/xczu15eg/scripts/build_board.tcl": "cece69af0d1f877f001c386e5e0e42e6db0b9a9c658ea755a24223d3154ecdb8",
+      "fpga/xczu15eg/scripts/spad_config.tcl": "6b41572102c9e5c6ddf4242cd80ae617d82662a9027dbb3422c16eee2c839782",
+      "config/profiles/zu15eg_bringup_128k.json": "5ae4c3915a7d228dd9ffc8e028c06ab3795628898b9e18c703377987215a1d78",
+      "fpga/xczu15eg/scripts/configure_vivado_threads.tcl": "4ed9650c95b7b2a124057c032ba6a625c42c06ed3f13bd47a6e11e2a8c507fd6"
     }
   },
   "reference_audit": {
@@ -124,14 +125,14 @@
   },
   "preimplementation_xsa_inspection": {
     "status": "PASS",
-    "profile": "zu15eg_bringup",
-    "actual_pl_hz": 99999001,
-    "nominal_pl_mhz": 100,
+    "profile": "zu15eg_bringup_128k",
+    "actual_pl_hz": 74999252,
+    "nominal_pl_mhz": 75,
     "actual_parameters": {
       "ENABLE_CNM": 0,
       "ENABLE_MATRIX_B_CACHE": 0,
       "DMA_MAX_BURST_BEATS": 32,
-      "SPAD_WORDS_PER_BANK": 32768
+      "SPAD_WORDS_PER_BANK": 8192
     },
     "dma_width": 128,
     "dma_addr_width": 64,
@@ -143,275 +144,72 @@
     "irq": "PL_IRQ0",
     "bitstream_in_xsa": false,
     "bit_sha256": null,
-    "psu_init_sha256": "8d6ba3e968ad68fd4a38d42242123224c03d44e3fd5e30421d20717028c3654f"
-  },
-  "preimplementation_a53_build": {
-    "status": "PASS",
-    "timer_hz": 33333000,
-    "linker_map_review": "PASS",
-    "bsp_review": "PASS",
-    "vitis_version": "2026.1",
-    "git_commit": "da3789e3aaa583fa7a08e2d5647e64dfe060a2c0",
-    "xsa_sha256": "7234d75f2005540d0f06365dc54e77096e44b81c2f8372f6144ffbb136504f89",
-    "ddr_window": [
-      1048576,
-      2146435072
-    ],
-    "applications": {
-      "01_ps_hello": {
-        "sha256": "cecaaeaae516d43d70af69589c5523b4388b3879de9ccc0114f9d97374282bd7",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {},
-        "heap": [
-          1098752,
-          9487360
-        ],
-        "stack_top": 10535936
-      },
-      "02_ddr_test": {
-        "sha256": "05966484b0b947836edfaad3d764771c991db9527c525b1fc5b6c15ba007911b",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "ddr_test": [
-            1237376,
-            1302912
-          ]
-        },
-        "heap": [
-          1303680,
-          9692288
-        ],
-        "stack_top": 10740864
-      },
-      "03_nma_probe": {
-        "sha256": "b1e3680004fea566446cb34ed09b283f576d785b97597f788327bf87af308adf",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "dma_workspace": [
-            1245696,
-            1638912
-          ]
-        },
-        "heap": [
-          1639680,
-          10028288
-        ],
-        "stack_top": 11076864
-      },
-      "04_nma_compute": {
-        "sha256": "e2dea0f1a0de027072946afa256985dbd79b2c0902396f0a423f830fcf5548c6",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "dma_workspace": [
-            1245696,
-            1638912
-          ]
-        },
-        "heap": [
-          1639680,
-          10028288
-        ],
-        "stack_top": 11076864
-      },
-      "05_nma_dma": {
-        "sha256": "c3acf394893a0c90c69309c7e56234ea67f24d5e96d52d0731f66687ad67db54",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "dma_workspace": [
-            1245696,
-            1638912
-          ]
-        },
-        "heap": [
-          1639680,
-          10028288
-        ],
-        "stack_top": 11076864
-      },
-      "06_nma_irq": {
-        "sha256": "3e1b7e07a2a5c1df612ae20b052eca56d1e5625ba635f3a39f689525616eb04b",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "dma_workspace": [
-            1256128,
-            1649344
-          ]
-        },
-        "heap": [
-          1650112,
-          10038720
-        ],
-        "stack_top": 11087296
-      },
-      "07_nma_models": {
-        "sha256": "a8a827893974643838a54d1b3bc50b2ede518574ac5078b5a9130290ade4b788",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "dma_workspace": [
-            1333760,
-            1726976
-          ]
-        },
-        "heap": [
-          1727744,
-          10116352
-        ],
-        "stack_top": 11164928
-      },
-      "nma_v111_full_demo": {
-        "sha256": "5462221ec66f83a4ba96a3b8bd29b8ecbe0ac4ef6c39c89c793d34e39f787a9e",
-        "ddr_window": [
-          1048576,
-          2146435072
-        ],
-        "reserved_buffers": {
-          "ddr_test": [
-            1726976,
-            1792512
-          ],
-          "dma_workspace": [
-            1333760,
-            1726976
-          ]
-        },
-        "heap": [
-          1793280,
-          10181888
-        ],
-        "stack_top": 11230464
-      }
-    },
-    "fsbl_sha256": "8204e20220ff12db7f41d3d9b2387453223526c1f0e5022a3bb4e0584d2f0406",
-    "domain": "A53 BSP/ELF Build (preimplementation XSA)"
+    "psu_init_sha256": "0ac7daef5eaed5f33f52051d57af75b783e8b492a2c530c234bc0d2d928fe061"
   },
   "vivado_ooc": {
-    "synth_timing": {
-      "setup_wns_ns": -3.105,
-      "setup_tns_ns": -32065.105,
-      "setup_failing_endpoints": 39543,
-      "setup_endpoints": 150437,
-      "no_clock": 0,
-      "unconstrained_internal_endpoints": 0,
-      "no_input_delay": 228,
-      "no_output_delay": 344,
-      "worst_source": "compute_cluster_u/tensor_matrix_u/n_r_reg[3]/C",
-      "worst_destination": "compute_cluster_u/tensor_matrix_u/dst_row_addr_r_reg[0]/CE",
-      "data_path_delay_ns": "13.001ns  (logic 4.192ns (32.244%)  route 8.809ns (67.756%))"
-    },
-    "synth_utilization": {
-      "luts": 174831,
-      "registers": 69377,
-      "bram_tiles": 131,
-      "dsp": 121
-    },
-    "routed_timing": {
-      "setup_wns_ns": -3.631,
-      "setup_tns_ns": -92941.594,
-      "setup_failing_endpoints": 48884,
-      "setup_endpoints": 151763,
-      "hold_whs_ns": 0.039,
-      "hold_ths_ns": 0.0,
-      "hold_failing_endpoints": 0,
-      "hold_endpoints": 151763,
-      "no_clock": 0,
-      "unconstrained_internal_endpoints": 0,
-      "no_input_delay": 228,
-      "no_output_delay": 344,
-      "worst_source": "compute_cluster_u/tensor_matrix_u/write_lane_r_reg[0]/C",
-      "worst_destination": "spad_subsystem_u/scratchpad_u/xpm_bank3/xpm_memory_base_inst/gen_wr_a.gen_byte_narrow.for_mem_cols[1].mem_reg_1_bram_0/DINADIN[4]",
-      "data_path_delay_ns": "13.319ns  (logic 2.991ns (22.457%)  route 10.328ns (77.543%))"
-    },
-    "routed_utilization": {
-      "luts": 174296,
-      "registers": 70032,
-      "bram_tiles": 131,
-      "dsp": 121
-    },
-    "vivado_estimated_total_on_chip_power_w": 1.346,
-    "status": "FAIL"
+    "status": "NOT RUN"
   },
   "board_report_summary": {
     "synth_timing": {
-      "setup_wns_ns": -3.369,
-      "setup_tns_ns": -41465.578,
-      "setup_failing_endpoints": 39940,
-      "setup_endpoints": 232488,
+      "setup_wns_ns": 2.087,
+      "setup_tns_ns": 0.0,
+      "setup_failing_endpoints": 0,
+      "setup_endpoints": 234412,
       "hold_whs_ns": -0.105,
-      "hold_ths_ns": -842.456,
-      "hold_failing_endpoints": 31549,
-      "hold_endpoints": 232488,
+      "hold_ths_ns": -1174.141,
+      "hold_failing_endpoints": 44897,
+      "hold_endpoints": 234412,
       "no_clock": 4833,
-      "unconstrained_internal_endpoints": 7415,
+      "unconstrained_internal_endpoints": 7417,
       "no_input_delay": 0,
       "no_output_delay": 0,
-      "worst_source": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/n_r_reg[3]/C",
-      "worst_destination": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/dst_row_addr_r_reg[0]/CE",
-      "data_path_delay_ns": "13.033ns  (logic 4.224ns (32.410%)  route 8.809ns (67.590%))"
+      "worst_source": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/read_fifo_rd_ptr_reg[1]/C",
+      "worst_destination": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/prefetch_kick_buffer_reg/CE",
+      "data_path_delay_ns": "10.899ns  (logic 4.255ns (39.040%)  route 6.644ns (60.960%))"
     },
     "synth_utilization": {
-      "luts": 182028,
-      "registers": 78963,
-      "bram_tiles": 203.0,
-      "dsp": 121
+      "luts": 111408,
+      "registers": 76962,
+      "bram_tiles": 107.0,
+      "dsp": 374
     },
     "routed_timing": {
-      "setup_wns_ns": -2.602,
-      "setup_tns_ns": -64179.191,
-      "setup_failing_endpoints": 45488,
-      "setup_endpoints": 242662,
+      "setup_wns_ns": 1.966,
+      "setup_tns_ns": 0.0,
+      "setup_failing_endpoints": 0,
+      "setup_endpoints": 242773,
       "hold_whs_ns": 0.012,
       "hold_ths_ns": 0.0,
       "hold_failing_endpoints": 0,
-      "hold_endpoints": 242646,
+      "hold_endpoints": 242757,
       "no_clock": 0,
       "unconstrained_internal_endpoints": 0,
       "no_input_delay": 0,
       "no_output_delay": 0,
-      "worst_source": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/n_r_reg[0]/C",
-      "worst_destination": "cimforge_system_i/accel_0/inst/spad_subsystem_u/scratchpad_u/xpm_bank0/xpm_memory_base_inst/gen_wr_a.gen_byte_narrow.for_mem_cols[1].mem_reg_1_bram_0/WEA[0]",
-      "data_path_delay_ns": "12.360ns  (logic 6.205ns (50.204%)  route 6.155ns (49.796%))"
+      "worst_source": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/read_fifo_rd_ptr_reg[0]/C",
+      "worst_destination": "cimforge_system_i/accel_0/inst/compute_cluster_u/tensor_matrix_u/write_col_r_reg[2]_replica_2/CE",
+      "data_path_delay_ns": "11.014ns  (logic 5.143ns (46.696%)  route 5.871ns (53.304%))"
     },
     "routed_utilization": {
-      "luts": 180577,
-      "registers": 79874,
-      "bram_tiles": 203.0,
-      "dsp": 121
+      "luts": 110678,
+      "registers": 77268,
+      "bram_tiles": 107.0,
+      "dsp": 374
     },
-    "vivado_estimated_total_on_chip_power_w": 4.586,
-    "status": "FAIL"
+    "vivado_estimated_total_on_chip_power_w": 4.354,
+    "status": "PASS"
   },
-  "actual_pl_hz": 99999001,
+  "actual_pl_hz": 74999252,
   "xsa_inspection": {
     "status": "PASS",
-    "profile": "zu15eg_bringup",
-    "actual_pl_hz": 99999001,
-    "nominal_pl_mhz": 100,
+    "profile": "zu15eg_bringup_128k",
+    "actual_pl_hz": 74999252,
+    "nominal_pl_mhz": 75,
     "actual_parameters": {
       "ENABLE_CNM": 0,
       "ENABLE_MATRIX_B_CACHE": 0,
       "DMA_MAX_BURST_BEATS": 32,
-      "SPAD_WORDS_PER_BANK": 32768
+      "SPAD_WORDS_PER_BANK": 8192
     },
     "dma_width": 128,
     "dma_addr_width": 64,
@@ -422,8 +220,8 @@
     "ila": true,
     "irq": "PL_IRQ0",
     "bitstream_in_xsa": true,
-    "bit_sha256": "74b3740ab711bcc69206e5f318751cfc4f7d71b1158572fe531b9c8142aa842a",
-    "psu_init_sha256": "8d6ba3e968ad68fd4a38d42242123224c03d44e3fd5e30421d20717028c3654f"
+    "bit_sha256": "60b7cc46b74f3985bfe549a24b3890062b4938bbdf139d8a1d76d7af97b1b62d",
+    "psu_init_sha256": "0ac7daef5eaed5f33f52051d57af75b783e8b492a2c530c234bc0d2d928fe061"
   },
   "board_report_review": {
     "unconstrained_paths": "PASS",
@@ -431,62 +229,48 @@
     "methodology_checks": {
       "DPIR-2": {
         "severity": "Warning",
-        "count": 1838
+        "count": 1722
       },
       "LUTAR-1": {
         "severity": "Warning",
         "count": 8
-      },
-      "TIMING-16": {
-        "severity": "Warning",
-        "count": 1000
       },
       "XDCB-5": {
         "severity": "Warning",
         "count": 2
       }
     },
-    "xsa_sha256": "cae04fd9e4a6b89304d299f36f4fe19be6366e1f5cf5a6bee4022bce71c9275f"
+    "xsa_sha256": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de"
   },
-  "missing_artifacts": [
-    "hw/cimforge_board.bit",
-    "hw/cimforge_board.xsa",
-    "hw/cimforge_board.ltx",
-    "hw/psu_init.tcl",
-    "sw/cimforge_fsbl.elf",
-    "sw/01_ps_hello.elf",
-    "sw/02_ddr_test.elf",
-    "sw/03_nma_probe.elf",
-    "sw/04_nma_compute.elf",
-    "sw/05_nma_dma.elf",
-    "sw/06_nma_irq.elf",
-    "sw/07_nma_models.elf",
-    "sw/nma_v111_full_demo.elf"
-  ],
+  "missing_artifacts": [],
   "files": {
-    "README_RC1.md": "281e119d2aef223382a41bfb8ad1440c7e7dd8c07c43a2b57e004d7761bb0623",
-    "V1_11_BOARD_BRINGUP_CHECKLIST.md": "5146d8c5d101926f6f343bf75e4d8b2b1cdc5c931f2631e213b142fd0be6f860",
-    "V1_11_DEPLOYMENT_TEST_REPORT.md": "de5a7a9f1a034bcfd601f88e28666423fda6285fd5bdf8b3060b249998cb0fad",
+    "README_RC1.md": "62ee6ca8009553637996b25db7cd833a6ebc29a1371bb6b97565c563aa648370",
+    "V1_11_BOARD_BRINGUP_CHECKLIST.md": "29f7372a8cee37bf1d2e2ec3eae7a185d2d59d693f2407daca0692b0dcf9a585",
+    "V1_11_DEPLOYMENT_TEST_REPORT.md": "4be640db47c571b2e8fb59770f4106c792fe5b42caa6fa8dfda2ea3befce4a0a",
     "V1_11_FPGA_DEBUG_GUIDE.md": "1fd995cd71ef6855339119df8ad43aa091336046bdba881e7bf19522ac0498fa",
-    "V1_11_FPGA_DEPLOYMENT_READINESS.md": "0782d51ee27529fcbd2d8d4c7bbe9252c07f47563855e1a6bfccb8ff2a65398a",
+    "V1_11_FPGA_DEPLOYMENT_READINESS.md": "5e1c806b8c899cf28a4e97ddb50c76481eb4e3d40c822e3e3ff3d2ba95ecd83c",
     "deploy/audit_internal_ila.tcl": "74c95e6b1f4f3a35604bce67dc963a5df5fdbe139ab280096243cbd62ffe67d8",
     "deploy/build_rc_apps.tcl": "853a595431f9b6a6df18fe54bb3b722f38a52dfc1db997da92732951ebd0ef33",
     "deploy/build_rc_vitis.py": "f1ec4c280427c65e7910ff37a1f77b102fb331e77bf9ec16a9de50adfecaa238",
     "deploy/deploy.ps1": "a4dbd40e982d2b59a189f2cf80b0c1202cd2349c086c9c5874ac03f3d29dfc05",
-    "deploy/deploy.py": "2c4a82e4d61d10995267d4a4b9e10a0008378964ceb58304159f42cf17275f91",
+    "deploy/deploy.py": "58576ae128091ddb87c156e25ce20e035d1857d075c0fef8e55806cd1de366a7",
     "deploy/deploy.sh": "245f0dede5b270b1fe255e6a498b66221f947ea4bed4ad2122650c7a67870693",
     "deploy/inspect_xsa.py": "f219316a064aa3520007cb235a4f4fb9e7a293f9d7d80cf18bf39d1d8ad052f4",
     "deploy/jtag_rc.tcl": "17e4b6063d0ddd5f53852d05ec5208210b68b9073a74d59403fcc682c2fd6a49",
-    "deploy/package_rc.py": "a99127daff46259042af1e4b9e724fb24f5bfd49f69c2a294ae50fe0c39ff004",
+    "deploy/package_rc.py": "47651117b149bed1f277eb57240693323b0d70fac28bc430bb0a9c1a0744e496",
     "deploy/prepare_models.sh": "66dab31831a4217c5bc433718dfd9468ee6eca1913a77b847f5933abb01a3244",
     "deploy/requirements.txt": "0b81718d1cbe8a7696e45a9388c9205272b5e345cd79d0cf1ccfb7a9fd1925e9",
-    "deploy/review_build.py": "462b3b63121c358e1cde12c3eb26d487938d3289acede23c3e714dba2a385e03",
+    "deploy/review_build.py": "5336654e11ae712db503898e513d82daad7901638397f8a5ab31fa6b0bec595c",
     "deploy/summarize_vivado.py": "f68115ab929ec91df3ddbc2af226ae5f9a8dcee0f3d52ec23a277daa060157e8",
-    "deploy/test_deploy.py": "c4c7adc8fac85b948c43edddcf1f2bf9750d2cd0efec5ebe8326ea2a73979693",
+    "deploy/test_deploy.py": "413d84496346c832f4dc269419643ce7cafb38c13166821c009ee902c60b4718",
     "deploy/test_jtag.tcl": "1438cd025927dc99d4737bc8f02208bbaf4712bea489d9e98846b41ddb9f6575",
     "deploy/version.tcl": "70a156ae900d16bd5e79014602610adfb0ab35c1d04bb48ef3a89c0e81a7c90c",
     "deps/pyserial-3.5-py2.py3-none-any.whl": "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0",
     "deps/pyserial-LICENSE.txt": "f91cb9813de6a5b142b8f7f2dede630b5134160aedaeaf55f4d6a7e2593ca3f3",
+    "hw/cimforge_board.bit": "60b7cc46b74f3985bfe549a24b3890062b4938bbdf139d8a1d76d7af97b1b62d",
+    "hw/cimforge_board.ltx": "e0bd4c4fb0d0ba5fbc9a1a4ce37bd51f13d92f609cb775b98935d415c5ff58be",
+    "hw/cimforge_board.xsa": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de",
+    "hw/psu_init.tcl": "0ac7daef5eaed5f33f52051d57af75b783e8b492a2c530c234bc0d2d928fe061",
     "models/gpt_input.bin": "d944355d3e2a9c6c68f1986b06fe81c0274ebaecabe0890075bb0286447a59e3",
     "models/gpt_layers.bin": "57683ed55974661ca942ec368b856b8082615d9a65d29052e8ae46ef0dd54576",
     "models/gpt_logits.bin": "1caafcd07d4efc2cc294e4a090b46f8fc1b009a229872ff481d41d74afec3e6f",
@@ -498,159 +282,26 @@
     "models/vit_layers.bin": "1de01a99353494feb8c1972604735207e001c0e158248bf0383cf88ea8346945",
     "models/vit_logits.bin": "33e684729ec583550d763b2dece3358152a3be7a13d1847e4050aeaf845f2a4b",
     "models/vit_weights.bin": "750047451fe6a140a3b3c128af847532e77052f6fbc2e779dda6191886567382",
-    "nondeployable/hw/cimforge_board.bit": "74b3740ab711bcc69206e5f318751cfc4f7d71b1158572fe531b9c8142aa842a",
-    "nondeployable/hw/cimforge_board.ltx": "c42b29f6ef8881347229407e6d12758a8ff8f609f15ca0fd152a633fd0642751",
-    "nondeployable/hw/cimforge_board.xsa": "cae04fd9e4a6b89304d299f36f4fe19be6366e1f5cf5a6bee4022bce71c9275f",
-    "nondeployable/hw/psu_init.tcl": "8d6ba3e968ad68fd4a38d42242123224c03d44e3fd5e30421d20717028c3654f",
-    "nondeployable/sw/01_ps_hello.elf": "0aca7e5a4105f6f4b98ed02c9cd242f89a86ea2d1124f3b2a492cf001393d60a",
-    "nondeployable/sw/01_ps_hello.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/01_ps_hello.map": "14d8d195ae67339474f6e616ea6df387eb3923ca2f401df88f7c9bfad0063755",
-    "nondeployable/sw/01_ps_hello.nm.txt": "a45de3182e5ac33aef384e2542b1c6514c834a6898488b1ab64337aed10f894f",
-    "nondeployable/sw/01_ps_hello.segments.txt": "982112267ac6770bf1be9a89df2e75f1135db178c82545cdac82b652fb87fe55",
-    "nondeployable/sw/02_ddr_test.elf": "ceb6bd51e48c82f7287660f926b6f9a291645e8c0d282ea1fcf292017ebb78a5",
-    "nondeployable/sw/02_ddr_test.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/02_ddr_test.map": "906e978c03f2cee615cd1e49088713c3aa8bd3106a893f622d0ffb862e894ced",
-    "nondeployable/sw/02_ddr_test.nm.txt": "1eebb7f9ee5e03b5edb98860b016dbdcb0c3b650bdbb7ad0e689835d569436b1",
-    "nondeployable/sw/02_ddr_test.segments.txt": "7cfa7e6802474ebeff257771dbebba79418c3515d7299818a810feb726723408",
-    "nondeployable/sw/03_nma_probe.elf": "fc2f8f8fd9f6c8e06aa76ccd73f9e406b1fb0f5d4c9f66b62551cb0bc9932f86",
-    "nondeployable/sw/03_nma_probe.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/03_nma_probe.map": "4aa9a739947c92ce7fad71696f74d7da2830200e59d91f9a62f5e21407e23a4c",
-    "nondeployable/sw/03_nma_probe.nm.txt": "14d516a5684607260ed3396726bb3baae829db254d4e58017c774bd5cec2d071",
-    "nondeployable/sw/03_nma_probe.segments.txt": "a66433dfe9bf4828c2791c0890e53271c81d41a5b6b91fdbe8db05fcaa9291dc",
-    "nondeployable/sw/04_nma_compute.elf": "0d8103c57e9bfc71f9dcaa336b17246a8908664f99b21f3289eb72a16bae4a91",
-    "nondeployable/sw/04_nma_compute.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/04_nma_compute.map": "6443af771ce0fa28ec3fc8a3d615b81f0bf513597d26d8bc6388d94c062b32c7",
-    "nondeployable/sw/04_nma_compute.nm.txt": "4ad83d6a6ffd06b70dbe232168e15b66cd9ee4dc3b1240aca7cb626141992f88",
-    "nondeployable/sw/04_nma_compute.segments.txt": "2a9ad01603f4e903c90fa08049778504dc7d4c3be78dd4aa13c2cd576401b062",
-    "nondeployable/sw/05_nma_dma.elf": "030d5e8539cc9410c01cf08c112cccd8e8073f28a7834f76c419645a2e9f413e",
-    "nondeployable/sw/05_nma_dma.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/05_nma_dma.map": "19a5e3bc5703f9621bebf5f19190b047000577d26f4f29add41830d3e5d16362",
-    "nondeployable/sw/05_nma_dma.nm.txt": "5c2077a825eadef6467e8ea054fc1a6e89e497a3f568ab53ee8862e20891893f",
-    "nondeployable/sw/05_nma_dma.segments.txt": "57f41f1811b5f96d5ba10b5135e9ebd5307c250f30cb30dec9765ba992ab6842",
-    "nondeployable/sw/06_nma_irq.elf": "3ceb6d2d025f7ada1317cb53199b2facc2da0009950b0393881c4f92e520beb5",
-    "nondeployable/sw/06_nma_irq.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/06_nma_irq.map": "c416b127aa08a7c05d7b7558abdf93a55fd3442218451b1e3d3c24696d76f179",
-    "nondeployable/sw/06_nma_irq.nm.txt": "370ef3e11191b71e718961730cb09eb600cf18c063033b9289254526a0c32167",
-    "nondeployable/sw/06_nma_irq.segments.txt": "73503fb4a5f7ef5604e9b05c758182c927e0bb312936fe360306755a10dbac93",
-    "nondeployable/sw/07_nma_models.elf": "eebc5e819b1fd121b5c0e480ee4c04ae602d4158cdaf50cddd2318eb5cebd70c",
-    "nondeployable/sw/07_nma_models.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/07_nma_models.map": "f4bf830a2c965bad28881e7169bc02de416b37bc0f7f5355ff751abd3b3519b0",
-    "nondeployable/sw/07_nma_models.nm.txt": "41fb93d272b73ea94df2f93de592ef4f46c1386ef48d3e06f3dd96a22129a445",
-    "nondeployable/sw/07_nma_models.segments.txt": "5b30b65cf485f1aab81005661623deb395668b5343274c1bd56905eb8fc22e00",
-    "nondeployable/sw/cimforge_fsbl.elf": "6c5f8f44c8d97727dfce0c7ca91549e959c8038e72e6837b620b346e50ae5a3c",
-    "nondeployable/sw/nma_v111_full_demo.elf": "5fd218ce31bf17057654e1ee027a95237adddd67a3218c6922b30d554c5e2911",
-    "nondeployable/sw/nma_v111_full_demo.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "nondeployable/sw/nma_v111_full_demo.map": "8e3d82e4967b9ebf4334dcf16a538ddd710a3a4f4bd325d1a70c00906cb52312",
-    "nondeployable/sw/nma_v111_full_demo.nm.txt": "41d30865656ddafa61a97b89156ef598428a1969f9b56b5d9d326c837cfffaa2",
-    "nondeployable/sw/nma_v111_full_demo.segments.txt": "6b6ecd59bbb8db3d80bdc6237c9803159018b1f16e69a639aeb8829dd0b931ee",
-    "preimplementation/cimforge_board_preimpl.xsa": "7234d75f2005540d0f06365dc54e77096e44b81c2f8372f6144ffbb136504f89",
-    "preimplementation/sw/01_ps_hello.elf": "cecaaeaae516d43d70af69589c5523b4388b3879de9ccc0114f9d97374282bd7",
-    "preimplementation/sw/01_ps_hello.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/01_ps_hello.map": "b9a4e166fccbde25f8f68be19a4a1bc2f433577e2277929ab2fd07f1ce4c04f6",
-    "preimplementation/sw/01_ps_hello.nm.txt": "a45de3182e5ac33aef384e2542b1c6514c834a6898488b1ab64337aed10f894f",
-    "preimplementation/sw/01_ps_hello.segments.txt": "982112267ac6770bf1be9a89df2e75f1135db178c82545cdac82b652fb87fe55",
-    "preimplementation/sw/02_ddr_test.elf": "05966484b0b947836edfaad3d764771c991db9527c525b1fc5b6c15ba007911b",
-    "preimplementation/sw/02_ddr_test.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/02_ddr_test.map": "09c07a758355e1fd395866c60b11362c8048423b254cff3b5144ef75a1bd4e0f",
-    "preimplementation/sw/02_ddr_test.nm.txt": "1eebb7f9ee5e03b5edb98860b016dbdcb0c3b650bdbb7ad0e689835d569436b1",
-    "preimplementation/sw/02_ddr_test.segments.txt": "7cfa7e6802474ebeff257771dbebba79418c3515d7299818a810feb726723408",
-    "preimplementation/sw/03_nma_probe.elf": "b1e3680004fea566446cb34ed09b283f576d785b97597f788327bf87af308adf",
-    "preimplementation/sw/03_nma_probe.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/03_nma_probe.map": "b12129b312f079c45e5d24a0d454d369ceb0121931eb7d4d6186999e4baaccbe",
-    "preimplementation/sw/03_nma_probe.nm.txt": "14d516a5684607260ed3396726bb3baae829db254d4e58017c774bd5cec2d071",
-    "preimplementation/sw/03_nma_probe.segments.txt": "a66433dfe9bf4828c2791c0890e53271c81d41a5b6b91fdbe8db05fcaa9291dc",
-    "preimplementation/sw/04_nma_compute.elf": "e2dea0f1a0de027072946afa256985dbd79b2c0902396f0a423f830fcf5548c6",
-    "preimplementation/sw/04_nma_compute.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/04_nma_compute.map": "11f4d06001a954fc105de28a821bb9bea53b4156fef7b5b17469d0c8fc035f11",
-    "preimplementation/sw/04_nma_compute.nm.txt": "4ad83d6a6ffd06b70dbe232168e15b66cd9ee4dc3b1240aca7cb626141992f88",
-    "preimplementation/sw/04_nma_compute.segments.txt": "2a9ad01603f4e903c90fa08049778504dc7d4c3be78dd4aa13c2cd576401b062",
-    "preimplementation/sw/05_nma_dma.elf": "c3acf394893a0c90c69309c7e56234ea67f24d5e96d52d0731f66687ad67db54",
-    "preimplementation/sw/05_nma_dma.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/05_nma_dma.map": "f961c5b337aded67d615da819e519ca0e6e7c0c1004f11a971b1a2ff0f874c8d",
-    "preimplementation/sw/05_nma_dma.nm.txt": "5c2077a825eadef6467e8ea054fc1a6e89e497a3f568ab53ee8862e20891893f",
-    "preimplementation/sw/05_nma_dma.segments.txt": "57f41f1811b5f96d5ba10b5135e9ebd5307c250f30cb30dec9765ba992ab6842",
-    "preimplementation/sw/06_nma_irq.elf": "3e1b7e07a2a5c1df612ae20b052eca56d1e5625ba635f3a39f689525616eb04b",
-    "preimplementation/sw/06_nma_irq.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/06_nma_irq.map": "0ebd64be63da6eb13bc08424ef0549b6cd86ab763b9cbacd1acc16b1e081715c",
-    "preimplementation/sw/06_nma_irq.nm.txt": "2f66190ccca64d1d84b651cec57f9636d38f6e78ac0b38d8dab95452ff1f0d60",
-    "preimplementation/sw/06_nma_irq.segments.txt": "73503fb4a5f7ef5604e9b05c758182c927e0bb312936fe360306755a10dbac93",
-    "preimplementation/sw/07_nma_models.elf": "a8a827893974643838a54d1b3bc50b2ede518574ac5078b5a9130290ade4b788",
-    "preimplementation/sw/07_nma_models.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/07_nma_models.map": "550dc000b78152db5d2626d139e136e52bcae64f4bdb3ee38ba2d613aa965d2e",
-    "preimplementation/sw/07_nma_models.nm.txt": "41fb93d272b73ea94df2f93de592ef4f46c1386ef48d3e06f3dd96a22129a445",
-    "preimplementation/sw/07_nma_models.segments.txt": "5b30b65cf485f1aab81005661623deb395668b5343274c1bd56905eb8fc22e00",
-    "preimplementation/sw/build_review.json": "8447efdd041f890b59cb969e756b39fbd52412f5c4d5ec97a3d081d5935caaa6",
-    "preimplementation/sw/build_status.json": "e1a0b92fea83c34f7395d64f35c130fc8e9ac95172c2f677f89dd9e2b2c0e993",
-    "preimplementation/sw/cimforge_fsbl.elf": "8204e20220ff12db7f41d3d9b2387453223526c1f0e5022a3bb4e0584d2f0406",
-    "preimplementation/sw/nma_v111_full_demo.elf": "5462221ec66f83a4ba96a3b8bd29b8ecbe0ac4ef6c39c89c793d34e39f787a9e",
-    "preimplementation/sw/nma_v111_full_demo.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
-    "preimplementation/sw/nma_v111_full_demo.map": "b244a51bd94dcb9966c1ceaea6c761ed6f3f9a68c67e259556daa09374bbcccf",
-    "preimplementation/sw/nma_v111_full_demo.nm.txt": "41d30865656ddafa61a97b89156ef598428a1969f9b56b5d9d326c837cfffaa2",
-    "preimplementation/sw/nma_v111_full_demo.segments.txt": "6b6ecd59bbb8db3d80bdc6237c9803159018b1f16e69a639aeb8829dd0b931ee",
-    "reports/board/board_summary.txt": "82aba7ee3fe4710db81606799c09b7d0860ff2b218ff28993dea7e3f54b4fd8f",
-    "reports/board/drc_routed.rpt": "ccc25a1753b9c267ea87375075055e37473ce4dad4779132cd99e2ec1ca24c14",
-    "reports/board/drc_synth.rpt": "830c800cb171ffd44a70dad44d35dfbcd566ca189bd4acccf7cda64aad1bbce6",
-    "reports/board/methodology_routed.rpt": "935e5450d8735b4b7634a5592abc182c31ccc13b4e711daa9541f2bcd5c7c98e",
-    "reports/board/power_routed.rpt": "415261d13f158666d675014a3331afcd7eb1e5badda29e6fe0e26a83ad337e54",
-    "reports/board/release_review.json": "fbe4d0d2a65198231945c6569a5ad9ce3fd59489beb154bf8056e457c8afc45f",
-    "reports/board/timing_routed.rpt": "909ff3d21c498b7e2caa475d5a4dab3d7c2c719b00b976dac83f80c4dab7b185",
-    "reports/board/timing_synth.rpt": "abcb198aafa67c1a3d8049cd62fde53f9dc64ba1642b1bfd0dc19369cdeeaa59",
-    "reports/board/utilization_routed.rpt": "1cc43ccfcdbe7a7462e67cf58e2fb5ed046704ea903569252b86383b8b7c473e",
-    "reports/board/utilization_synth.rpt": "95f75e6016a77cec609fe9aa2187b90f5a6a277b0dd45c253b5d596ffbc09e0b",
-    "reports/board_100c_driver.log": "5d096dfc4f01ba9c6bb689dc3a5d3a1a3540a341f10efc49d1402adac15f8b36",
-    "reports/board_driver.log": "c0ea4afdb900a2be65c0c57db3c933de6445124679c7fb1992311a93900f70f4",
-    "reports/board_source_snapshot.json": "7d5d5617462c3e807ca4ac6ad2f70b07bfa63cd12fb5cc08523d67817cceffb4",
-    "reports/board_synth/cimforge_system_accel_0_0_utilization_synth.rpt": "b9c3f8fbbe61d10e2104a38cc05fe7b453178df375a11b02b3294360a1427cb3",
-    "reports/board_synth/cimforge_system_wrapper_utilization_synth.rpt": "ba91df588c3faf91eb4718dfc1409b50258c12cffb9892e614d6b29a30ab32ac",
-    "reports/board_synth/drc_synth.rpt": "830c800cb171ffd44a70dad44d35dfbcd566ca189bd4acccf7cda64aad1bbce6",
-    "reports/board_synth/timing_synth.rpt": "abcb198aafa67c1a3d8049cd62fde53f9dc64ba1642b1bfd0dc19369cdeeaa59",
-    "reports/board_synth/utilization_synth.rpt": "95f75e6016a77cec609fe9aa2187b90f5a6a277b0dd45c253b5d596ffbc09e0b",
-    "reports/build_review.json": "c3910581d7648c3f37141af53ba67d5299b0cb283b30d6ff736c99bff17abc17",
-    "reports/cross_compile.log": "a58a0325b38fdf7e9ff99bb070230bf417bfc7276db470e31b33c9c3f9a3b17d",
-    "reports/dryrun_windows_auto_final.log": "19d0fcf7cede13c9c0cd2cdda53d61ddb6e6f597c7d69f167c4af8279d491e08",
-    "reports/dryrun_windows_v2.log": "19d0fcf7cede13c9c0cd2cdda53d61ddb6e6f597c7d69f167c4af8279d491e08",
-    "reports/host_regress.log": "02ef04533c157950f7edba25ceadac85f63e90439daa72267f244a54266b6b65",
-    "reports/ila/cimforge_system_system_ila_ctrl_0_utilization_synth.rpt": "15261297ee6bce7b1ff831b29fb82288a2a16699e58516fb9b26a950b9757cf5",
-    "reports/ila/ila_synth.log": "a1cbfca3980138f3e94a280cf19ac6291e1bf39989c8b40a794e01ef3ff2d768",
-    "reports/ila_internal_audit_b_driver.log": "5b4a3765b8fb96db5ec6c52b92be45debef1721005562ebaf1934c0435bfa606",
-    "reports/ila_internal_audit_c_driver.log": "51991a9cdfc10292b5956f98fe41d2497914722e1ebf49512dbf034a4adbcc4c",
-    "reports/ila_internal_audit_d_driver.log": "31e847a920179c399b26fc176af3ebb7c9f98067670a283170a6b376cabd71a9",
-    "reports/ila_internal_audit_driver.log": "6f42781ab3691d96bc7d72754e7d58f1cd1f10c4a39b7522f2ac603ca1c29399",
-    "reports/ila_net_query_driver.log": "33ce19597bc62229d0a6b7459589b02374379e0c89d4746844ae7bda548a40ae",
-    "reports/jtag_mock_app_fail.log": "f6ea0952be3323eeac67000ec76038bb92eaf1292dd5e4ec392f293d335133bf",
-    "reports/jtag_mock_bad_pc.log": "ec06a47f04bfc2d20d81df78c691c4d1d12b25a45c6eaa3e458d87b4d71cc1b4",
-    "reports/jtag_mock_success.log": "37a7968df0d6e3364d24ee4a3baefbe87d642719a447bce97acbf8e73f8dd3a4",
-    "reports/jtag_mock_timeout.log": "82de8057b267f9e6868ac1c1f0e988b8882f87fd6ba51ec8cf91991f3dcf81e3",
-    "reports/jtag_mock_wrong_device.log": "b0b6c65f15ffb5618549a333d0f89201e9948a624d77cb57ef50faf675baedbd",
+    "reports/board/board_summary.txt": "6f9fa4f7356721c7b5d3aedbef249c33c3a4014a8da42c4c170093ae86ea80cb",
+    "reports/board/drc_routed.rpt": "ebf2a4bca7d7359d331083c9c6b12cb0829684b6c0454abb0ee33b3713d6b3cf",
+    "reports/board/drc_synth.rpt": "a4da2e760279b603ca324eeb70cb26d6892e43980afddc88f9be2df0e9a60b01",
+    "reports/board/methodology_routed.rpt": "d9a9f5e17e14202983cffc981c1342d3031f1f331e782cca15326a32d9925158",
+    "reports/board/power_routed.rpt": "b88ca4dc83c016228da6f630d682a03ccb696ebb44d1fb072beccbc3eacacb31",
+    "reports/board/release_review.json": "cc504e2abc18d061a33e94503448e56ca565942cebf9a969e556dbb7cab50d2b",
+    "reports/board/timing_routed.rpt": "aa19d0a91a8cc8e2cc53e49d1e260a500ba29626e64e6cca85a02fb301e4e047",
+    "reports/board/timing_synth.rpt": "423822ef54a8a57a015f7cf6c9639123b5bf5ab977c616d927359e68c9ad0eed",
+    "reports/board/utilization_routed.rpt": "ee66d48085722e4fc6f012ae14f4721455161c29f7b654ece422cc31e58c1b4e",
+    "reports/board/utilization_synth.rpt": "af5e15bb1eb1466cb3af7be362bc7ce872b8c904ee0b091aba7c2dd93449095e",
+    "reports/board_driver.log": "eb2360ebd5f2ebaa286670e4c6171b37b4dc6d933e70e0528ac701d21103e54f",
+    "reports/board_source_snapshot.json": "c26592bd12cc48ec133a5ea0c01ce913c3573b2da6c6f68d5066a53805e04aeb",
+    "reports/build_review.json": "0b3f5bdacc80a905e1989a2eee3926de7929f11b079ba7e6bf938883cd53a0dc",
     "reports/model_fixture_mock.log": "86fa8d748d774cd02006145a5a6ce4b78315ec780f8ecd7cdee120c1c0896e0c",
     "reports/model_prepare.log": "f2e7d3985dc291ebb571157bcb2d62499340e70c9501921e9265d8a20e2fe3c9",
-    "reports/offline_test.log": "60182855f28a570ea9280e77dd812b6b197a6156516e35954e2dd6ab9d380f18",
-    "reports/offline_windows.log": "3dabf9e99de7ffc3f5edd02d4ee5c06e3b97ab46da474ede0691b92ffed8166b",
-    "reports/offline_windows_final.log": "fe0d53ecee8695162e5de424aa338047e57ee78a7c09e1609793162304754629",
-    "reports/ooc/drc_routed.rpt": "bf4b4bbdbfbd6bd94b195fbe17e6317f19606c8a73223244469b60763538848a",
-    "reports/ooc/methodology_routed.rpt": "646f0c306a1ff2d67551fb7785361341ce572653889f099fc75162b3de65cfef",
-    "reports/ooc/power_routed.rpt": "97d3bc3a3e03ea87af5ea1f900ab9c110bdc84f5598917e743d84375ae57d0f1",
-    "reports/ooc/timing_routed.rpt": "486ef6c6246f4910c08f675d783e6dc2046964338091524e2c12c0ae4feda351",
-    "reports/ooc/timing_synth.rpt": "4b2d80b9618c405cfe3f38af89bb42ef47195ba7c8844648c7a9e9bfa2f25a10",
-    "reports/ooc/utilization_routed.rpt": "c39cf096e9bdd5efcdc17cb1d740d482549806048d6f0b05d06557d72077da6e",
-    "reports/ooc/utilization_synth.rpt": "eeab494dc6804be2693f57f8e7203dc132ab70049a31dd410a2b904600b40fc3",
-    "reports/powershell_parse.log": "3260938f8fb9defaf966a6cdfa8c303b52f2280e79f7b40ab45817fac96cb12a",
-    "reports/preimpl_compiler_source_match.json": "d49de6e95e2353ae28f9d7abb728ae26b06adc41dcc56cfbf5040cc3dc13aeeb",
-    "reports/preimpl_xsa_inspection.json": "e722519e50bdafdf0980705a14d5a5875007754fc429796570a304ed736b51b1",
-    "reports/profile_checks.log": "fa0f4be42c6c43967b9222c93ef1a03b732cd9ae49b3259302ebb4ed2e983577",
-    "reports/profile_generator.log": "fb49503fe58d93f585a5377d8b6e016250929d85c9fb641a3b089a7209f0a35b",
+    "reports/offline_test.log": "0c3a2a7fb18ca49a6b52918b4112a107498b7af9026d19f1e7f6360c5506229f",
+    "reports/preimpl_xsa_inspection.json": "f8c3938e9e5022a49d781a596efcba3e3e13d301dde48aa9a6528a2a910dfece",
     "reports/pyserial_windows.log": "e1147d61e56ed116d3458712d9e4a7725bcbbabd37b5ae080b76e0623eec8057",
-    "reports/rtl_128k.log": "25eb39a33ddd25a451c99db278a0f339577eab22d5a2045c63a79bd181896ec7",
-    "reports/rtl_driver.log": "4b1a2857443ba0d82dccfbb6721343e3fb599e440ced2fb46ffede0a2ec4aa16",
-    "reports/sw_snapshot.json": "2b8bc736565af908a125045f7c3cbc405dd8bf516acb9a4ffe3693b7d3f372fa",
-    "reports/vitis_clean_retry2.log": "108421cdddf2a97571124926cc4bb738d2950bd3176848038f91134e68579d5e",
-    "reports/vitis_final.log": "79c87d9afdc6e2505dc73e47390dc939622202cbd3c7d9043b4df0468794d09e",
-    "reports/vitis_pre_b_driver.log": "8802be0f091a3f3403491982b2a84cd791789310927a043ea542de7a22bf667f",
+    "reports/vitis_final.log": "4ee74e4e399642f1314b91ddb83a8f99dbbfb5a518663af5826fef6d76ea8e6f",
     "reports/vivado_version.log": "d9c5f86048682884b08d8713000cc82096a8e28a15b2910f4b351d6e3e7843dd",
-    "reports/xsa_wrong_freq.log": "7e17781beffc9f514a28aa9ef832ce58831e93497fa2ce5f548d8c1bd67e5163",
-    "reports/xsa_wrong_profile.log": "4f5e2f923854a7263afca41653254bdc5ead9c9a1e7e64807827e5583f9e904a",
-    "reports/xsct_2024_version.log": "9ec7c215d7a575d4720d922a0ef51cfb6cdfe43319bac39158c4b8f0bda72d81",
-    "reports/xsct_version.log": "d96d264eeb8046ff8601956b99fce9252e5e8fbaf9a1565f80383d4f9784f7ab",
     "reports/xsdb_2026_version.log": "393b639021c28bea3c158c9de3af5ca5edb130b3bc681c3e003f9b753b6dd3fc",
     "source/config/generated/nma_build_config.svh": "97feebc1100d3cb13e8296ce99d2bbe90ab136b8f1b3071cea137fad6b0164a7",
     "source/config/generated/nma_build_config.tcl": "4b1699e9169be9b3c2175b968e5845548edf1848ec85e3ad4991e84d2e319684",
@@ -663,28 +314,29 @@
     "source/config/profiles/zu15eg_bringup_128k.json": "5ae4c3915a7d228dd9ffc8e028c06ab3795628898b9e18c703377987215a1d78",
     "source/config/scripts/generate_build_config.py": "dc0e1d1750dd4804b692100a6b7b426a4f5ae6c7dc65b0acf6e51d728f221162",
     "source/fpga/xczu15eg/BOARD_REFERENCE.md": "2813e3a2f8779f3224778e61fc119b639db2fa0b2c40c618afe80c7a8cad6fd9",
-    "source/fpga/xczu15eg/README.md": "790054feed91360656d179c60c55d99340149e565103b0011de06e1c5315a155",
+    "source/fpga/xczu15eg/README.md": "67632aeac1f8ccc4e43e7a177232a40b3172423a970224f62b475c609dbc6831",
     "source/fpga/xczu15eg/ai_accel_rtl.tcl": "6e83e5ed4f8187701ad270e52b1c83466be3a3f0953ffbd6cb1f988eff78ae25",
     "source/fpga/xczu15eg/deployment/audit_internal_ila.tcl": "74c95e6b1f4f3a35604bce67dc963a5df5fdbe139ab280096243cbd62ffe67d8",
     "source/fpga/xczu15eg/deployment/build_rc_apps.tcl": "853a595431f9b6a6df18fe54bb3b722f38a52dfc1db997da92732951ebd0ef33",
     "source/fpga/xczu15eg/deployment/build_rc_vitis.py": "f1ec4c280427c65e7910ff37a1f77b102fb331e77bf9ec16a9de50adfecaa238",
     "source/fpga/xczu15eg/deployment/deploy.ps1": "a4dbd40e982d2b59a189f2cf80b0c1202cd2349c086c9c5874ac03f3d29dfc05",
-    "source/fpga/xczu15eg/deployment/deploy.py": "2c4a82e4d61d10995267d4a4b9e10a0008378964ceb58304159f42cf17275f91",
+    "source/fpga/xczu15eg/deployment/deploy.py": "58576ae128091ddb87c156e25ce20e035d1857d075c0fef8e55806cd1de366a7",
     "source/fpga/xczu15eg/deployment/deploy.sh": "245f0dede5b270b1fe255e6a498b66221f947ea4bed4ad2122650c7a67870693",
     "source/fpga/xczu15eg/deployment/inspect_xsa.py": "f219316a064aa3520007cb235a4f4fb9e7a293f9d7d80cf18bf39d1d8ad052f4",
     "source/fpga/xczu15eg/deployment/jtag_rc.tcl": "17e4b6063d0ddd5f53852d05ec5208210b68b9073a74d59403fcc682c2fd6a49",
-    "source/fpga/xczu15eg/deployment/package_rc.py": "a99127daff46259042af1e4b9e724fb24f5bfd49f69c2a294ae50fe0c39ff004",
+    "source/fpga/xczu15eg/deployment/package_rc.py": "47651117b149bed1f277eb57240693323b0d70fac28bc430bb0a9c1a0744e496",
     "source/fpga/xczu15eg/deployment/prepare_models.sh": "66dab31831a4217c5bc433718dfd9468ee6eca1913a77b847f5933abb01a3244",
     "source/fpga/xczu15eg/deployment/requirements.txt": "0b81718d1cbe8a7696e45a9388c9205272b5e345cd79d0cf1ccfb7a9fd1925e9",
-    "source/fpga/xczu15eg/deployment/review_build.py": "462b3b63121c358e1cde12c3eb26d487938d3289acede23c3e714dba2a385e03",
+    "source/fpga/xczu15eg/deployment/review_build.py": "5336654e11ae712db503898e513d82daad7901638397f8a5ab31fa6b0bec595c",
     "source/fpga/xczu15eg/deployment/summarize_vivado.py": "f68115ab929ec91df3ddbc2af226ae5f9a8dcee0f3d52ec23a277daa060157e8",
-    "source/fpga/xczu15eg/deployment/test_deploy.py": "c4c7adc8fac85b948c43edddcf1f2bf9750d2cd0efec5ebe8326ea2a73979693",
+    "source/fpga/xczu15eg/deployment/test_deploy.py": "413d84496346c832f4dc269419643ce7cafb38c13166821c009ee902c60b4718",
     "source/fpga/xczu15eg/deployment/test_jtag.tcl": "1438cd025927dc99d4737bc8f02208bbaf4712bea489d9e98846b41ddb9f6575",
     "source/fpga/xczu15eg/deployment/version.tcl": "70a156ae900d16bd5e79014602610adfb0ab35c1d04bb48ef3a89c0e81a7c90c",
     "source/fpga/xczu15eg/scripts/build_baremetal.ps1": "92c9c4920b56884810f0f2d75e0c4872b447a7f4c73143671eacbe96b0a51870",
-    "source/fpga/xczu15eg/scripts/build_board.tcl": "84b3f97bac231809d4048651d80aead8cfc67c71268949e8b5c27df83911f8de",
+    "source/fpga/xczu15eg/scripts/build_board.tcl": "cece69af0d1f877f001c386e5e0e42e6db0b9a9c658ea755a24223d3154ecdb8",
     "source/fpga/xczu15eg/scripts/build_v111_baremetal.ps1": "381af9daa7296deafe982f982a3146cbad8cc8fdc72b2c236c37e9b29e1262ad",
     "source/fpga/xczu15eg/scripts/build_v111_baremetal.sh": "24d9c1b7ef737d4c474bcd6086a12dc506b446a54e73cd4807ee504a209d21b1",
+    "source/fpga/xczu15eg/scripts/configure_vivado_threads.tcl": "4ed9650c95b7b2a124057c032ba6a625c42c06ed3f13bd47a6e11e2a8c507fd6",
     "source/fpga/xczu15eg/scripts/finalize_board_build.tcl": "ad7a02ed6a45a3f872a7986fa992a29a7a8584df522300c677d7b1b70761af65",
     "source/fpga/xczu15eg/scripts/generate_baremetal.tcl": "1c21b2696914aa1155a571f2deb8602643fdfe709fcea7d6e16aaf4f1421ebce",
     "source/fpga/xczu15eg/scripts/generate_v111_app.tcl": "e4351c719dcb3bbaedca23c99ff5bc9def393a3ba5a86e3477aaa01e90682748",
@@ -692,6 +344,7 @@
     "source/fpga/xczu15eg/scripts/insert_internal_ila.tcl": "23538f55976adcd35ad2ed80d75b32d3a88627403f07789e71ea95ba07b1de9d",
     "source/fpga/xczu15eg/scripts/jtag_run_baremetal.tcl": "0649e6d59799270429e6192f94c0971d2a05df2de1a4bc147e1b0345c1c39558",
     "source/fpga/xczu15eg/scripts/jtag_validate.tcl": "afceca646cc8342afecc2f8a3421819a95b965c075a957392c27f04532ef4eca",
+    "source/fpga/xczu15eg/scripts/probe_matrix_dsp.tcl": "f95af1f6f4d8310b97804bc8f6d3bc65e4ee6e7787805045e1ccf2dbc20c18f9",
     "source/fpga/xczu15eg/scripts/run_baremetal.ps1": "a5d840759bb4a788b9756aaae85de0aefd896aafa650a74d7e970f3693d7490c",
     "source/fpga/xczu15eg/scripts/run_board_build.ps1": "4d54449381a0d4de881f4ab5916fe0b7178ecd2650a92b31d597a2cec00c85d6",
     "source/fpga/xczu15eg/scripts/run_board_build.sh": "28010219236f39ad4158ffbcd31e5695d9f03967805e725c97a9f062c66b2f4f",
@@ -703,8 +356,8 @@
     "source/fpga/xczu15eg/scripts/run_verify_ila.ps1": "0ea9878a603d0de838629812ea34c4320da55303dd4a58384bc4e2eab7e9d836",
     "source/fpga/xczu15eg/scripts/run_vivado_impl.ps1": "95d3865154d6e1295d62464a4becf0cdfc4763bf595ee1da9eb10ed50563ef7c",
     "source/fpga/xczu15eg/scripts/run_vivado_synth.ps1": "756ae72fe1527d0b7f2fde5b9657494a40bb281134887ce678831fe83812ba06",
-    "source/fpga/xczu15eg/scripts/spad_config.tcl": "d6613e64be22c01f6dd685dd7c3d0f471e8caf4e1d09a9f131ebaa6dcc32164c",
-    "source/fpga/xczu15eg/scripts/synth_ai_accel_ip.tcl": "6e17acb68a2b3cf47a321709cc5e4a2f23f600b2bb585e14a6d1247bdc0eccf1",
+    "source/fpga/xczu15eg/scripts/spad_config.tcl": "6b41572102c9e5c6ddf4242cd80ae617d82662a9027dbb3422c16eee2c839782",
+    "source/fpga/xczu15eg/scripts/synth_ai_accel_ip.tcl": "7e282cfc90624cdfabd0b981adf10c5bfd83a809bf9eb2fe5236be23cbddae60",
     "source/fpga/xczu15eg/scripts/synth_freq_sweep.tcl": "f50c01e10a717e80be51ed0971295fa2f30a126c194790b0462459821634ff75",
     "source/fpga/xczu15eg/scripts/verify_ila.tcl": "69abc3371b6b683a7fca7614ff13bb0e5ad6ffb86b070d6391465701a19cf371",
     "source/rtl/README.md": "68cffd5ecc8c18da504d6f9936746178d867e28c30f4b3653f18b7e1a80099a7",
@@ -719,13 +372,13 @@
     "source/rtl/compute/fp/ai_fp16_bf16_addsub.v": "f71474ec2c05710a4a855a8f0da255e7601af6cc047ac061deeca460da75e79b",
     "source/rtl/compute/fp/ai_fp16_mul_fp32.v": "3efec0b3dd65fefb97e74022afbd09bc7905050db81d94c3e1ce9d75c519629f",
     "source/rtl/compute/fp/ai_fp32_accumulator.v": "decc5b61325406fbc0ae998a5b727cf2099970d05e218d0c45cf0cb0d431e3f9",
-    "source/rtl/compute/fp/ai_fp32_add.v": "937ae342eb22222b760fb0a755256bc653942cb54f22a8530df55f36f0ada124",
+    "source/rtl/compute/fp/ai_fp32_add.v": "3f33acd20246bef822e5a53f5721d492903a08fd75e091ab0be0293598ec3759",
     "source/rtl/compute/fp/ai_mixed_precision_dot_fp32_core.v": "aadcbf3f42acba28736a4244cbd159bea99f9908819c4c3682c8c4bd89bd7884",
     "source/rtl/compute/int8/ai_int8_compute_core.v": "888470be306d560d9797e3c1efd2114b25df55012984bf64cc15cc741b1d2f0b",
     "source/rtl/compute/int8/ai_int8_datapath.v": "74d0a7edc9d748ee938f1f32929ff2711b93067d970f2820605a6e8d3d4b7019",
     "source/rtl/compute/kv/ai_kv_cache_engine.v": "95d9307405cce82bdf0aa662de77fb782d17de4f6126a65d8a4e70334ffcdfaf",
-    "source/rtl/compute/matrix/ai_tensor_matrix_array.sv": "55dd865c3fdd16d504be0f2804cedaffb071ba963d4470505964cfe43b5b6d3f",
-    "source/rtl/compute/matrix/ai_tensor_matrix_core.v": "8def860e803c9b0dcce5243a1bde27616c031052a8034795d8c265eaf1d99ba1",
+    "source/rtl/compute/matrix/ai_tensor_matrix_array.sv": "80fbc34f77849e83708dbf5b953980027ab2b22c4e8d0452f8bbd392fb0f4f8c",
+    "source/rtl/compute/matrix/ai_tensor_matrix_core.v": "c7da51ca2600942b1a0e1ee93cf387e31456c4cd5c40914f4f2e63a9b2aef067",
     "source/rtl/compute/matrix/ai_tensor_matrix_datapath.v": "c7fc6ab36d39df0f4890dec11c3c39265a0b8efec79ce4806560d96a2fe5aac9",
     "source/rtl/compute/pipeline/ai_tile_pipeline.v": "3b50663651c9a16f2a97a373abf86ddfe617e2a9d053c9881a7af6c684338251",
     "source/rtl/compute/sfu/ai_tensor_sfu_core.v": "74c23f9d422cb793551ff06ab14841a0a75a2a626752e261331641cc2008ccbf",
@@ -846,6 +499,47 @@
     "source/sw/tools/verify_transformer_h16_qkv.py": "3ccdd15c817496a8e65a1cbc070adb6d76ed87b4059d0ae73a1c16c4bfe5b185",
     "source/sw/workloads/transformer_micro/README.md": "b51c2bb53a886fd0b4ca0579dc8a936178bc1eab791ae0e8930f9e0df65c9b63",
     "source/sw/workloads/transformer_micro/manifest.json": "bb815d4913c174da75e48c86c2b02a972cd6aedcccf8df5ac244e9cab7852759",
-    "source/sw/workloads/transformer_micro/trained_cyclic_h4.json": "55cef19181c84dda9f99e940a0a749c1499fc1ccb176b966b1e13462f8ae3c03"
+    "source/sw/workloads/transformer_micro/trained_cyclic_h4.json": "55cef19181c84dda9f99e940a0a749c1499fc1ccb176b966b1e13462f8ae3c03",
+    "sw/01_ps_hello.elf": "5b34595e829ce463581831fc018bacd2988176299c369f651673899a09ca88fe",
+    "sw/01_ps_hello.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/01_ps_hello.map": "4815a77f4b1625d682882bbc7317efed93be0e4be43f16cd7b0f0e141efe2364",
+    "sw/01_ps_hello.nm.txt": "a45de3182e5ac33aef384e2542b1c6514c834a6898488b1ab64337aed10f894f",
+    "sw/01_ps_hello.segments.txt": "982112267ac6770bf1be9a89df2e75f1135db178c82545cdac82b652fb87fe55",
+    "sw/02_ddr_test.elf": "1338abe95bc130beb79da8fa22805f2b5242741f06cf766316386646eb7b1b8f",
+    "sw/02_ddr_test.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/02_ddr_test.map": "928095aacba46641dcaaa5d5fde58f240775c6ee453ce92b686386f5e74adef6",
+    "sw/02_ddr_test.nm.txt": "1eebb7f9ee5e03b5edb98860b016dbdcb0c3b650bdbb7ad0e689835d569436b1",
+    "sw/02_ddr_test.segments.txt": "7cfa7e6802474ebeff257771dbebba79418c3515d7299818a810feb726723408",
+    "sw/03_nma_probe.elf": "42e1c67bc0463ad9418c64cc3886f8230e54dc4b52414dc1882e3c3706fcc0f5",
+    "sw/03_nma_probe.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/03_nma_probe.map": "a281facbf6ff2af983f3a78106f1dcd408fb0cdfec16414d8b48cfb1a73ada64",
+    "sw/03_nma_probe.nm.txt": "14d516a5684607260ed3396726bb3baae829db254d4e58017c774bd5cec2d071",
+    "sw/03_nma_probe.segments.txt": "a66433dfe9bf4828c2791c0890e53271c81d41a5b6b91fdbe8db05fcaa9291dc",
+    "sw/04_nma_compute.elf": "92754bfaba5f9b6dcc3167aaff49378629517234f09bf79a6cd59dac9f1d45e7",
+    "sw/04_nma_compute.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/04_nma_compute.map": "44b7beba58650087ca78d05476b9467b27926488459dede2e251278fcb85ae02",
+    "sw/04_nma_compute.nm.txt": "4ad83d6a6ffd06b70dbe232168e15b66cd9ee4dc3b1240aca7cb626141992f88",
+    "sw/04_nma_compute.segments.txt": "2a9ad01603f4e903c90fa08049778504dc7d4c3be78dd4aa13c2cd576401b062",
+    "sw/05_nma_dma.elf": "b09a0d38ff4f4a7e3865e6586dc60988f262afd5c245c52cca2586267f437d35",
+    "sw/05_nma_dma.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/05_nma_dma.map": "f43cd1e3b141a048351ac2b82a1d662f6e827867d30824819d37112788374188",
+    "sw/05_nma_dma.nm.txt": "5c2077a825eadef6467e8ea054fc1a6e89e497a3f568ab53ee8862e20891893f",
+    "sw/05_nma_dma.segments.txt": "57f41f1811b5f96d5ba10b5135e9ebd5307c250f30cb30dec9765ba992ab6842",
+    "sw/06_nma_irq.elf": "ba3a4559f432eb3524f77c42f22b22e6c58948fd244f6f3b73e5d779d1c49b19",
+    "sw/06_nma_irq.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/06_nma_irq.map": "29002fc1aab214513d81e1d63b76cffeccd435b53c06b7c0ccfa317dd8d33519",
+    "sw/06_nma_irq.nm.txt": "2f66190ccca64d1d84b651cec57f9636d38f6e78ac0b38d8dab95452ff1f0d60",
+    "sw/06_nma_irq.segments.txt": "73503fb4a5f7ef5604e9b05c758182c927e0bb312936fe360306755a10dbac93",
+    "sw/07_nma_models.elf": "c4b77a0874209b33f0856058f59a350a34e789603fb18fa79edafc44b2e1b777",
+    "sw/07_nma_models.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/07_nma_models.map": "37661f9e2749ed757922fdb9efebac37ce93338e7eefdc0878d316b3425b82b0",
+    "sw/07_nma_models.nm.txt": "41fb93d272b73ea94df2f93de592ef4f46c1386ef48d3e06f3dd96a22129a445",
+    "sw/07_nma_models.segments.txt": "5b30b65cf485f1aab81005661623deb395668b5343274c1bd56905eb8fc22e00",
+    "sw/cimforge_fsbl.elf": "fed6550f2a8ae481a57780e457cdcdaec8a53e58cb1c55b7b42ff19f043adfca",
+    "sw/nma_v111_full_demo.elf": "455867e61ed698b96b0e8c28be38cb90dcf1c0e56646d4c7a9c4cf11e9615de5",
+    "sw/nma_v111_full_demo.ld": "f7e2a7d0880f794ad75eb774be62a9a68b5f0a07e573087e662bbf62640afe6a",
+    "sw/nma_v111_full_demo.map": "fc72b15b912c91b066012fdd9dd5e25bbd1cf7b5aa4f0b2c728dbdb13c2d25fb",
+    "sw/nma_v111_full_demo.nm.txt": "41d30865656ddafa61a97b89156ef598428a1969f9b56b5d9d326c837cfffaa2",
+    "sw/nma_v111_full_demo.segments.txt": "6b6ecd59bbb8db3d80bdc6237c9803159018b1f16e69a639aeb8829dd0b931ee"
   }
 }
