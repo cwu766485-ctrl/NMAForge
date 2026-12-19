@@ -53,6 +53,8 @@ def main():
         path=repo/'docs/verification'/filename
         if path.is_file(): shutil.copy2(path,out/filename)
     reports=out/'reports';reports.mkdir()
+    if (a.evidence/'deps').is_dir(): copy_dir(a.evidence/'deps',out/'deps')
+    if (a.evidence/'vendor_reference_audit.json').is_file(): m['reference_audit']=json.loads((a.evidence/'vendor_reference_audit.json').read_text())
     for log in ('vivado_version.log','xsct_version.log','xsct_2024_version.log','cross_compile.log','offline_test.log','model_prepare.log','profile_checks.log','board_driver.log','rtl_driver.log','host_regress.log'):
         if (a.evidence/log).is_file(): shutil.copy2(a.evidence/log,reports/log)
     for log in ('model_fixture_mock.log','offline_windows.log','xsdb_2026_version.log','preimpl_xsa_inspection.json','board_100c_driver.log','vitis_pre_b_driver.log'):

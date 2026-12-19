@@ -95,7 +95,7 @@ def write_tcl(path, profile, params, asic_cfg):
 def main():
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     parser = argparse.ArgumentParser(description="Generate NMAForge unified build config.")
-    parser.add_argument("--profile", default="", help="Profile name (asic_product | feature_full | fpga_optimized)")
+    parser.add_argument("--profile", default="", help="Profile name from config/nma_build_config.json")
     parser.add_argument("--dma-burst", type=int, default=None, help="Override DMA_MAX_BURST_BEATS")
     parser.add_argument("--spad-words", type=int, default=None, help="Override SPAD_WORDS_PER_BANK")
     parser.add_argument("--clock-gating", type=int, choices=[0, 1], default=None, help="Override asic.clock_gating")
@@ -132,6 +132,7 @@ def main():
         "git_dirty": dirty,
         "parameters": params,
         "asic": asic_cfg,
+        "fpga": data.get("fpga", {}),
         "generated": {
             "svh": os.path.relpath(svh_path, repo_root) if out_dir.startswith(repo_root) else svh_path,
             "tcl": os.path.relpath(tcl_path, repo_root) if out_dir.startswith(repo_root) else tcl_path,

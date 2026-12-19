@@ -54,7 +54,7 @@ def verify_profile(m, profile, spad, freq):
     if m.get('part') != 'xczu15eg-ffvb1156-2-i' or m.get('mmio_base') != 0xa0000000 or m.get('hw_version') != 0x1000000a:
         raise DeploymentError('part/MMIO/version mismatch')
 
-def preflight(root, profile, spad, freq):
+def read_verified_manifest(root):
     mf=root/'V1_11_BUILD_MANIFEST.json'
     m = json.loads(mf.read_text())
     sums={}
@@ -63,8 +63,13 @@ def preflight(root, profile, spad, freq):
         if not sep or name in sums: raise DeploymentError('invalid SHA256SUMS')
         sums[name]=h
     if sums!={**m['files'],mf.name:digest(mf)}: raise DeploymentError('SHA256SUMS and manifest mismatch')
+    verify_files(root,m['files'],MODELS)
+    return m
+
+
+def preflight(root, profile, spad, freq, manifest=None):
+    m=manifest if manifest is not None else read_verified_manifest(root)
     verify_profile(m, profile, spad, freq)
-    verify_files(root, m['files'], MODELS)
     model = json.loads((root/'models/models.json').read_text())
     for key, count, macs in [('gpt',4096,3538944),('vit',16,3343360)]:
         if model[key]['layers'] != 4 or model[key]['layer_elements'] != 1024 or model[key]['outputs'] != count or model[key]['useful_macs'] != macs:
@@ -114,11 +119,28 @@ def validate_jtag(returncode, log, nonce):
     if returncode or f'RC_JTAG_PASS nonce={nonce}' not in log.splitlines():
         raise DeploymentError('JTAG failed or timed out')
 
-def execute(root, args, manifest, out):
+def load_serial(root):
+    wheel=root/'deps/pyserial-3.5-py2.py3-none-any.whl'
+    if wheel.is_file(): sys.path.insert(0,str(wheel))
     try:
         import serial
     except ImportError as e:
         raise DeploymentError('pyserial is required for actual UART acquisition') from e
+    return serial
+
+
+def check_tools(root,args,expected):
+    if not args.xsct or not args.nm: raise DeploymentError('Both XSDB/XSCT and AArch64 nm paths are required')
+    if not Path(args.xsct).is_file() or not Path(args.nm).is_file(): raise DeploymentError('Required tool path is missing')
+    ver=subprocess.run([args.xsct,str(root/'deploy'/'version.tcl')],capture_output=True,text=True,timeout=60)
+    nm=subprocess.run([args.nm,'--version'],capture_output=True,text=True,timeout=30)
+    if ver.returncode or expected not in ver.stdout or nm.returncode: raise DeploymentError('Tool version or AArch64 symbol utility mismatch')
+    serial=load_serial(root)
+    return {'xsdb':ver.stdout.strip(),'nm':nm.stdout.splitlines()[0],'pyserial':serial.__version__}
+
+
+def execute(root, args, manifest, out):
+    serial=load_serial(root)
     if not args.port or not args.xsct or not args.nm:
         raise DeploymentError('actual deployment requires --port, --xsct and --nm')
     results=[]
@@ -159,7 +181,11 @@ def main():
             if len(matches)==1: a.nm=str(matches[0])
     report={'domain':'Offline Deployment Rehearsal' if a.mode in ('Preflight','DryRun') else 'Actual FPGA Measurement','mode':a.mode,'status':'BLOCKED','plan':[STAGES[s-1] for s in plan(a.mode)],'runtime':a.runtime}
     try:
-        m=preflight(root,a.profile,a.spad,a.freq)
+        verified=read_verified_manifest(root)
+        verify_profile(verified,a.profile,a.spad,a.freq)
+        if a.xsct or a.nm or a.mode not in ('Preflight','DryRun'):
+            report['tools']=check_tools(root,a,verified['vivado_version'])
+        m=preflight(root,a.profile,a.spad,a.freq,verified)
         if a.mode in ('Preflight','DryRun'): report['status']='PASS'
         else: report['stages']=execute(root,a,m,out);report['status']='PASS'
     except (DeploymentError,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as e:
