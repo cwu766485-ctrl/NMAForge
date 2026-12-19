@@ -4,7 +4,12 @@
 
 #if defined(__aarch64__) && !defined(NMA_XILINX_HOST_STUB)
 #include "xil_cache.h"
+#ifdef SDT
+#include "xiltimer.h"
+#include "xtimer_config.h"
+#else
 #include "xtime_l.h"
+#endif
 #define NMA_DMB() __asm__ volatile("dmb sy" ::: "memory")
 #else
 #define NMA_DMB() do { } while (0)
@@ -103,8 +108,12 @@ void nma_hal_xilinx_init(nma_xilinx_ctx_t *ctx, nma_hal_t *hal, uintptr_t base_a
 
 uint64_t nma_hal_xilinx_timer_hz(void)
 {
-#if defined(__aarch64__) && !defined(NMA_XILINX_HOST_STUB) && defined(COUNTS_PER_SECOND)
+#if defined(__aarch64__) && !defined(NMA_XILINX_HOST_STUB)
+#ifdef COUNTS_PER_SECOND
     return (uint64_t)COUNTS_PER_SECOND;
+#else
+    return 0u;
+#endif
 #else
     return 1000000000ULL;
 #endif

@@ -15,6 +15,16 @@ It is **not** analog compute-in-memory: arithmetic remains digital, while a
 four-bank scratchpad keeps tiles close to bank-local compute and reduces
 external-memory traffic.
 
+## V1.11 Phase 12 FPGA deployment readiness
+
+The ZU15EG bring-up configuration uses the ASIC functional parameters,
+512 KiB SPAD and a single 100 MHz PL clock with ILA enabled. M0 is the
+bring-up Runtime, M3 the preferred measured RTL mode, and M4 the
+experimental comparison. See [deployment readiness](docs/verification/V1_11_FPGA_DEPLOYMENT_READINESS.md),
+[board checklist](docs/verification/V1_11_BOARD_BRINGUP_CHECKLIST.md), and
+[debug guide](docs/verification/V1_11_FPGA_DEBUG_GUIDE.md). The portable
+JTAG controller and offline tests are under `fpga/xczu15eg/deployment/`.
+
 ## V1.11 software-driven verification
 
 The V1.11 FPGA prototyping / software validation branch retains the frozen

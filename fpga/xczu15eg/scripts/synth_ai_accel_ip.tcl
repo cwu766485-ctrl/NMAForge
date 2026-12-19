@@ -5,10 +5,7 @@ source [file join [file dirname [info script]] spad_config.tcl]
 
 set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set REPO_ROOT [file normalize [file join $SCRIPT_DIR .. .. ..]]
-set FPGA_PART [expr {[info exists ::env(FPGA_PART)] ?
-                     $::env(FPGA_PART) : "xczu15eg-ffvb1156-2-i"}]
-set CLOCK_PERIOD_NS [expr {[info exists ::env(CIMFORGE_FPGA_PERIOD_NS)] ?
-                           $::env(CIMFORGE_FPGA_PERIOD_NS) : 10.0}]
+set CLOCK_PERIOD_NS [expr {1000.0 / $PL_FREQ_MHZ}]
 set BUILD_DIR [expr {[info exists ::env(CIMFORGE_FPGA_BUILD_DIR)] ?
                      [file normalize $::env(CIMFORGE_FPGA_BUILD_DIR)] :
                      "$REPO_ROOT/fpga/xczu15eg/build/ai_accel_ip"}]
@@ -46,12 +43,13 @@ report_timing_summary -delay_type min_max -max_paths 20 \
                       -file "$REPORT_DIR/timing_routed.rpt"
 report_power -file "$REPORT_DIR/power_routed.rpt"
 report_drc -file "$REPORT_DIR/drc_routed.rpt"
+report_methodology -file "$REPORT_DIR/methodology_routed.rpt"
 write_checkpoint -force "$BUILD_DIR/ai_accel_top_routed.dcp"
 
 set setup_paths [get_timing_paths -delay_type max -max_paths 1]
 set hold_paths [get_timing_paths -delay_type min -max_paths 1]
-set setup_wns [expr {[llength $setup_paths] ? [get_property SLACK $setup_paths] : 0.0}]
-set hold_wns [expr {[llength $hold_paths] ? [get_property SLACK $hold_paths] : 0.0}]
+set setup_wns [expr {[llength $setup_paths] ? [get_property SLACK $setup_paths] : -999.0}]
+set hold_wns [expr {[llength $hold_paths] ? [get_property SLACK $hold_paths] : -999.0}]
 puts "CIMForge XCZU15EG completed: PART=$FPGA_PART PERIOD_NS=$CLOCK_PERIOD_NS"
 puts "CIMForge XCZU15EG timing: SETUP_WNS_NS=$setup_wns HOLD_WNS_NS=$hold_wns"
 puts "CIMForge XCZU15EG reports: $REPORT_DIR"

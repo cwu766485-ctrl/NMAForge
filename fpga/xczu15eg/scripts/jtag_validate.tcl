@@ -9,8 +9,8 @@ set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
 set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
 set BUILD_DIR "$FPGA_DIR/build/board"
 
-set BIT_FILE "$BUILD_DIR/cimforge_board.runs/impl_1/cimforge_system_wrapper.bit"
-set PSU_INIT "$BUILD_DIR/cimforge_board.gen/sources_1/bd/cimforge_system/ip/cimforge_system_ps8_0/psu_init.tcl"
+set BIT_FILE "$BUILD_DIR/cimforge_board.bit"
+set PSU_INIT "$BUILD_DIR/psu_init.tcl"
 set LOG_FILE "$BUILD_DIR/hw_validation.log"
 if {[info exists ::env(CIMFORGE_BIT)]} {
     set BIT_FILE [file normalize $::env(CIMFORGE_BIT)]
@@ -88,10 +88,11 @@ proc run_validation {} {
 
     set base       0xa0000000
     set spad       [expr {$base + 0x00010000}]
-    set ddr_a      0x01000000
-    set ddr_b      0x01000100
-    set ddr_desc   0x01001000
-    set ddr_output 0x01002000
+    if {![info exists ::env(NMAFORGE_DIAG_DDR_BASE)]} {error "Explicit reserved DDR diagnostic base required"}
+    set ddr_a      $::env(NMAFORGE_DIAG_DDR_BASE)
+    set ddr_b      [expr {$ddr_a + 0x100}]
+    set ddr_desc   [expr {$ddr_a + 0x1000}]
+    set ddr_output [expr {$ddr_a + 0x2000}]
 
     log_line "CIMForge XCZU15EG JTAG deployment and validation"
     log_line "BIT=$BIT_FILE"

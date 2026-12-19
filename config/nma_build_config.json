@@ -4,6 +4,8 @@
   "profiles": {
     "asic_product": "config/profiles/asic_product.json",
     "feature_full": "config/profiles/feature_full.json",
-    "fpga_optimized": "config/profiles/fpga_optimized.json"
+    "fpga_optimized": "config/profiles/fpga_optimized.json",
+    "zu15eg_bringup": "config/profiles/zu15eg_bringup.json",
+    "zu15eg_bringup_128k": "config/profiles/zu15eg_bringup_128k.json"
   }
 }

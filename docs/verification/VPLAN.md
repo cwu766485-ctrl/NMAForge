@@ -4,6 +4,22 @@ Status: 2026-12-18 · Release: **V1.10 (`nmaforge-v1.10-frontend-final`)** · Un
 
 This document defines the verification layers, closure flow, and acceptance rules. See [TRACEABILITY_MATRIX.md](TRACEABILITY_MATRIX.md) for Requirement → Feature → Testpoint → Checker traceability, [COVERAGE_REPORT.md](COVERAGE_REPORT.md) for code/functional coverage closure, [WAIVER_REGISTER.md](WAIVER_REGISTER.md) for active waivers and deferred items (`R01`–`R08`), and [VERIFICATION_SUMMARY.md](VERIFICATION_SUMMARY.md) for the consolidated 8-domain summary.
 
+## V1.11 Phase 12 supplement — 2026-12-19
+
+| Requirement | Evidence and acceptance |
+|---|---|
+| 12.0 profiles/source | Shared JSON/Tcl, ASIC-compatible 512 KiB default, 128 KiB alternatives, exact vendor part, independent build and software outputs. |
+| 12.1 Vivado implementation | Actual OOC and board implementation reports, XSA clock/interface/IRQ/reset/geometry inspection, nonnegative setup and hold, DRC and matching BIT/XSA/LTX/PSU_INIT. |
+| 12.2 Standalone BSP and ELF | Actual XSA-derived A53 BSP and FSBL, independently compiled eight stage executables, linker/load/symbol/heap/stack review. |
+| 12.3 debug | System ILA AXI-Lite and DMA plus IRQ/reset, optional synthesized internal probes, matched LTX and separate implementation reports. |
+| 12.4 model fixture | Fixed weight/input seed, independent layer and final Golden data, byte hashes and CRC, HW-only M0/M3/M4 fixture checks. |
+| 12.5 deployment | Offline preflight and unique JTAG/UART run evidence, matched hashes, explicit stage return, timeout and nonce, no persistent programming. |
+| 12.6 rehearsal | Missing files, checksum/config mismatch, UART/JTAG errors, stale logs, model and benchmark parser checks in simulated control-plane tests. |
+| 12.7 RC | Portable manifest and actual artifact set. Release requires implementation, software and consistency gate PASS. Physical board remains a separate measurement domain. |
+
+Refer to [Phase 12 readiness](V1_11_FPGA_DEPLOYMENT_READINESS.md) and
+[deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md) for actual evidence.
+
 ## V1.11 Phase 10/11 supplement — 2026-12-18
 
 Baseline `3fba472e17429e3cede96ebe718028169f56498f`. Phase 10/11 uses

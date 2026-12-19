@@ -5,17 +5,18 @@ source [file join [file dirname [info script]] spad_config.tcl]
 set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
 set BUILD_DIR "$FPGA_DIR/build"
-set BIT_FILE "$BUILD_DIR/board/cimforge_board.runs/impl_1/cimforge_system_wrapper.bit"
+set BIT_FILE "$BUILD_DIR/board/cimforge_board.bit"
 set XSA_FILE "$BUILD_DIR/board/cimforge_board.xsa"
 set FSBL_FILE "$BUILD_DIR/baremetal/cimforge_fsbl.elf"
 set APP_FILE "$BUILD_DIR/baremetal/cimforge_bringup.elf"
 set LOG_FILE "$BUILD_DIR/board/baremetal_jtag.log"
-set PSU_INIT "$BUILD_DIR/board/cimforge_board.gen/sources_1/bd/cimforge_system/ip/cimforge_system_ps8_0/psu_init.tcl"
+set PSU_INIT "$BUILD_DIR/board/psu_init.tcl"
 set NM_TOOL ""
 set RUN_TIMEOUT_S [expr {[info exists ::env(NMAFORGE_RUN_TIMEOUT_S)] ? $::env(NMAFORGE_RUN_TIMEOUT_S) : 300}]
 set RESULT_SYM [expr {[info exists ::env(NMAFORGE_RESULT_SYM)] ? $::env(NMAFORGE_RESULT_SYM) : "cimforge_validation_result"}]
 
 foreach {env_name variable_name} {
+    NMAFORGE_PSU_INIT PSU_INIT
     NMAFORGE_BIT BIT_FILE
     NMAFORGE_XSA XSA_FILE
     NMAFORGE_FSBL FSBL_FILE

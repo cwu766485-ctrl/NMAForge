@@ -3,7 +3,7 @@
 # board-level package pins.  Board timing/DRC is checked by build_board.tcl.
 set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
-set BUILD_DIR "$FPGA_DIR/build/ai_accel_ip_synth"
+set BUILD_DIR [expr {[info exists ::env(CIMFORGE_FPGA_BUILD_DIR)] ? [file normalize $::env(CIMFORGE_FPGA_BUILD_DIR)] : "$FPGA_DIR/build/ai_accel_ip"}]
 set IMPL_DIR "$FPGA_DIR/build/ai_accel_ip_impl"
 set REPORT_DIR "$IMPL_DIR/reports"
 

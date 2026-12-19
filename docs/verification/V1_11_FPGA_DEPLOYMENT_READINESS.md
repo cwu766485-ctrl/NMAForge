@@ -1,0 +1,51 @@
+# V1.11 Phase 12 FPGA deployment readiness
+
+Date 2026-12-19. Baseline Phase 10/11 commit `b129f91f48e77e783702dbd08f9386e7bdacb84e`, pushed to the V1.11 branch. V1.10 remains frozen at `d6e96311bf56654b6bb04fa3c3262530e217cefd`. This phase keeps the single-clock architecture, existing models and M0–M4 Runtime. M0 is the bring-up path, M3 the preferred measured RTL mode, M4 an experimental reference.
+
+## 12.0 Source, profiles and tools
+
+| Profile | SPAD | CNM | B cache | DMA burst | Nominal PL | ILA |
+|---|---:|---:|---:|---:|---:|---:|
+| `zu15eg_bringup` | 512 KiB | 0 | 0 | 32 | 100 MHz | ON |
+| `zu15eg_bringup_128k` | 128 KiB | 0 | 0 | 32 | 100 MHz | ON |
+| `fpga_optimized` | 128 KiB | 1 | 1 | 16 | 100 MHz | ON |
+
+`config/profiles` contains the shared profile data. `spad_config.tcl` reads it for Vivado, BSP and legacy JTAG. A conflicting geometry override fails. The device is fixed to `xczu15eg-ffvb1156-2-i`, MMIO to `0xA0000000`, hardware version `0x1000000A`. A 150/200 MHz or ILA-off experiment requires an explicit configuration, a separate build directory and its own evidence. The AXI module metadata now advertises the actual maximum supported 32-beat burst.
+
+The first board attempt correctly stopped at missing `NMAFORGE_VENDOR_XPR`. Further local search found the board-owner reference in an existing private ZU15EG demo, with a Vivado 2022.1 XPR for the exact target part and a matching SHA256 of the board schematic in the earlier NMAForge board material. Only a private working copy of the XPR and its source directory was opened in Vivado 2026.1. PS DDR/MIO settings are cloned from the reference; no guessed PS settings are used and no vendor collateral is included in the public source or preparation archive.
+
+Actual tool discovery/launch: Vivado 2026.1 with usable synthesis license; Vitis Unified 2026.1 with GCC 13.4.0; XSDB Tcl 2026.1 returns version successfully; Vitis 2026.1 XSCT reports disabled. Legacy Vitis 2024.1 XSCT is also installed and starts. Unified 2026.1 build required a fixed local server port and UTF-8 Windows command environment after the initial localized-output decoding failure. `build_rc_vitis.py` is the matched current tool path. `build_rc_apps.tcl` retains a compatible HSI path for installations with XSCT.
+
+### Existing script audit
+
+| Existing entry points | Phase 12 disposition |
+|---|---|
+| `spad_config.tcl`, `run_board_build.ps1/.sh`, `build_board.tcl` | Central profile defaults, separate output, reference part check, actual XSA connectivity validation, export gate. |
+| `synth_ai_accel_ip.tcl`, `implement_ai_accel_ip.tcl`, `run_vivado_synth.ps1`, `run_vivado_impl.ps1` | One canonical OOC build; removed redundant implementation invocation and corrected checkpoint directory; added methodology report. |
+| `synth_freq_sweep.tcl`, `run_freq_sweep.ps1/.sh` | Shared profile, explicit sweep frequency. |
+| `finalize_board_build.tcl` | Diagnostic export recovery for an existing run. RC acceptance requires fresh matching build summary, timing and source evidence. |
+| `generate_baremetal.tcl`, `build_baremetal.ps1`, `generate_v111_app.tcl`, `build_v111_baremetal.ps1/.sh` | Historical HSI paths. Unified profile replaces divergent clocks, fresh outputs and checked exit code. Phase 12 uses independent stages in the new builder. |
+| `jtag_run_baremetal.tcl`, `run_baremetal.ps1`, `run_v111_baremetal.ps1/.sh` | Historical JTAG/UART entries; PSU_INIT and BIT can be loaded directly from export. RC uses manifest, fresh nonce, matched artifact checks and per-stage report. |
+| `jtag_validate.tcl`, `run_jtag_validate.ps1` | Historical DAP test requires an explicitly reserved diagnostic DDR base. RC DDR test only uses linker-owned memory. |
+| `verify_ila.tcl`, `run_verify_ila.ps1` | Physical LTX/debug-core validation requires board connection; current candidate uses System ILA mixed mode. |
+
+## 12.1 Hardware implementation
+
+Actual pre-implementation XSA from the corrected board Block Design was inspected by `inspect_xsa.py`. It records nominal 100 MHz with an actual configured clock of 99,999,001 Hz, ASIC functional parameters as requested, AXI4-Lite 32-bit control through HPM0, 128-bit AXI4 DMA with a 64-bit core address bus and a 49-bit PS HP0 address interface through SmartConnect, 32-beat maximum burst metadata, 1 MiB MMIO aperture, PL IRQ0 and PS single-clock/reset connectivity. The `proc_sys_reset` IP reports propagated `C_EXT_RESET_HIGH=0`. System ILA mixed mode connects both AXI interfaces and two native IRQ/reset probes. The earlier two board attempts exposed an ILA probe-width propagation issue; one also attempted to set the read-only propagated reset polarity. Both were corrected before the current complete board build. These attempts are preserved in local evidence.
+
+## 12.2 A53 build and addresses
+
+The real Vitis Unified BSP and FSBL build from the corrected pre-implementation XSA succeeded. All eight independent ELF builds passed after adapting the linker to the actual low DDR region and SDT timer headers. The build extracts the accelerator SPI ID 121 from the actual generated SDT, with level-high trigger, and uses the actual BSP timestamp clock 33,333,000 Hz. Polling stages compile independently of IRQ initialization. Linker maps, AArch64 ELF headers, load segments, symbols, cache hooks, heap and stack symbols were inspected. The preferred OCM PS-only hello was attempted using the largest aligned gap outside actual FSBL PT_LOAD ranges; the link overflowed by 26,624 bytes, so the hello uses the reserved low DDR application region.
+
+Actual XSA-generated application DDR window is `[0x00100000, 0x7ff00000)`. The high DDR window in the generated BSP is excluded from the application link region. The full demo contains the DMA workspace and DDR-test buffer as separate 64-byte-aligned static objects; actual linker ranges are in the test report. DMA addresses are validated against the workspace, 64-bit overflow is rejected, and real DMA buffers stay below 4 GiB. FSBL occupies OCM. IRQ is a separate stage. The initial cross-object-only build and actual BSP/ELF build are distinct evidence domains.
+
+## 12.3–12.6 Debug, models and deployment automation
+
+- `deployment/prepare_models.sh` runs the independent CPU reference and produces fixed INT8 weights, inputs, four full layer checkpoints, outputs, CRC32 and SHA256. Seed 20261218 matches Phase 10; the actual Host Mock fixture check passed both models with M0/M3/M4 on 512 KiB and 128 KiB. Model code checks each layer, logits, useful MAC count and zero CPU GEMM fallback.
+- `deployment/deploy.ps1` and `deploy.sh` call the same controller. Preflight checks manifest and SHA256SUMS, profile and actual XSA; DryRun reports the planned stages without hardware. Actual modes use JTAG-only loading, unique fresh UART/JTAG logs and per-stage nonce, result symbol and return checks. Matching PSU_INIT is read from the portable package.
+- The debug guide documents System ILA trigger scenarios and the configurable synthesized-net internal ILA hook. Board implementation reports are the source of resource/timing impact. Physical capture and debug-core verification require the board.
+- Offline tests exercise missing/mismatched files and payload, profile/geometry/frequency, UART timeout, stale or duplicated log, JTAG failure, incomplete model, Golden mismatch and benchmark parsing through synthetic text fixtures. Linux and Windows tests have separate evidence.
+
+## Evidence domains and remaining gates
+
+See [deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md), [bring-up checklist](V1_11_BOARD_BRINGUP_CHECKLIST.md), [debug guide](V1_11_FPGA_DEBUG_GUIDE.md) and [build manifest](V1_11_BUILD_MANIFEST.json). All reported timing is configured or simulated until physical board measurement. Mode comparisons from Phase 11 remain RTL simulation metrics. OOC, full board implementation and real XSA-matched BSP/ELF builds have their own gates. The RC package gate requires actual nonnegative routed setup/hold, DRC and matched bitstream/XSA/FSBL/ELF artifacts.

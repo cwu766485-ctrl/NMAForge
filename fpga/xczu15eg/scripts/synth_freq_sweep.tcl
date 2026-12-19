@@ -5,9 +5,7 @@ set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
 set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
 
-if {![info exists ::env(SPAD_WORDS_PER_BANK)]} {set ::env(SPAD_WORDS_PER_BANK) 32768}
 source "$SCRIPT_DIR/spad_config.tcl"
-set FPGA_PART [expr {[info exists ::env(FPGA_PART)] ? $::env(FPGA_PART) : "xczu15eg-ffvb1156-2-i"}]
 set FREQ_LIST [expr {[info exists ::env(NMAFORGE_FREQ_LIST)] ? $::env(NMAFORGE_FREQ_LIST) : {100 150 200 250}}]
 set SWEEP_DIR "$FPGA_DIR/build/freq_sweep"
 

@@ -8,15 +8,9 @@ source [file join [file dirname [info script]] spad_config.tcl]
 set SCRIPT_DIR [file normalize [file dirname [info script]]]
 set FPGA_DIR [file normalize "$SCRIPT_DIR/.."]
 set REPO_ROOT [file normalize "$FPGA_DIR/../.."]
-set PART_NAME "xczu15eg-ffvb1156-2-i"
-set BUILD_DIR "$FPGA_DIR/build/board"
+set PART_NAME $FPGA_PART
+set BUILD_DIR [expr {[info exists ::env(NMAFORGE_BOARD_BUILD)] ? [file normalize $::env(NMAFORGE_BOARD_BUILD)] : "$FPGA_DIR/build/board"}]
 set REPORT_DIR "$BUILD_DIR/reports"
-set PL_FREQ_MHZ [expr {[info exists ::env(NMAFORGE_PL_FREQ_MHZ)] ? $::env(NMAFORGE_PL_FREQ_MHZ) : 200}]
-if {$PL_FREQ_MHZ ni {100 150 200 250}} {
-    error "NMAFORGE_PL_FREQ_MHZ must be one of 100, 150, 200, 250 (got: $PL_FREQ_MHZ)"
-}
-set ENABLE_ILA [expr {[info exists ::env(NMAFORGE_ENABLE_ILA)] ? ($::env(NMAFORGE_ENABLE_ILA) ne "0") : 1}]
-set ALLOW_NEG_SLACK [expr {[info exists ::env(NMAFORGE_ALLOW_NEGATIVE_SLACK)] ? ($::env(NMAFORGE_ALLOW_NEGATIVE_SLACK) ne "0") : 0}]
 set VENDOR_XPR ""
 if {[info exists ::env(NMAFORGE_VENDOR_XPR)]} {
     set VENDOR_XPR [file normalize $::env(NMAFORGE_VENDOR_XPR)]
@@ -30,6 +24,7 @@ if {![file exists $VENDOR_XPR]} {
 
 # Capture every configured PS property from the board-vendor reference.
 open_project $VENDOR_XPR -quiet
+if {[get_property PART [current_project]] ne $PART_NAME} {error "Vendor reference part mismatch"}
 set vendor_bd [get_files -quiet */design_1.bd]
 if {[llength $vendor_bd] == 0} {
     error "No design_1.bd found in vendor project: $VENDOR_XPR"
@@ -92,11 +87,8 @@ set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1} CONFIG.NUM_CLKS {1}
 set irq_concat [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:* irq_concat]
 set_property CONFIG.NUM_PORTS {1} $irq_concat
 if {$ENABLE_ILA} {
-    set ila [create_bd_cell -type ip -vlnv xilinx.com:ip:ila:* ila_accel]
-    set_property -dict [list CONFIG.C_NUM_OF_PROBES {9} CONFIG.C_DATA_DEPTH {4096} \
-        CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_ADV_TRIGGER {true}] $ila
     set ctrl_ila [create_bd_cell -type ip -vlnv xilinx.com:ip:system_ila:* system_ila_ctrl]
-    set_property -dict [list CONFIG.C_NUM_MONITOR_SLOTS {2} CONFIG.C_DATA_DEPTH {4096}] $ctrl_ila
+    set_property -dict [list CONFIG.C_MON_TYPE {MIX} CONFIG.C_NUM_MONITOR_SLOTS {2} CONFIG.C_NUM_OF_PROBES {2} CONFIG.C_DATA_DEPTH {4096}] $ctrl_ila
 }
 
 # ai_accel_top carries explicit X_INTERFACE metadata, so Vivado exposes S_AXI
@@ -140,18 +132,8 @@ connect_bd_net [get_bd_pins irq_concat/dout] [get_bd_pins ps8/pl_ps_irq0]
 if {$ENABLE_ILA} {
     connect_bd_net [get_bd_pins ps8/pl_clk0] [get_bd_pins system_ila_ctrl/clk]
     connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins system_ila_ctrl/resetn]
-    # Native ILA probes must not attach to any member of a module-reference AXI
-    # interface.  Complete AXI response-side monitoring is owned by System ILA.
-    connect_bd_net [get_bd_pins ps8/pl_clk0] [get_bd_pins ila_accel/clk]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe0]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe1]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe2]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe3]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe4]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe5]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe6]
-    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins ila_accel/probe7]
-    connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins ila_accel/probe8]
+    connect_bd_net [get_bd_pins accel_0/irq] [get_bd_pins system_ila_ctrl/probe0]
+    connect_bd_net [get_bd_pins rst_pl/peripheral_aresetn] [get_bd_pins system_ila_ctrl/probe1]
 }
 
 assign_bd_address
@@ -163,9 +145,12 @@ if {[llength $accel_ctrl_segs] != 1} {
     error "Expected one PS-visible accelerator control segment, got: $accel_ctrl_segs"
 }
 assign_bd_address -force -target_address_space $ps_data \
-    -offset 0xA0000000 -range 1M [lindex $accel_ctrl_segs 0]
+    -offset $MMIO_BASE -range 1M [lindex $accel_ctrl_segs 0]
 
 validate_bd_design
+set dma_meta [get_property CONFIG.MAX_BURST_LENGTH [get_bd_intf_pins accel_0/M_AXI]]
+if {$dma_meta eq "" || $dma_meta < $DMA_MAX_BURST_BEATS} {error "AXI burst metadata insufficient ($dma_meta)"}
+puts "DMA interface burst metadata: $dma_meta (configured $DMA_MAX_BURST_BEATS)"
 save_bd_design
 set wrapper_files [make_wrapper -files [get_files cimforge_system.bd] -top]
 add_files -norecurse $wrapper_files
@@ -174,11 +159,16 @@ update_compile_order -fileset sources_1
 
 if {[info exists ::env(NMAFORGE_VALIDATE_ONLY)] &&
     $::env(NMAFORGE_VALIDATE_ONLY) ne "0"} {
+    if {[info exists ::env(NMAFORGE_EXPORT_PREIMPL)] && $::env(NMAFORGE_EXPORT_PREIMPL) eq "1"} {
+        generate_target all [get_files cimforge_system.bd]
+        write_hw_platform -fixed -force "$BUILD_DIR/cimforge_board_preimpl.xsa"
+    }
     puts "NMAForge board block design validation completed."
     exit
 }
 
 generate_target all [get_files cimforge_system.bd]
+write_hw_platform -fixed -force "$BUILD_DIR/cimforge_board_preimpl.xsa"
 launch_runs synth_1 -jobs 8
 wait_on_run synth_1
 open_run synth_1
@@ -187,6 +177,9 @@ report_timing_summary -file "$REPORT_DIR/timing_synth.rpt"
 report_drc -file "$REPORT_DIR/drc_synth.rpt"
 close_design
 
+if {$ENABLE_ILA && [info exists ::env(NMAFORGE_INTERNAL_ILA)] && $::env(NMAFORGE_INTERNAL_ILA) eq "1"} {
+    set_property STEPS.OPT_DESIGN.TCL.PRE "$SCRIPT_DIR/insert_internal_ila.tcl" [get_runs impl_1]
+}
 launch_runs impl_1 -to_step write_bitstream -jobs 8
 wait_on_run impl_1
 open_run impl_1
@@ -196,6 +189,10 @@ report_utilization -hierarchical -file "$REPORT_DIR/utilization_routed.rpt"
 report_drc -file "$REPORT_DIR/drc_routed.rpt"
 report_methodology -file "$REPORT_DIR/methodology_routed.rpt"
 report_power -file "$REPORT_DIR/power_routed.rpt"
+set drc_errors [get_drc_violations -quiet -filter {SEVERITY == Error}]
+set psu_candidates [glob -nocomplain "$BUILD_DIR/cimforge_board.gen/sources_1/bd/cimforge_system/ip/*ps8*/psu_init.tcl"]
+if {[llength $psu_candidates] != 1} {error "Expected unique generated PSU_INIT Tcl"}
+file copy -force [lindex $psu_candidates 0] "$BUILD_DIR/psu_init.tcl"
 file copy -force \
     "$BUILD_DIR/cimforge_board.runs/impl_1/cimforge_system_wrapper.bit" \
     "$BUILD_DIR/cimforge_board.bit"
@@ -207,9 +204,13 @@ if {$ENABLE_ILA} {
 set setup_slack [get_property SLACK [get_timing_paths -delay_type max -max_paths 1]]
 set hold_slack [get_property SLACK [get_timing_paths -delay_type min -max_paths 1]]
 set git_commit "unknown"
-catch {set git_commit [string trim [exec git -C $REPO_ROOT rev-parse --short HEAD]]}
+catch {set git_commit [string trim [exec git -C $REPO_ROOT rev-parse HEAD]]}
 
 set sum_fd [open "$REPORT_DIR/board_summary.txt" w]
+puts $sum_fd "PROFILE=$NMA_PROFILE"
+puts $sum_fd "VIVADO_VERSION=[version -short]"
+puts $sum_fd "MMIO_BASE=$MMIO_BASE"
+puts $sum_fd "HW_VERSION=$HW_VERSION"
 puts $sum_fd "PART=$PART_NAME"
 puts $sum_fd "PL_FREQ_MHZ=$PL_FREQ_MHZ"
 puts $sum_fd "SPAD_WORDS_PER_BANK=$SPAD_WORDS_PER_BANK"
@@ -220,10 +221,15 @@ puts $sum_fd "SPAD_BYTES=$SPAD_BYTES"
 puts $sum_fd "ENABLE_ILA=$ENABLE_ILA"
 puts $sum_fd "SETUP_SLACK_NS=$setup_slack"
 puts $sum_fd "HOLD_SLACK_NS=$hold_slack"
+puts $sum_fd "DRC_ERRORS=[llength $drc_errors]"
+puts $sum_fd "DMA_METADATA_MAX_BURST=$dma_meta"
 puts $sum_fd "GIT_COMMIT=$git_commit"
+set git_dirty unknown
+catch {set git_dirty [expr {[string length [string trim [exec git -C $REPO_ROOT status --short]]] > 0}]}
+puts $sum_fd "GIT_DIRTY=$git_dirty"
 close $sum_fd
 
 puts "CIMForge board routed timing (${PL_FREQ_MHZ} MHz): setup_slack=$setup_slack hold_slack=$hold_slack"
-if {!$ALLOW_NEG_SLACK && ($setup_slack < 0.0 || $hold_slack < 0.0)} {
+if {$setup_slack < 0.0 || $hold_slack < 0.0 || [llength $drc_errors]} {
     error "CIMForge board timing closure failed"
 }

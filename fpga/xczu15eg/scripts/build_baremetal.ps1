@@ -20,10 +20,11 @@ if (!$outputDir.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar,
     throw "Refusing to replace software output outside FPGA build root: $outputDir"
 }
 if (Test-Path -LiteralPath $outputDir) {
-    Remove-Item -LiteralPath $outputDir -Recurse -Force
+    throw "Existing output directory; select a new build path before rebuilding: $outputDir"
 }
 
 & $Xsct (Join-Path $scriptDir 'generate_baremetal.tcl')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $toolchain = Join-Path $VitisRoot 'gnu\aarch64\nt\aarch64-none\bin'
 $finalBringup = Join-Path $outputDir 'cimforge_bringup.elf'
 $finalFsbl = Join-Path $outputDir 'cimforge_fsbl.elf'

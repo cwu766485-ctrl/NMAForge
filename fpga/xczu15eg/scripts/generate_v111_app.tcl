@@ -19,7 +19,6 @@ if {![file exists $XSA_FILE]} {
     error "NMAForge board XSA not found: $XSA_FILE"
 }
 
-set PL_FREQ_MHZ [expr {[info exists ::env(NMAFORGE_PL_FREQ_MHZ)] ? $::env(NMAFORGE_PL_FREQ_MHZ) : 200}]
 
 file mkdir $OUTPUT_DIR
 hsi::open_hw_design $XSA_FILE

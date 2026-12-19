@@ -43,8 +43,7 @@ fpga\xczu15eg\scripts\run_board_build.ps1
 `build_board.tcl` creates a fresh block design, assigns a 1 MiB control
 aperture at `0xA0000000`, builds the bitstream, exports an XSA and writes ILA
 probes for IRQ and accelerator-driven AXI handshakes. The aperture includes the
-register page and the 128 KiB host scratchpad window of the default board
-profile at offsets `0x10000..0x2ffff`.
+register page and the host scratchpad window at offset `0x10000`, with the selected profile capacity.
 
 The historical 512 KiB full-board build used 17,624 LUTs, 19,274 FFs and 152 RAMB36E2,
 closes setup/hold at `+1.625/+0.012 ns`, and produces the bitstream, XSA and
@@ -101,12 +100,9 @@ recovery steps.
   uses a 32-bit-addressable DDR allocation contract, so allocate descriptor and
   data buffers below 4 GiB unless the board integration is upgraded and tested.
 - `ai_scratchpad` uses registered XPM true-dual-port RAM in Vivado synthesis;
-  `+define+VCS` selects the behavioral simulation model. The XCZU15EG scripts
-  default to a board profile of 4 banks x 8192 words x 32 bits = 128 KiB. This
-  differs from the product RTL default of 512 KiB
-  ([product baseline](../../docs/PRODUCT_BASELINE.md)); set the environment
-  variable `SPAD_WORDS_PER_BANK=32768` for synthesis, board build, bare-metal
-  build and JTAG validation to select it.
+  `+define+VCS` selects the behavioral simulation model. The Phase 12 default uses 4 banks x 32768 words x 32 bits = 512 KiB.
+  Select `NMAFORGE_PROFILE=zu15eg_bringup_128k` for the independent 128 KiB
+  product-feature configuration or `fpga_optimized` for the prior feature set.
 - Accepted AXI bursts are never truncated. Abort drains an accepted read to
   `RLAST`; an accepted write completes all W beats and B response first.
 - Do not use a PL-only asynchronous reset during a live PS AXI transaction.
@@ -117,3 +113,32 @@ recovery steps.
 ## V1.11 Turnkey Deployment (200 MHz + Models + Benchmark)
 
 See [../../docs/verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md](../../docs/verification/V1_11_FPGA_DEPLOYMENT_GUIDE.md) for the complete Phase 5–7 playbook, frequency sweep (`run_freq_sweep.{ps1,sh}`), and unified A53 bare-metal build/run (`build_v111_baremetal.{ps1,sh}`, `run_v111_baremetal.{ps1,sh}`).
+
+## Phase 12 deployment candidate
+
+The single-clock default is `NMAFORGE_PROFILE=zu15eg_bringup` (512 KiB,
+CNM=0, B cache=0, DMA burst 32, PL 100 MHz, ILA enabled). Independent
+profiles `zu15eg_bringup_128k` and `fpga_optimized` retain the 128 KiB
+options. Build, software and JTAG scripts source the same profile. Select
+`NMAFORGE_PL_FREQ_MHZ=150` or `200` explicitly for an experiment, and
+`NMAFORGE_ENABLE_ILA=0` for a separate debug-resource ablation. The board
+builder accepts `NMAFORGE_BOARD_BUILD` for a fresh output directory.
+
+Use the RC deployment entry under `deployment/` (or `deploy/` inside the
+portable package). It verifies the manifest and hashes before any board
+access. The legacy JTAG diagnostic requires a reserved DDR base supplied by
+the operator. Actual board deployment is JTAG-only.
+
+```powershell
+.\deploy\deploy.ps1 -Mode Preflight -PackageDir .
+.\deploy\deploy.ps1 -Mode DryRun -PackageDir .
+.\deploy\deploy.ps1 -Mode Bringup -Port COM11 -ToolDir <vitis-root>
+.\deploy\deploy.ps1 -Mode Models -Runtime M3 -Port COM11 -ToolDir <vitis-root>
+.\deploy\deploy.ps1 -Mode Benchmark -Runtime M3 -Port COM11 -ToolDir <vitis-root>
+```
+
+Linux equivalents use `deploy/deploy.sh --mode Preflight`, `--mode DryRun`,
+`--mode Bringup`, `--mode Models --runtime M3`, or `--mode Benchmark`.
+Python 3.10+ is needed for the controller and pyserial for actual UART.
+See the [readiness report](../../docs/verification/V1_11_FPGA_DEPLOYMENT_READINESS.md)
+and [bring-up checklist](../../docs/verification/V1_11_BOARD_BRINGUP_CHECKLIST.md).
