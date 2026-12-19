@@ -50,6 +50,11 @@ Post-bitgen cleanup cutoff and recovery export/review PASS; actual XSA
 and review PASS. Fallback RC1 archive and Linux/Windows Preflight/DryRun
 PASS, board BOARD REQUIRED. Next 100 MHz candidate (`141f1556`,
 timing-focused incremental) launched at 04:41.
+Latest candidate 512 KiB full models 4/4 PASS. Actual 100 MHz synthesis
+estimated WNS/TNS -1.239/-1284.145 ns, 104018 product-IP LUT. After correcting
+Vivado 2026.1 directive options, incremental legality checking failed with
+EXCEPTION_ACCESS_VIOLATION (route NOT RUN). Fresh nonincremental
+Performance_Explore implementation of the synthesized candidate launched.
 Release BLOCKED; physical board BOARD REQUIRED.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.
