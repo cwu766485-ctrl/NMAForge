@@ -20,7 +20,10 @@ smoke PASS. 16x16 isolated OOC baseline 0 DSP / 31821 LUT, candidate
 budget and Performance_Explore is running under a bounded monitor. Product
 accelerator synthesis PASS: 157725 LUT, 65276 FF, 377 DSP, 131 BRAM
 (baseline 174833 LUT, 69377 FF, 121 DSP, 131 BRAM).
-Release BLOCKED due to negative setup; physical board BOARD REQUIRED.
+Shared Matrix overlap epilogue candidate: 110155 to 52106 LUT in isolated
+Core synthesis; 18/18 cycle parity, full models 4/4 bit-exact. Integrated
+for the next distinct 100 MHz board build. Earlier DSP-only board continues
+physical implementation. Release BLOCKED; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
 ## Active branch — 2026-12-18

@@ -226,7 +226,9 @@ module ai_tensor_matrix_core #(
     reg matrix_overlap_enabled_r;
     reg matrix_overlap_capture_pending_r;
     reg matrix_overlap_wb_active_r;
-    reg [31:0] matrix_overlap_output_r [0:255];
+    reg signed [63:0] matrix_overlap_accumulator_r [0:255];
+    reg [4:0] matrix_overlap_shift_r;
+    reg [1:0] matrix_overlap_activation_r;
     reg [31:0] matrix_overlap_dst_base_r;
     reg [31:0] matrix_overlap_row_stride_r;
     reg [3:0] matrix_overlap_write_row_r;
@@ -664,13 +666,17 @@ module ai_tensor_matrix_core #(
     wire [7:0] matrix_overlap_index0 =
         {matrix_overlap_write_row_r,4'b0} + {4'd0,matrix_overlap_write_col_r};
     wire [31:0] matrix_overlap_word0 =
-        matrix_overlap_output_r[matrix_overlap_index0];
+        post_process_matrix(matrix_overlap_accumulator_r[matrix_overlap_index0],
+                            32'sd0,matrix_overlap_shift_r,matrix_overlap_activation_r);
     wire [31:0] matrix_overlap_word1 =
-        matrix_overlap_output_r[matrix_overlap_index0 + 8'd1];
+        post_process_matrix(matrix_overlap_accumulator_r[matrix_overlap_index0 + 8'd1],
+                            32'sd0,matrix_overlap_shift_r,matrix_overlap_activation_r);
     wire [31:0] matrix_overlap_word2 =
-        matrix_overlap_output_r[matrix_overlap_index0 + 8'd2];
+        post_process_matrix(matrix_overlap_accumulator_r[matrix_overlap_index0 + 8'd2],
+                            32'sd0,matrix_overlap_shift_r,matrix_overlap_activation_r);
     wire [31:0] matrix_overlap_word3 =
-        matrix_overlap_output_r[matrix_overlap_index0 + 8'd3];
+        post_process_matrix(matrix_overlap_accumulator_r[matrix_overlap_index0 + 8'd3],
+                            32'sd0,matrix_overlap_shift_r,matrix_overlap_activation_r);
     wire [31:0] matrix_overlap_line_addr = matrix_overlap_dst_base_r +
         ({28'd0,matrix_overlap_write_row_r} * matrix_overlap_row_stride_r) +
         ({28'd0,matrix_overlap_write_col_r} << 2);
@@ -1766,21 +1772,23 @@ module ai_tensor_matrix_core #(
         end
     end
 
-    // Overlap output words. They are written on every launch and read only
-    // while matrix_overlap_wb_active_r is set, so they need no abort/fault
-    // gating; keeping the fault terms out of their enable takes the protection
-    // check off 8,192 flop enables (400 MHz). A launch in an abort cycle
-    // writes words that are never read, because write-back does not start.
+    // Snapshot the raw accumulator tile and its epilogue configuration.
+    // Apply the identical post-process function to four words at the line
+    // writeback interface, avoiding 256 parallel variable shifts/saturators.
+    // A launch in an abort cycle is never consumed because writeback is idle.
     integer ovl_i;
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
-                matrix_overlap_output_r[ovl_i] <= 32'd0;
+                matrix_overlap_accumulator_r[ovl_i] <= 64'sd0;
+            matrix_overlap_shift_r <= 5'd0;
+            matrix_overlap_activation_r <= 2'd0;
         end else if (matrix_overlap_launch) begin
+            matrix_overlap_shift_r <= scale_shift_r;
+            matrix_overlap_activation_r <= activation_r;
             for (ovl_i = 0; ovl_i < 256; ovl_i = ovl_i + 1)
-                matrix_overlap_output_r[ovl_i] <= post_process_matrix(
-                    $signed(array_accumulator_vector[ovl_i*64 +: 64]),
-                    32'sd0,scale_shift_r,activation_r);
+                matrix_overlap_accumulator_r[ovl_i] <=
+                    $signed(array_accumulator_vector[ovl_i*64 +: 64]);
         end
     end
 
