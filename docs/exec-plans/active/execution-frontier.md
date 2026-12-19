@@ -27,7 +27,11 @@ physical-optimization cutoff at 20:12 with estimated WNS -2.124 ns.
 Route NOT RUN and placed checkpoint retained. A finite native Windows queue
 starts the DSP+shared-epilogue board and checks actual routed timing.
 Actual combined product IP synthesis PASS: 106785 LUT (-38.9%), 67333 FF,
-377 DSP, 131 BRAM. Full board implementation running.
+377 DSP, 131 BRAM. 512 KiB board route completed FAIL WNS -2.259 ns, WHS +0.011 ns, DRC
+0; diagnostic DCP/BIT saved, negative timing export cleanup stopped for
+low memory. Next Matrix response arithmetic/extent/epilogue equivalent
+optimization validated (Formality 64/64, VCS Core, top smoke, 128K full
+models 4/4). Independent 128 KiB 100 MHz ILA-on build queued.
 Release BLOCKED; physical board BOARD REQUIRED.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.

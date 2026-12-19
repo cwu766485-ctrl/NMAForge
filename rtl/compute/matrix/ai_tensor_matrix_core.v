@@ -462,10 +462,11 @@ module ai_tensor_matrix_core #(
     wire banked_request_buffer = prefetch_direct_kick ? prefetch_kick_buffer :
                                  prefetch_active ? prefetch_buffer_r : 1'b0;
     wire gemv_a_line_reuse = gemv_kfold_r && (k_group_r[1:0] != 2'b00);
-    wire [32:0] gemv_b_cache_end = {1'b0,b_batch_base_r} +
-        ({17'd0,gemv_k_elements_r} * gemv_b_row_stride);
-    wire [32:0] gemv_dst_cache_end = {1'b0,dst_batch_base_r} +
-                                     (({17'd0,m_r} * {17'd0,n_r}) << 2);
+    // Matrix extent products are invariant for the entire command, including
+    // batch advances. Retain exact 33-bit modulo arithmetic for overlap checks.
+    reg [32:0] gemv_b_span_r, gemv_dst_span_r;
+    wire [32:0] gemv_b_cache_end = {1'b0,b_batch_base_r} + gemv_b_span_r;
+    wire [32:0] gemv_dst_cache_end = {1'b0,dst_batch_base_r} + gemv_dst_span_r;
     wire gemv_b_dst_overlap =
         ({1'b0,b_batch_base_r} < gemv_dst_cache_end) &&
         ({1'b0,dst_batch_base_r} < gemv_b_cache_end);
@@ -611,10 +612,17 @@ module ai_tensor_matrix_core #(
     wire [31:0] gemv_response_a_addr =
         (a_tile_base_r + ({29'd0,response_group} * gemv_a_row_stride) +
          ({16'd0,response_k_group} << 2)) & 32'hffff_fff0;
-    wire [31:0] gemv_response_b_addr = b_tile_base_r +
-        ((({16'd0,response_k_group} << 2) +
-          {29'd0,response_group}) * gemv_b_row_stride) +
-        gemv_prefetch_col_tile_offset;
+    // The aligned B stride is at most 65536 bytes. Compute in 16-byte
+    // units with a 19-by-13-bit product, preserving all 32 address bits
+    // even for an invalid response group that is rejected by the check.
+    wire [18:0] gemv_response_row_index =
+        {1'b0,response_k_group,2'b00} + {16'd0,response_group};
+    (* use_dsp = "yes" *) wire [27:0] gemv_response_b_row_words;
+    assign gemv_response_b_row_words =
+        gemv_response_row_index * gemv_b_row_stride[16:4];
+    (* use_dsp = "no" *) wire [31:0] gemv_response_b_addr;
+    assign gemv_response_b_addr = b_tile_base_r +
+        {gemv_response_b_row_words,4'b0} + gemv_prefetch_col_tile_offset;
     wire [31:0] response_expected_addr = gemv_kfold_r ?
         (response_operand_b ? gemv_response_b_addr : gemv_response_a_addr) :
         (response_operand_b ? (b_tile_base_r + response_group_offset) :
@@ -867,21 +875,22 @@ module ai_tensor_matrix_core #(
     wire [31:0] write_index0 =
         (write_row_for_output * ARRAY_SIZE) +
         {{(32-TILE_INDEX_WIDTH){1'b0}},write_col_r};
-    wire [31:0] write_index1 = write_index0 + 32'd1;
-    wire [31:0] write_index2 = write_index0 + 32'd2;
-    wire [31:0] write_index3 = write_index0 + 32'd3;
+    // Every write column advances in groups of four, including scalar tails.
+    // Select one contiguous accumulator line instead of four separate words.
+    wire [255:0] write_acc_line = array_accumulator_vector[
+        (write_index0 >> 2)*256 +: 256];
     wire signed [63:0] write_acc0 = gemv_kfold_r ?
         gemv_reduced_accumulator(write_row_r,write_col_r) :
-        array_accumulator_vector[write_index0*64 +: 64];
+        $signed(write_acc_line[0 +: 64]);
     wire signed [63:0] write_acc1 = gemv_kfold_r ?
         gemv_reduced_accumulator(write_row_r,write_col_r+1) :
-        array_accumulator_vector[write_index1*64 +: 64];
+        $signed(write_acc_line[64 +: 64]);
     wire signed [63:0] write_acc2 = gemv_kfold_r ?
         gemv_reduced_accumulator(write_row_r,write_col_r+2) :
-        array_accumulator_vector[write_index2*64 +: 64];
+        $signed(write_acc_line[128 +: 64]);
     wire signed [63:0] write_acc3 = gemv_kfold_r ?
         gemv_reduced_accumulator(write_row_r,write_col_r+3) :
-        array_accumulator_vector[write_index3*64 +: 64];
+        $signed(write_acc_line[192 +: 64]);
     wire signed [31:0] write_bias0 =
         bias_enable_r ? bias_words_r[write_col_r] : 32'sd0;
     wire signed [31:0] write_bias1 =
@@ -977,23 +986,26 @@ module ai_tensor_matrix_core #(
         input signed [31:0] bias_value;
         input [4:0] shift;
         input [1:0] activation_mode;
-        reg signed [63:0] biased;
-        reg signed [63:0] shifted;
-        reg signed [63:0] activated;
+        // Four signed 40-bit accumulators fit in 42 bits; a signed 32-bit
+        // bias fits with one more bit. The narrowing is internal only.
+        reg signed [42:0] biased;
+        reg signed [42:0] shifted;
+        reg signed [42:0] activated;
         begin
-            biased = accumulated + {{32{bias_value[31]}},bias_value};
+            biased = $signed({accumulated[41],accumulated[41:0]}) +
+                     $signed({{11{bias_value[31]}},bias_value});
             shifted = biased >>> shift;
             if (activation_mode == 2'd1)
-                activated = shifted < 0 ? 64'sd0 : shifted;
+                activated = shifted < 0 ? 43'sd0 : shifted;
             else if (activation_mode == 2'd2)
-                activated = shifted < 0 ? 64'sd0 :
-                            (shifted > 64'sd6 ? 64'sd6 : shifted);
+                activated = shifted < 0 ? 43'sd0 :
+                            (shifted > 43'sd6 ? 43'sd6 : shifted);
             else
                 activated = shifted;
 
-            if (activated > 64'sh0000_0000_7fff_ffff)
+            if (activated > 43'sd2147483647)
                 post_process_matrix = 32'h7fff_ffff;
-            else if (activated < -64'sd2147483648)
+            else if (activated < -43'sd2147483648)
                 post_process_matrix = 32'h8000_0000;
             else
                 post_process_matrix = activated[31:0];
@@ -2074,6 +2086,8 @@ module ai_tensor_matrix_core #(
             gemv_next_panel_kick_pending_r <= 1'b0;
             gemv_panel_advance_pending_r <= 1'b0;
             gemv_k_elements_r <= 16'd0;
+            gemv_b_span_r <= 33'd0;
+            gemv_dst_span_r <= 33'd0;
             watchdog_limit_r <= 32'd0;
             a_batch_base_r <= 32'd0;
             b_batch_base_r <= 32'd0;
@@ -2307,6 +2321,9 @@ module ai_tensor_matrix_core #(
                                 k_words_kfold_padded[15:0] : k_words;
                             gemv_k_elements_r <=
                                 (op_mode == OP_TENSOR_GEMV_KFOLD) ? k_words : 16'd0;
+                            gemv_b_span_r <= (op_mode == OP_TENSOR_GEMV_KFOLD) ?
+                                ({17'd0,k_words} * gemv_b_request_stride) : 33'd0;
+                            gemv_dst_span_r <= ({17'd0,m_size} * {17'd0,n_size}) << 2;
                             instance_count_r <= (instance_count == 0) ?
                                                 32'd1 : instance_count;
                             transpose_a_r <= transpose_a;
