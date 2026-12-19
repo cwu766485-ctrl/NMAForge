@@ -4,12 +4,12 @@
 ## Phase 12 active — 2026-12-19
 
 Phase 10/11 pushed at `b129f91f`. Phase 12 on the same V1.11 branch.
-Current actual OOC synthesis completed; 100 MHz routed implementation and
-full-board implementation in progress. Private reference located and
+Actual OOC and full-board synthesis completed; 100 MHz physical implementation
+is in progress in both flows. Private reference located and
 validated, corrected board BD preimplementation XSA inspection PASS.
 Vitis 2026.1 Standalone platform, FSBL and 8/8 real A53 preliminary app ELF
 builds PASS. OCM hello attempted and overflowed, DDR fallback passed.
-RTL focused replay 3/3, Host Mock existing tests and fixed model fixture
+RTL focused replay 3/3 each for 512 KiB and 128 KiB, Host Mock existing tests and fixed model fixture
 12/12 PASS, offline test 15/15 on Linux and Windows. Remaining current
 operations are implementation, matched implemented-XSA ELF build and
 release gates. Physical board unavailable. See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).

@@ -56,7 +56,7 @@ def main():
     reports=out/'reports';reports.mkdir()
     if (a.evidence/'deps').is_dir(): copy_dir(a.evidence/'deps',out/'deps')
     if (a.evidence/'vendor_reference_audit.json').is_file(): m['reference_audit']=json.loads((a.evidence/'vendor_reference_audit.json').read_text())
-    for name in ('board_source_snapshot.json','sw_snapshot.json','preimpl_compiler_source_match.json','xsa_wrong_profile.log','xsa_wrong_freq.log','profile_generator.log','dryrun_windows_v2.log','offline_windows_final.log','pyserial_windows.log','powershell_parse.log','ila_internal_audit_driver.log','ila_internal_audit_b_driver.log','ila_internal_audit_c_driver.log','rtl_128k.log','dryrun_windows_auto_final.log','vitis_clean_retry2.log','vitis_final.log'):
+    for name in ('board_source_snapshot.json','sw_snapshot.json','preimpl_compiler_source_match.json','xsa_wrong_profile.log','xsa_wrong_freq.log','profile_generator.log','dryrun_windows_v2.log','offline_windows_final.log','pyserial_windows.log','powershell_parse.log','ila_internal_audit_driver.log','ila_internal_audit_b_driver.log','ila_internal_audit_c_driver.log','ila_internal_audit_d_driver.log','ila_net_query_driver.log','rtl_128k.log','dryrun_windows_auto_final.log','vitis_clean_retry2.log','vitis_final.log'):
         path=a.evidence/name
         if path.is_file(): shutil.copy2(path,reports/name)
     for log in ('vivado_version.log','xsct_version.log','xsct_2024_version.log','cross_compile.log','offline_test.log','model_prepare.log','profile_checks.log','board_driver.log','rtl_driver.log','host_regress.log'):

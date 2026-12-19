@@ -5,16 +5,29 @@
 | Domain | Check | Actual result |
 |---|---|---|
 | RTL Simulation | ASIC profile Phase 10 ownership / overlap + gather focused VCS replay (3 cases) | PASS 3/3 |
+| RTL Simulation | 128 KiB bring-up profile focused VCS replay (same 3 cases) | PASS 3/3 |
 | Host Mock | Existing `make -C sw test` | PASS |
 | Host Mock | Deployment fixture, M0/M3/M4 × both SPAD profiles × GPT and ViT | PASS 12 model executions |
 | Offline Deployment Rehearsal | Python unit tests Linux | PASS 15/15 |
 | Offline Deployment Rehearsal | Python unit tests Windows Python 3.13 | PASS 15/15 |
 | Offline Deployment Rehearsal | PowerShell parser, shell/Tcl syntax and three profile selections; mismatched SPAD rejected | PASS |
+| Offline Deployment Rehearsal | Five Tcl mock JTAG scenarios (success, wrong part, timeout, bad PC, app failure) | PASS 5/5 expected outcomes |
+| Offline Deployment Rehearsal | Windows tool discovery (XSDB 2026.1, nm, pyserial 3.5); incomplete package dry-run | PASS tool checks, BLOCKED deployment as expected |
 | A53 cross-object build | Actual GCC 13.4.0, Runtime library and stage objects (REL); BSP-independent compile check | PASS 24 objects |
 | Full Board Implementation | XCZU15EG private reference and corrected PS+PL BD, actual preimplementation XSA and metadata check | PASS for BD/XSA preimplementation |
 | A53 BSP/ELF Build | Actual Vitis 2026.1 standalone platform and FSBL for preimplementation XSA; eight independent AArch64 executables with maps | PASS 8/8 |
 | A53 BSP/ELF Build | OCM hello link from FSBL-disjoint available gap | FAIL, OCM overflow 26,624 bytes; DDR fallback PASS |
+| Vivado synthesized debug audit | Actual internal ILA insertion on accelerator DCP, 21 probes | PASS, optional routed debug build NOT RUN |
 | Actual FPGA Measurement | JTAG enumeration, programming, physical UART/IRQ/models/benchmark | BOARD REQUIRED |
+
+## Actual current synthesis evidence
+
+| Build | LUT | FF | BRAM tile | DSP | Estimated WNS (ns) | Estimated TNS (ns) |
+|---|---:|---:|---:|---:|---:|---:|
+| OOC, 512 KiB, 100 MHz | 174831 | 69377 | 131 | 121 | -3.105 | -32065.105 |
+| Full PS+PL, 512 KiB, 100 MHz, System ILA | 182028 | 78963 | 203 | 121 | -3.369 | -41465.578 |
+
+Both synthesis processes completed. These timing estimates precede physical implementation. Full-board synthesized clock checks report 4,833 no-clock pins (4,825 on the debug-hub root) and 7,415 unconstrained internal endpoints. Their routed check is a mandatory release gate. The System ILA hierarchy alone uses 3,961 LUT, 6,071 FF and 72 BRAM tiles. The worst pre-route path in both builds is the Matrix `n_r_reg[3]` to `dst_row_addr_r_reg[0]/CE`.
 
 ## Actual preimplementation software link evidence
 
