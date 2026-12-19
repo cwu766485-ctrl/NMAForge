@@ -17,7 +17,9 @@ ILA probe audit 21/21 PASS. DSP mapping root cause reproduced: 4x4 OOC baseline 
 signal attribute candidate 16 DSP, 1204 LUT. VCS focused array 4/4 and top
 smoke PASS. 16x16 isolated OOC baseline 0 DSP / 31821 LUT, candidate
 256 DSP / 15982 LUT PASS. 100 MHz board implementation with 8-thread
-budget and Performance_Explore is running under a bounded monitor.
+budget and Performance_Explore is running under a bounded monitor. Product
+accelerator synthesis PASS: 157725 LUT, 65276 FF, 377 DSP, 131 BRAM
+(baseline 174833 LUT, 69377 FF, 121 DSP, 131 BRAM).
 Release BLOCKED due to negative setup; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
