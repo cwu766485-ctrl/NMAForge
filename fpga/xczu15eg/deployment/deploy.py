@@ -80,12 +80,12 @@ def preflight(root, profile, spad, freq):
     verify_files(root, m['files'], HARDWARE+[f'sw/{s}.elf' for s in STAGES])
     cfg=json.loads((root/'source/config/profiles'/f'{profile}.json').read_text())
     xsa=inspect(root/'hw/cimforge_board.xsa',cfg,freq,bool(m['ila']))
-    if not xsa['bitstream_in_xsa'] or xsa['actual_pl_hz']!=m.get('actual_pl_hz'):
+    if not xsa['bitstream_in_xsa'] or xsa['actual_pl_hz']!=m.get('actual_pl_hz') or xsa['bit_sha256']!=digest(root/'hw/cimforge_board.bit') or xsa['psu_init_sha256']!=digest(root/'hw/psu_init.tcl'):
         raise DeploymentError('XSA clock or bitstream mismatch')
     return m
 
 def plan(mode):
-    return list(range(1,7)) if mode=='Bringup' else [7] if mode in ('Models','Benchmark') else list(range(1,9))
+    return list(range(1,7)) if mode=='Bringup' else [7] if mode=='Models' else [8] if mode=='Benchmark' else list(range(1,9))
 
 def validate_uart(text, stage, nonce, runtime, benchmark=False):
     begin=f'RC_BEGIN stage={stage} nonce={nonce}'
@@ -105,6 +105,9 @@ def validate_uart(text, stage, nonce, runtime, benchmark=False):
                 matches=[re.fullmatch(pattern,x) for x in section]; matches=[m for m in matches if m]
                 if len(matches)!=1 or min(map(int,matches[0].groups()[:3]))<=0:
                     raise DeploymentError('benchmark parse failed')
+                dma=list(map(int,matches[0].groups()[3:]))
+                if (runtime=='M0' and any(dma)) or (runtime!='M0' and not all(dma)):
+                    raise DeploymentError('benchmark DMA counters do not match Runtime mode')
     return section
 
 def validate_jtag(returncode, log, nonce):

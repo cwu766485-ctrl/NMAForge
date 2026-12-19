@@ -58,6 +58,14 @@ def main():
     for log in ('model_fixture_mock.log','offline_windows.log','xsdb_2026_version.log','preimpl_xsa_inspection.json','board_100c_driver.log','vitis_pre_b_driver.log'):
         if (a.evidence/log).is_file(): shutil.copy2(a.evidence/log,reports/log)
     if (a.evidence/'preimpl_xsa_inspection.json').is_file(): m['preimplementation_xsa_inspection']=json.loads((a.evidence/'preimpl_xsa_inspection.json').read_text())
+    if (a.evidence/'preimpl_sw/build_review.json').is_file():
+        pre=out/'preimplementation';pre.mkdir()
+        shutil.copy2(a.evidence/'cimforge_board_preimpl.xsa',pre/'cimforge_board_preimpl.xsa')
+        copy_dir(a.evidence/'preimpl_sw',pre/'sw')
+        m['preimplementation_a53_build']=json.loads((a.evidence/'preimpl_sw/build_review.json').read_text())
+        m['preimplementation_a53_build']['domain']='A53 BSP/ELF Build (preimplementation XSA)'
+    if (a.evidence/'ila_reports').is_dir(): copy_dir(a.evidence/'ila_reports',reports/'ila')
+    for log in a.evidence.glob('jtag_mock_*.log'): shutil.copy2(log,reports/log.name)
     if (a.evidence/'ooc_reports').is_dir(): copy_dir(a.evidence/'ooc_reports',reports/'ooc')
     if a.ooc_summary and a.ooc_summary.is_file(): m['vivado_ooc']=json.loads(a.ooc_summary.read_text())
     else: m['vivado_ooc']={'status':'NOT RUN'}
@@ -67,27 +75,35 @@ def main():
         if not all(checks): raise ValueError('Board summary/source/profile mismatch')
         m['timing']={'setup_wns_ns':float(summary['SETUP_SLACK_NS']),'hold_whs_ns':float(summary['HOLD_SLACK_NS'])};m['drc']='PASS' if summary['DRC_ERRORS']=='0' else 'FAIL'
         m['vivado_version']=summary['VIVADO_VERSION'];m['actual_board_parameters']={k:summary[k] for k in ('PART','PL_FREQ_MHZ','SPAD_BYTES','ENABLE_CNM','ENABLE_MATRIX_B_CACHE','DMA_MAX_BURST_BEATS','ENABLE_ILA')}
-        if min(m['timing'].values())>=0 and m['drc']=='PASS':
-            # Human review of the unconstrained and methodology reports must be
-            # captured in the board acceptance evidence, with the exact XSA hash.
-            review=json.loads((board/'reports/release_review.json').read_text())
-            if review.get('unconstrained_paths')!='PASS' or review.get('methodology')!='PASS' or review.get('xsa_sha256')!=digest(board/'cimforge_board.xsa'): raise ValueError('Missing matched board report review')
-            xsa_info=inspect(board/'cimforge_board.xsa',cfg,a.freq,bool(m['ila']))
-            if not xsa_info['bitstream_in_xsa']: raise ValueError('XSA has no bitstream')
-            m['actual_pl_hz']=xsa_info['actual_pl_hz'];m['xsa_inspection']=xsa_info
-            (out/'hw').mkdir()
-            for name in HARDWARE[:4]: shutil.copy2(board/Path(name).name,out/name)
-            copy_dir(board/'reports',reports/'board');m['full_board_implementation']='PASS'
-        else: m['full_board_implementation']='FAIL'
-    if a.sw_dir and m['full_board_implementation']=='PASS':
+        copy_dir(board/'reports',reports/'board')
+        m['full_board_implementation']='PASS' if min(m['timing'].values())>=0 and m['drc']=='PASS' else 'FAIL'
+        xsa_info=inspect(board/'cimforge_board.xsa',cfg,a.freq,bool(m['ila']))
+        if not xsa_info['bitstream_in_xsa'] or xsa_info['bit_sha256']!=digest(board/'cimforge_board.bit') or xsa_info['psu_init_sha256']!=digest(board/'psu_init.tcl'): raise ValueError('BIT or PSU_INIT differs from XSA')
+        m['actual_pl_hz']=xsa_info['actual_pl_hz'];m['xsa_inspection']=xsa_info
+        review_path=board/'reports/release_review.json'
+        review=json.loads(review_path.read_text()) if review_path.is_file() else {}
+        m['board_report_review']=review
+        release_hw=(m['full_board_implementation']=='PASS' and review.get('unconstrained_paths')=='PASS' and review.get('methodology')=='PASS' and review.get('xsa_sha256')==digest(board/'cimforge_board.xsa'))
+        hw_prefix=out/'hw' if release_hw else out/'nondeployable'/'hw'
+        hw_prefix.mkdir(parents=True)
+        for name in HARDWARE[:4]: shutil.copy2(board/Path(name).name,hw_prefix/Path(name).name)
+    else:
+        release_hw=False
+    if a.sw_dir and a.board_dir:
         sw=a.sw_dir.resolve();build=json.loads((sw/'build_review.json').read_text())
-        if build.get('xsa_sha256')!=digest(out/'hw/cimforge_board.xsa') or build.get('git_commit')!=commit or build.get('status')!='PASS' or build.get('linker_map_review')!='PASS' or build.get('bsp_review')!='PASS': raise ValueError('A53 build review mismatch')
-        (out/'sw').mkdir()
+        if build.get('xsa_sha256')!=digest(a.board_dir/'cimforge_board.xsa') or build.get('git_commit')!=commit or build.get('status')!='PASS' or build.get('linker_map_review')!='PASS' or build.get('bsp_review')!='PASS': raise ValueError('A53 build review mismatch')
+        sw_prefix=out/'sw' if release_hw else out/'nondeployable'/'sw'
+        sw_prefix.mkdir(parents=True)
         for name in [HARDWARE[4]]+[f'sw/{s}.elf' for s in STAGES]:
             src=sw/Path(name).name
             if not aarch64_executable(src): raise ValueError(f'Not AArch64 executable: {src.name}')
-            shutil.copy2(src,out/name)
-        m['a53_build']='PASS';m['vitis_version']=build['vitis_version'];m['ddr_window']=build['ddr_window'];m['release_status']='PASS';shutil.copy2(sw/'build_review.json',reports/'build_review.json')
+            expected=build['fsbl_sha256'] if name==HARDWARE[4] else build['applications'][src.stem]['sha256']
+            if expected!=digest(src): raise ValueError(f'ELF build review hash mismatch: {src.name}')
+            shutil.copy2(src,sw_prefix/src.name)
+        for stage in STAGES:
+            for suffix in ('.map','.ld','.nm.txt','.segments.txt'):
+                shutil.copy2(sw/(stage+suffix),sw_prefix/(stage+suffix))
+        m['a53_build']='PASS';m['vitis_version']=build['vitis_version'];m['ddr_window']=build['ddr_window'];m['release_status']='PASS' if release_hw else 'BLOCKED';shutil.copy2(sw/'build_review.json',reports/'build_review.json')
     m['missing_artifacts']=[x for x in HARDWARE+[f'sw/{s}.elf' for s in STAGES]+MODELS if not (out/x).is_file()]
     if m['missing_artifacts']: m['release_status']='BLOCKED'
     (out/'README_RC1.md').write_text(f'# NMAForge V1.11 ZU15EG RC1\n\nRelease status **{m["release_status"]}**. See V1_11_BUILD_MANIFEST.json and SHA256SUMS.\n\nMissing required deployment artifacts: {m["missing_artifacts"]}.\n')

@@ -2,6 +2,7 @@
 """Check actual XSA hardware handoff without extracting vendor PS settings."""
 import argparse
 import json
+import hashlib
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
@@ -31,7 +32,9 @@ def inspect(path, profile, nominal_mhz, ila=True):
         if ila and (bus('system_ila_ctrl','SLOT_0_AXI')[0]['BUSNAME']!=s['BUSNAME'] or bus('system_ila_ctrl','SLOT_1_AXI')[0]['BUSNAME']!=a['BUSNAME'] or net('system_ila_ctrl','probe0')!=net('accel_0','irq') or net('system_ila_ctrl','probe1')!=net('accel_0','aresetn')): raise ValueError('ILA connectivity mismatch')
         ranges=[x.attrib for x in root.findall('.//MEMRANGE') if x.get('INSTANCE')=='accel_0']
         if len(ranges)!=1 or int(ranges[0]['BASEVALUE'],16)!=profile['fpga']['mmio_base'] or int(ranges[0]['HIGHVALUE'],16)-int(ranges[0]['BASEVALUE'],16)!=0xfffff: raise ValueError('MMIO aperture mismatch')
-        return dict(status='PASS',profile=profile['profile'],actual_pl_hz=clock,nominal_pl_mhz=nominal_mhz,actual_parameters={k:int(observed[k]) for k in p},dma_width=int(ap['DATA_WIDTH']),dma_addr_width=int(ap['ADDR_WIDTH']),hp0_addr_width=int(pp['ADDR_WIDTH']),dma_max_burst=int(ap['MAX_BURST_LENGTH']),mmio_base=int(ranges[0]['BASEVALUE'],16),mmio_range=0x100000,ila=ila,irq='PL_IRQ0',bitstream_in_xsa=any(n.endswith('.bit') for n in z.namelist()))
+        bits=[n for n in z.namelist() if n.endswith('.bit')]
+        psu=[n for n in z.namelist() if n.endswith('psu_init.tcl')]
+        return dict(status='PASS',profile=profile['profile'],actual_pl_hz=clock,nominal_pl_mhz=nominal_mhz,actual_parameters={k:int(observed[k]) for k in p},dma_width=int(ap['DATA_WIDTH']),dma_addr_width=int(ap['ADDR_WIDTH']),hp0_addr_width=int(pp['ADDR_WIDTH']),dma_max_burst=int(ap['MAX_BURST_LENGTH']),mmio_base=int(ranges[0]['BASEVALUE'],16),mmio_range=0x100000,ila=ila,irq='PL_IRQ0',bitstream_in_xsa=len(bits)==1,bit_sha256=hashlib.sha256(z.read(bits[0])).hexdigest() if len(bits)==1 else None,psu_init_sha256=hashlib.sha256(z.read(psu[0])).hexdigest() if len(psu)==1 else None)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--xsa',type=Path,required=True);p.add_argument('--profile',type=Path,required=True);p.add_argument('--freq',type=int,default=100);p.add_argument('--no-ila',action='store_true');a=p.parse_args();print(json.dumps(inspect(a.xsa,json.loads(a.profile.read_text()),a.freq,not a.no_ila),indent=2))
