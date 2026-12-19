@@ -1,0 +1,15 @@
+==645952== Memcheck, a memory error detector
+==645952== Copyright (C) 2002-2022, and GNU GPL'd, by Julian Seward et al.
+==645952== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==645952== Command: /home/ray/nmaforge-v2.0/runs/v21_combo_KY6DZi1Y/host_focus_memcheck/host_focus
+==645952==
+36 independent boundary GEMM checks passed
+==645952==
+==645952== HEAP SUMMARY:
+==645952==     in use at exit: 0 bytes in 0 blocks
+==645952==   total heap usage: 24,140 allocs, 24,140 frees, 26,223,872 bytes allocated
+==645952==
+==645952== All heap blocks were freed -- no leaks are possible
+==645952==
+==645952== For lists of detected and suppressed errors, rerun with: -s
+==645952== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

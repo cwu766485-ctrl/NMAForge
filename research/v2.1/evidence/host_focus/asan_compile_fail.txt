@@ -1,0 +1,6 @@
+/home/ray/nmaforge-v2.0/runs/v21_combo_KY6DZi1Y/host_focus/probe.c: In function ‘init_probe’:
+/home/ray/nmaforge-v2.0/runs/v21_combo_KY6DZi1Y/host_focus/probe.c:51:18: warning: assignment to ‘void (*)(void *, const char *, uint32_t,  uint32_t)’ {aka ‘void (*)(void *, const char *, unsigned int,  unsigned int)’} from incompatible pointer type ‘void (*)(nma_rt_ctx_t *, const char *, uint32_t,  uint32_t)’ {aka ‘void (*)(struct <anonymous> *, const char *, unsigned int,  unsigned int)’} [-Wincompatible-pointer-types]
+     rt.trace_map = verify_c_slots;
+                  ^
+/usr/bin/ld: cannot find /usr/lib64/libasan.so.5.0.0
+collect2: error: ld returned 1 exit status

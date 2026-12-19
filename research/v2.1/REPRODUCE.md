@@ -40,3 +40,19 @@ descriptor/completion 生命周期及 guard。只有独立审计通过才计为 
 
 V2.1 第一阶段验收后，进入评审节点。下一批使用原工具的 `--seeds all`
 时包含本次 focus，后续统计应按 seed/guard/case 去重。
+
+### Round 1A 直接链接实际 VCS 候选的 Host 验证
+
+复用已完成的 Roll+K64 快照，进行容量/边界及内存检查。若 GCC 安装了
+ASan 运行库，可使用 `--memcheck asan`。本机使用 Valgrind 3.22.0。
+
+```bash
+LAB=/home/ray/nmaforge-v2.0
+WT="$LAB/worktree-v2.1"
+RUN="$(cat "$LAB/current_v21_run")"
+python3 "$WT/research/v2.1/tools/host_focus.py" \
+    "$RUN/roll_k64/snapshot" "$RUN/host_focus_repro" --memcheck valgrind
+```
+
+实际命令源码与 VCS 编译候选哈希一致。24 项模型试验中 18 PASS、
+6 个预期 RANGE，36 项独立 GEMM 检查通过，Memcheck 0 errors / 0 leaks。
