@@ -12,7 +12,7 @@ foreach key {SPAD_WORDS_PER_BANK ENABLE_CNM ENABLE_MATRIX_B_CACHE DMA_MAX_BURST_
 if {[info exists ::env(SPAD_WORDS_PER_BANK)] && $::env(SPAD_WORDS_PER_BANK) != $SPAD_WORDS_PER_BANK} {error "SPAD override conflicts with $NMA_PROFILE; select a matching profile"}
 set SPAD_BYTES [expr {16 * $SPAD_WORDS_PER_BANK}]
 set PL_FREQ_MHZ [expr {[info exists ::env(NMAFORGE_PL_FREQ_MHZ)] ? $::env(NMAFORGE_PL_FREQ_MHZ) : [nma_profile_number pl_freq_mhz]}]
-if {$PL_FREQ_MHZ ni {100 150 200 250}} {error "Invalid PL frequency"}
+if {$PL_FREQ_MHZ ni {75 100 150 200 250}} {error "Invalid PL frequency"}
 set ENABLE_ILA [expr {[info exists ::env(NMAFORGE_ENABLE_ILA)] ? $::env(NMAFORGE_ENABLE_ILA) : [nma_profile_number enable_ila]}]
 if {$ENABLE_ILA ni {0 1}} {error "Invalid ILA flag"}
 set MMIO_BASE [nma_profile_number mmio_base]

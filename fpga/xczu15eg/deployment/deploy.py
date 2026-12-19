@@ -49,7 +49,7 @@ def verify_profile(m, profile, spad, freq):
     actual = tuple(m.get(k) for k in ('spad_bytes','cnm','matrix_b_cache','dma_burst'))
     if actual != expected or (spad is not None and spad != actual[0]):
         raise DeploymentError('SPAD or functional parameter mismatch')
-    if m.get('pl_freq_mhz') != freq or freq not in (100,150,200,250):
+    if m.get('pl_freq_mhz') != freq or freq not in (75,100,150,200,250):
         raise DeploymentError('frequency mismatch')
     if m.get('part') != 'xczu15eg-ffvb1156-2-i' or m.get('mmio_base') != 0xa0000000 or m.get('hw_version') != 0x1000000a:
         raise DeploymentError('part/MMIO/version mismatch')

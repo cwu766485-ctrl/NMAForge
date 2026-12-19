@@ -72,7 +72,7 @@ update_compile_order -fileset sources_1
 create_bd_design cimforge_system
 set ps [create_bd_cell -type ip -vlnv xilinx.com:ip:zynq_ultra_ps_e:* ps8]
 set_property -dict $ps_config $ps
-# PL0 is the single configurable clock domain (default 200 MHz). GP0 is
+# PL0 is the single configurable clock domain (default 100 MHz). GP0 is
 # M_AXI_HPM0_FPD; GP2 is S_AXI_HP0_FPD on ZynqMP. IRQ0 feeds pl_ps_irq0.
 set_property -dict [list \
     CONFIG.PSU__FPGA_PL0_ENABLE {1} \
@@ -196,6 +196,13 @@ if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
 }
 if {[info exists ::env(NMAFORGE_IMPL_STRATEGY)]} {
     set_property strategy $::env(NMAFORGE_IMPL_STRATEGY) [get_runs impl_1]
+}
+if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
+    set incremental_dcp [file normalize $::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]
+    if {![file isfile $incremental_dcp]} {error "Missing incremental checkpoint"}
+    add_files -fileset utils_1 -norecurse $incremental_dcp
+    set_property INCREMENTAL_CHECKPOINT $incremental_dcp [get_runs impl_1]
+    puts "Using incremental implementation reference: $incremental_dcp"
 }
 launch_runs impl_1 -to_step write_bitstream -jobs $jobs
 wait_on_run impl_1

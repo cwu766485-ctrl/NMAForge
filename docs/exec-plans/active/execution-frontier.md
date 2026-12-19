@@ -32,6 +32,11 @@ Actual combined product IP synthesis PASS: 106785 LUT (-38.9%), 67333 FF,
 low memory. Next Matrix response arithmetic/extent/epilogue equivalent
 optimization validated (Formality 64/64, VCS Core, top smoke, 128K full
 models 4/4). Independent 128 KiB 100 MHz ILA-on build queued.
+128 KiB board routed FAIL WNS -1.355 ns, TNS -18820.039 ns, WHS +0.012 ns,
+THS 0, zero DRC/routing errors and zero unconstrained internal endpoints.
+The Matrix response-validation/arbiter path is the physical bottleneck.
+75 MHz explicit backup support passed 16/16 offline deployment tests;
+actual backup implementation and 100 MHz timing closure remain open.
 Release BLOCKED; physical board BOARD REQUIRED.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.

@@ -10,6 +10,11 @@ class Rehearsal(unittest.TestCase):
         self.profile=dict(profile='zu15eg_bringup',spad_bytes=524288,cnm=0,matrix_b_cache=0,dma_burst=32,pl_freq_mhz=100,part='xczu15eg-ffvb1156-2-i',mmio_base=0xa0000000,hw_version=0x1000000a)
         self.good='RC_BEGIN stage=7 nonce=aabbccdd\nRC_MODEL TinyGPT2 M3 PASS\nRC_BENCH TinyGPT2 M3 100 20 10 4 4\nRC_MODEL TinyViT M3 PASS\nRC_BENCH TinyViT M3 100 20 10 4 4\nRC_END stage=7 nonce=aabbccdd result=0\n'
     def test_valid_profile(self): deploy.verify_profile(self.profile,'zu15eg_bringup',524288,100)
+    def test_explicit_75mhz_fallback(self):
+        profile = dict(self.profile, pl_freq_mhz=75)
+        deploy.verify_profile(profile, 'zu15eg_bringup', 524288, 75)
+        with self.assertRaisesRegex(deploy.DeploymentError, 'frequency'):
+            deploy.verify_profile(profile, 'zu15eg_bringup', 524288, 100)
     def test_wrong_profile(self):
         with self.assertRaisesRegex(deploy.DeploymentError,'profile'): deploy.verify_profile(self.profile,'fpga_optimized',None,100)
     def test_wrong_spad(self):
