@@ -34,3 +34,14 @@ Both synthesis processes completed. These timing estimates precede physical impl
 Actual FSBL PT_LOAD segments checked in OCM. `XFsbl_Exit` symbol is present. All applications are statically linked ELF64 AArch64 executables with `main`, `_exit`, `nma_rc_nonce`, `nma_rc_runtime`, and `nma_rc_result`. Low DDR starts at `0x00100000` and ends before `0x7FF00000`. The actual BSP reports `XPAR_CPU_TIMESTAMP_CLK_FREQ=33333000`; generated SDT gives PL IRQ SPI 89, yielding GIC ID 121. No arbitrary DDR test pointer is used. Actual full-demo linked buffers from `nm -S` occupy `[0x145a00, 0x1a5a00)` for 384 KiB DMA workspace and `[0x1a5a00, 0x1b5a00)` for 64 KiB DDR test. Heap is 8 MiB and EL3 stack 1 MiB; the ELF symbols and map confirm disjoint allocations and all PT_LOAD ranges within DDR. These measurements describe the current preimplementation XSA build, not a physical run.
 
 Logs `vitis_pre_driver.log`, `vitis_pre_b_driver.log`, `vitis_clean_pre.log`, `vitis_clean_retry2.log` retain the actual initial tool/region/timer/OCM failures and successful retry. `preimpl_sw/` contains genuine preliminary ELFs, maps, linker scripts, symbols and segment reports. The final release package must match the actual implemented XSA. No mock output is counted as a physical FPGA benchmark.
+
+## Actual routed results (2026-12-19 16:29 CST)
+
+| Domain | Target | WNS (ns) | TNS (ns) | WHS (ns) | THS (ns) | Status |
+|---|---|---:|---:|---:|---:|---|
+| Vivado OOC | 100 MHz, 512 KiB | -3.631 | -92941.594 | +0.039 | 0 | FAIL |
+| Full Board Implementation | 100 MHz, 512 KiB, System ILA | -2.602 | -64179.184 | +0.012 | 0 | FAIL |
+
+OOC completed at 14:45 and reported failure at the timing gate. Actual OOC routed utilization is 174,296 LUT, 70,032 FF, 131 BRAM and 121 DSP. The board run produced the routed checkpoint and BIT at 15:49/15:52; Vivado bitstream DRC reported zero errors. The routed board report identifies zero no-clock and unconstrained internal endpoints. The methodology report has 2,848 warnings (1,838 DPIR-2, 8 LUTAR-1, 1,000 TIMING-16, 2 XDCB-5). Setup remains negative. The board process continues post-bitstream work and has not produced the final matched XSA/LTX/PSU_INIT export as of this check. The final implemented-XSA software build remains BLOCKED pending export; the preimplementation BSP, FSBL and 8 ELFs remain genuine independent results. 150/200 MHz implementation is NOT RUN because the 100 MHz timing target failed.
+
+A local Windows background monitor started at 16:28. It checks file timestamps/sizes and process CPU every 5 minutes, stops for review after 15 minutes without CPU/log progress or 30 minutes without log progress, and has a maximum 24 checks. The monitor starts the final Vitis build once matched XSA and board summary exist, without restarting synthesis or implementation. Its state and history are stored in `phase12_monitor_status.json` and `phase12_monitor.jsonl` in the local EDA work directory.

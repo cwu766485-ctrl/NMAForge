@@ -4,15 +4,18 @@
 ## Phase 12 active — 2026-12-19
 
 Phase 10/11 pushed at `b129f91f`. Phase 12 on the same V1.11 branch.
-Actual OOC and full-board synthesis completed; 100 MHz physical implementation
-is in progress in both flows. Private reference located and
-validated, corrected board BD preimplementation XSA inspection PASS.
+Actual OOC and full-board implementation routed at nominal 100 MHz. OOC
+WNS -3.631 ns, board WNS -2.602 ns; both FAIL setup closure. Board BIT
+produced with zero DRC errors, routed no-clock/unconstrained internal
+endpoints zero. Parent export of final XSA/LTX/PSU_INIT remains pending.
 Vitis 2026.1 Standalone platform, FSBL and 8/8 real A53 preliminary app ELF
 builds PASS. OCM hello attempted and overflowed, DDR fallback passed.
-RTL focused replay 3/3 each for 512 KiB and 128 KiB, Host Mock existing tests and fixed model fixture
-12/12 PASS, offline test 15/15 on Linux and Windows. Remaining current
-operations are implementation, matched implemented-XSA ELF build and
-release gates. Physical board unavailable. See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
+RTL focused replay 3/3 each for 512 KiB and 128 KiB, Host Mock fixed model
+fixture 12/12 PASS, offline test 15/15 on Linux and Windows. Actual internal
+ILA probe audit 21/21 PASS. A bounded local Windows monitor is running with
+5-minute checks; next action is review/export and matched XSA A53 build.
+Release BLOCKED due to negative setup; physical board BOARD REQUIRED.
+See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
 ## Active branch — 2026-12-18
 

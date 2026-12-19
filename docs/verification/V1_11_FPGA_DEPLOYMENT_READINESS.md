@@ -49,3 +49,7 @@ Actual XSA-generated application DDR window is `[0x00100000, 0x7ff00000)`. The h
 ## Evidence domains and remaining gates
 
 See [deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md), [bring-up checklist](V1_11_BOARD_BRINGUP_CHECKLIST.md), [debug guide](V1_11_FPGA_DEBUG_GUIDE.md) and [build manifest](V1_11_BUILD_MANIFEST.json). All reported timing is configured or simulated until physical board measurement. Mode comparisons from Phase 11 remain RTL simulation metrics. OOC, full board implementation and real XSA-matched BSP/ELF builds have their own gates. The RC package gate requires actual nonnegative routed setup/hold, DRC and matched bitstream/XSA/FSBL/ELF artifacts.
+
+## 100 MHz implementation status (2026-12-19 16:29 CST)
+
+Current actual OOC and full-board routed timing both FAIL the setup gate. OOC WNS/TNS are -3.631 ns/-92,941.594 ns; full board WNS/TNS are -2.602 ns/-64,179.184 ns. Board bitstream generation passed with zero DRC errors, and routed no-clock/unconstrained internal endpoints are zero. The actual BIT is held as diagnostic evidence. Final XSA and related export are pending from the Vivado parent run. The negative setup margin blocks RC deployability even if the artifact export and A53 build succeed. The 150/200 MHz runs are NOT RUN. The actual board remains BOARD REQUIRED. See the deployment test report for recorded metrics and bounded background monitoring.
