@@ -29,6 +29,8 @@ starts the DSP+shared-epilogue board and checks actual routed timing.
 Actual combined product IP synthesis PASS: 106785 LUT (-38.9%), 67333 FF,
 377 DSP, 131 BRAM. Full board implementation running.
 Release BLOCKED; physical board BOARD REQUIRED.
+FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
+Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
 ## Active branch — 2026-12-18

@@ -17,31 +17,60 @@ module ai_fp32_add (
     reg [22:0] result_frac;
     reg [7:0] result_exp;
     reg result_sign;
-    integer exp_a, exp_b, large_exp, small_exp, exp_norm, exp_work, exp_ovf;
-    integer shift_amount, norm_shift;
+    // Use effective biased exponents (1..254) for finite operands.
+    // Signed ten-bit normalization covers cancellation and overflow,
+    // without subtracting and re-adding the IEEE exponent bias.
+    reg signed [9:0] exp_a, exp_b, large_exp, small_exp, exp_norm, exp_work, exp_ovf;
+    reg signed [9:0] shift_amount;
+    reg [4:0] norm_shift;
     reg a_nan, b_nan, a_inf, b_inf, a_zero, b_zero;
 
     function [27:0] shift_right_jam;
         input [27:0] value;
-        input integer amount;
-        integer k;
-        reg jam;
+        input signed [9:0] amount;
         reg [27:0] shifted;
         begin
-            jam = 1'b0;
-            if (amount >= 28) begin
-                jam = |value;
-                shifted = 28'b0;
-            end else if (amount <= 0) begin
-                shifted = value;
-            end else begin
-                shifted = value >> amount;
-                for (k = 0; k < 28; k = k + 1)
-                    if (k < amount)
-                        jam = jam | value[k];
+            shifted = value;
+            if (amount >= 10'sd28) begin
+                shifted = {27'b0, |value};
+            end else if (amount > 10'sd0) begin
+                if (amount[0]) shifted = {1'b0,shifted[27:2],|shifted[1:0]};
+                if (amount[1]) shifted = {2'b0,shifted[27:3],|shifted[2:0]};
+                if (amount[2]) shifted = {4'b0,shifted[27:5],|shifted[4:0]};
+                if (amount[3]) shifted = {8'b0,shifted[27:9],|shifted[8:0]};
+                if (amount[4]) shifted = {16'b0,shifted[27:17],|shifted[16:0]};
             end
-            shifted[0] = shifted[0] | jam;
             shift_right_jam = shifted;
+        end
+    endfunction
+
+    // Binary leading-zero search. The 27-bit value is aligned to the MSB;
+    // a zero difference is handled separately as exact cancellation.
+    function [4:0] leading_zeros_27;
+        input [26:0] value;
+        reg [31:0] bits;
+        reg [4:0] count;
+        begin
+            bits = {value,5'b0};
+            count = 5'd0;
+            if (bits[31:16] == 0) begin
+                count[4] = 1'b1;
+                bits = bits << 16;
+            end
+            if (bits[31:24] == 0) begin
+                count[3] = 1'b1;
+                bits = bits << 8;
+            end
+            if (bits[31:28] == 0) begin
+                count[2] = 1'b1;
+                bits = bits << 4;
+            end
+            if (bits[31:30] == 0) begin
+                count[1] = 1'b1;
+                bits = bits << 2;
+            end
+            if (!bits[31]) count[0] = 1'b1;
+            leading_zeros_27 = (value == 0) ? 5'd0 : count;
         end
     endfunction
 
@@ -61,8 +90,8 @@ module ai_fp32_add (
 
         sig_a = {|exp_a_field, frac_a};
         sig_b = {|exp_b_field, frac_b};
-        exp_a = (exp_a_field == 8'd0) ? -126 : (exp_a_field - 127);
-        exp_b = (exp_b_field == 8'd0) ? -126 : (exp_b_field - 127);
+        exp_a = (exp_a_field == 8'd0) ? 10'sd1 : $signed({2'b0,exp_a_field});
+        exp_b = (exp_b_field == 8'd0) ? 10'sd1 : $signed({2'b0,exp_b_field});
 
         result_bits = 32'b0;
         result_sign = 1'b0;
@@ -128,26 +157,18 @@ module ai_fp32_add (
                     exp_norm = large_exp;
                 end
             end else begin
-                norm_shift = diff_ext[26] ? 0  : diff_ext[25] ? 1  : diff_ext[24] ? 2  :
-                             diff_ext[23] ? 3  : diff_ext[22] ? 4  : diff_ext[21] ? 5  :
-                             diff_ext[20] ? 6  : diff_ext[19] ? 7  : diff_ext[18] ? 8  :
-                             diff_ext[17] ? 9  : diff_ext[16] ? 10 : diff_ext[15] ? 11 :
-                             diff_ext[14] ? 12 : diff_ext[13] ? 13 : diff_ext[12] ? 14 :
-                             diff_ext[11] ? 15 : diff_ext[10] ? 16 : diff_ext[9]  ? 17 :
-                             diff_ext[8]  ? 18 : diff_ext[7]  ? 19 : diff_ext[6]  ? 20 :
-                             diff_ext[5]  ? 21 : diff_ext[4]  ? 22 : diff_ext[3]  ? 23 :
-                             diff_ext[2]  ? 24 : diff_ext[1]  ? 25 : diff_ext[0]  ? 26 : 0;
+                norm_shift = leading_zeros_27(diff_ext[26:0]);
                 work_norm_ext = diff_ext << norm_shift;
-                exp_norm = large_exp - norm_shift;
+                exp_norm = large_exp - $signed({5'b0,norm_shift});
             end
 
             if ((sign_a != sign_b) && (diff_ext == 28'd0)) begin
                 result_bits = 32'b0; // exact nonzero cancellation is +0
             end else begin
                 // Shift into the subnormal exponent range before rounding.
-                if (exp_norm < -126) begin
-                    work_ext = shift_right_jam(work_norm_ext, -126 - exp_norm);
-                    exp_work = -126;
+                if (exp_norm < 10'sd1) begin
+                    work_ext = shift_right_jam(work_norm_ext, 10'sd1 - exp_norm);
+                    exp_work = 10'sd1;
                 end else begin
                     work_ext = work_norm_ext;
                     exp_work = exp_norm;
@@ -158,24 +179,24 @@ module ai_fp32_add (
                 rounded_sig = {1'b0, work_ext[26:3]} + {24'b0, round_inc};
                 exp_ovf = exp_work + 1;
 
-                if (rounded_sig[23] && (exp_work == -126)) begin
+                if (rounded_sig[23] && (exp_work == 10'sd1)) begin
                     // This covers a subnormal rounding up to the least normal.
                     result_exp = 8'd1;
                     result_frac = rounded_sig[22:0];
                     result_bits = {result_sign, result_exp, result_frac};
                 end else if (rounded_sig[24]) begin
-                    if (exp_ovf > 127)
+                    if (exp_ovf > 10'sd254)
                         result_bits = {result_sign, 8'hff, 23'b0};
                     else begin
-                        result_exp = exp_ovf + 127;
+                        result_exp = exp_ovf[7:0];
                         result_bits = {result_sign, result_exp, 23'b0};
                     end
-                end else if (exp_work > 127) begin
+                end else if (exp_work > 10'sd254) begin
                     result_bits = {result_sign, 8'hff, 23'b0};
-                end else if ((exp_work == -126) && !rounded_sig[23]) begin
+                end else if ((exp_work == 10'sd1) && !rounded_sig[23]) begin
                     result_bits = {result_sign, 8'b0, rounded_sig[22:0]};
                 end else begin
-                    result_exp = exp_work + 127;
+                    result_exp = exp_work[7:0];
                     result_bits = {result_sign, result_exp, rounded_sig[22:0]};
                 end
             end
