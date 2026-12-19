@@ -126,7 +126,8 @@ builder accepts `NMAFORGE_BOARD_BUILD` for a fresh output directory.
 The explicit 75 MHz backup clock requires matching implementation and software
 artifacts, and deployment must specify `-Frequency 75` (Linux `--freq 75`).
 `NMAFORGE_INCREMENTAL_CHECKPOINT` optionally supplies a routed reference DCP
-to the new implementation run. Timing acceptance uses the new routed results.
+to the new implementation run. Set `NMAFORGE_INCREMENTAL_DIRECTIVE=TimingClosure`
+for a timing-focused incremental run. Timing acceptance uses the new routed results.
 
 Use the RC deployment entry under `deployment/` (or `deploy/` inside the
 portable package). It verifies the manifest and hashes before any board

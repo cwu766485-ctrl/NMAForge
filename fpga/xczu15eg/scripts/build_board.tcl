@@ -202,6 +202,14 @@ if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
     if {![file isfile $incremental_dcp]} {error "Missing incremental checkpoint"}
     add_files -fileset utils_1 -norecurse $incremental_dcp
     set_property INCREMENTAL_CHECKPOINT $incremental_dcp [get_runs impl_1]
+    if {[info exists ::env(NMAFORGE_INCREMENTAL_DIRECTIVE)]} {
+        set incremental_directive $::env(NMAFORGE_INCREMENTAL_DIRECTIVE)
+        if {$incremental_directive ni {RuntimeOptimized TimingClosure}} {
+            error "Invalid incremental implementation directive"
+        }
+        set_property INCREMENTAL_CHECKPOINT.MORE_OPTIONS \
+            [list -incremental_directive $incremental_directive] [get_runs impl_1]
+    }
     puts "Using incremental implementation reference: $incremental_dcp"
 }
 launch_runs impl_1 -to_step write_bitstream -jobs $jobs
