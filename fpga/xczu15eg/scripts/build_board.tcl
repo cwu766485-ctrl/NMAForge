@@ -207,8 +207,9 @@ if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
         if {$incremental_directive ni {RuntimeOptimized TimingClosure}} {
             error "Invalid incremental implementation directive"
         }
-        set_property INCREMENTAL_CHECKPOINT.MORE_OPTIONS \
-            [list -incremental_directive $incremental_directive] [get_runs impl_1]
+        set_property -name INCREMENTAL_CHECKPOINT.MORE_OPTIONS \
+            -value [list -incremental_directive $incremental_directive] \
+            -objects [get_runs impl_1]
     }
     puts "Using incremental implementation reference: $incremental_dcp"
 }
