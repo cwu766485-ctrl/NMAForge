@@ -22,8 +22,11 @@ accelerator synthesis PASS: 157725 LUT, 65276 FF, 377 DSP, 131 BRAM
 (baseline 174833 LUT, 69377 FF, 121 DSP, 131 BRAM).
 Shared Matrix overlap epilogue candidate: 110155 to 52106 LUT in isolated
 Core synthesis; 18/18 cycle parity, full models 4/4 bit-exact. Integrated
-for the next distinct 100 MHz board build. Earlier DSP-only board continues
-physical implementation. Release BLOCKED; physical board BOARD REQUIRED.
+for the next distinct 100 MHz board build. DSP-only board placement completed; 45-minute
+physical-optimization cutoff at 20:12 with estimated WNS -2.124 ns.
+Route NOT RUN and placed checkpoint retained. A finite native Windows queue
+starts the DSP+shared-epilogue board and checks actual routed timing.
+Release BLOCKED; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
 ## Active branch — 2026-12-18
