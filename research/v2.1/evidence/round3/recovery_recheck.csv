@@ -1,0 +1,4 @@
+gate,case_id,verdict,case,status,old_generation,generation
+phase21_gemm,7,PASS,7,NMA_ERR_TIMEOUT,1,2
+phase21_gemm,6,PASS,6,NMA_ERR_TIMEOUT,1,2
+phase21_gemm,8,PASS,8,NMA_ERR_HW_ERROR,1,2

@@ -48,6 +48,18 @@ typedef enum {
     NMA_RT_M0 = 0, NMA_RT_M1, NMA_RT_M2, NMA_RT_M3, NMA_RT_M4
 } nma_rt_mode_t;
 
+/* Opt-in V2.1 GEMM policies. Zero preserves the V1.11 Runtime path. */
+typedef enum {
+    NMA_GEMM_LEGACY = 0,
+    NMA_GEMM_EXACT,
+    NMA_GEMM_K64,
+    NMA_GEMM_ROLL,
+    NMA_GEMM_ROLL_K64,
+    NMA_GEMM_K256,
+    NMA_GEMM_AUTO
+} nma_gemm_policy_t;
+
+
 #define NMA_SPAD_MAX_OBJECTS 64u
 typedef struct {
     uint32_t start, bytes, logical_bytes, previous_cursor;
@@ -79,6 +91,7 @@ typedef struct {
     uint64_t descriptors, completions;
     uint32_t ddr_highwater;
     uint64_t mmio_bytes_out; /* Payload bytes retrieved by AXI-Lite. */
+    uint32_t gemm_mode_calls[5]; /* Successfully completed optimized GEMMs by selected mode. */
 } nma_rt_stats_t;
 
 #define NMA_RT_MAX_GRAPH_NODES 64u
@@ -105,6 +118,7 @@ typedef struct {
     void             (*trace_map)(void *ctx, const char *role, uint32_t addr, uint32_t bytes);
     uint8_t           check_alloc_bounds; /* Verify MMIO staging is inside the active arena. */
     nma_rt_stats_t    stats;
+    nma_gemm_policy_t gemm_policy;
 } nma_rt_ctx_t;
 
 /* Runtime lifecycle & stats */
@@ -112,6 +126,7 @@ nma_status_t nma_rt_init(nma_rt_ctx_t *rt, nma_dev_t *dev, nma_exec_policy_t pol
 nma_status_t nma_rt_configure(nma_rt_ctx_t *rt, nma_rt_mode_t mode,
                               uint32_t threshold, uint32_t batch_size,
                               uint64_t ddr_base, uint32_t ddr_size);
+nma_status_t nma_rt_set_gemm_policy(nma_rt_ctx_t *rt, nma_gemm_policy_t policy);
 nma_status_t nma_rt_ddr_alloc(nma_rt_ctx_t *rt, uint32_t bytes, uint64_t *addr);
 nma_status_t nma_rt_ddr_write(nma_rt_ctx_t *rt, uint64_t addr, const void *src, uint32_t bytes);
 nma_status_t nma_rt_ddr_read(nma_rt_ctx_t *rt, uint64_t addr, void *dst, uint32_t bytes);
@@ -122,6 +137,8 @@ void         nma_rt_reset_stats(nma_rt_ctx_t *rt);
 nma_status_t nma_spad_alloc_init(nma_spad_alloc_t *alloc, nma_dev_t *dev);
 nma_status_t nma_spad_alloc_bytes(nma_spad_alloc_t *alloc, uint32_t bytes,
                                   uint32_t align, uint32_t *out_addr);
+nma_status_t nma_spad_alloc_preflight(const nma_spad_alloc_t *alloc,
+                                     const uint32_t *sizes, uint32_t count, uint32_t align);
 uint32_t     nma_spad_alloc_mark(const nma_spad_alloc_t *alloc);
 void         nma_spad_alloc_release(nma_spad_alloc_t *alloc, uint32_t mark);
 int          nma_spad_alloc_contains(const nma_spad_alloc_t *alloc, uint32_t addr, uint32_t bytes);

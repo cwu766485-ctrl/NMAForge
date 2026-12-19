@@ -49,6 +49,19 @@ nma_status_t nma_rt_configure(nma_rt_ctx_t *rt, nma_rt_mode_t mode,
     return NMA_OK;
 }
 
+nma_status_t nma_rt_set_gemm_policy(nma_rt_ctx_t *rt, nma_gemm_policy_t policy)
+{
+    if (!rt || !rt->dev || (unsigned)policy > NMA_GEMM_AUTO)
+        return NMA_ERR_INVAL;
+    if (rt->spad.count || rt->spad.fault || rt->dev->recovery_required ||
+        rt->spad.generation != rt->dev->generation)
+        return NMA_ERR_STATE;
+    for (size_t i = 0; i < sizeof(rt->dev->pending_ids); ++i)
+        if (rt->dev->pending_ids[i]) return NMA_ERR_BUSY;
+    rt->gemm_policy = policy;
+    return NMA_OK;
+}
+
 static uint64_t rt_now(const nma_rt_ctx_t *rt)
 {
     return rt->dev->hal->get_time ? rt->dev->hal->get_time(rt->dev->hal->ctx) : 0u;
@@ -143,7 +156,10 @@ nma_status_t nma_rt_submit_wait(nma_rt_ctx_t *rt, const nma_desc_t *descs, uint3
     for (i = 0; i < sizeof(rt->dev->pending_ids); ++i)
         if (rt->dev->pending_ids[i]) return NMA_ERR_BUSY;
     st = nma_submit_batch(rt->dev, descs, count, ids);
-    if (st != NMA_OK) return st;
+    if (st != NMA_OK) {
+        if (rt->dev->recovery_required) rt->spad.fault = 1;
+        return st;
+    }
     rt->stats.descriptors += count;
     st = nma_wait_all(rt->dev, count, cpls, rt->timeout_ticks);
     rt->stats.completions += rt->dev->last_wait_count;

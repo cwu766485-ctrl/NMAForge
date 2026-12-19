@@ -1,0 +1,38 @@
+make: Entering directory '/home/ray/nmaforge-v2.0/worktree-v2.1/sw'
+mkdir -p ../../runs/v21_round34_TygPNvv2/host_build
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx tests/test_driver_mock.c driver/nma_driver.c golden/nma_golden.c hal/mock/nma_hal_mock.c -o ../../runs/v21_round34_TygPNvv2/host_build/test_driver_mock
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx examples/example_basic_gemm.c driver/nma_driver.c golden/nma_golden.c hal/mock/nma_hal_mock.c -o ../../runs/v21_round34_TygPNvv2/host_build/example_basic_gemm
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx -DNMA_XILINX_HOST_STUB -c hal/xilinx/nma_hal_xilinx.c -o ../../runs/v21_round34_TygPNvv2/host_build/nma_hal_xilinx.o
+./../../runs/v21_round34_TygPNvv2/host_build/test_driver_mock
+PASS: test_driver_mock (all 6 suites)
+./../../runs/v21_round34_TygPNvv2/host_build/example_basic_gemm
+PASS: example_basic_gemm task_id=1 result=70
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx tests/test_runtime_operators.c driver/nma_driver.c golden/nma_golden.c hal/mock/nma_hal_mock.c runtime/nma_layout.c runtime/nma_spad_alloc.c runtime/nma_runtime.c operators/nma_ops_matrix.c operators/nma_ops_fp.c operators/nma_ops_cnn.c operators/nma_ops_sfu.c operators/nma_ops_kv.c operators/nma_ops_transformer.c models/nma_model_tiny_gpt2.c models/nma_model_tiny_vit.c benchmark/nma_cpu_baseline.c benchmark/nma_benchmark.c -o ../../runs/v21_round34_TygPNvv2/host_build/test_runtime_operators
+./../../runs/v21_round34_TygPNvv2/host_build/test_runtime_operators
+PASS: test_runtime_operators (allocator + tiled GEMM + FP + P2 + fallback)
+PASS: runtime M0 mock, GEMM, tail, ownership and corrupted canary
+PASS: runtime M1 mock, GEMM, tail, ownership and corrupted canary
+PASS: runtime M2 mock, GEMM, tail, ownership and corrupted canary
+PASS: runtime M3 mock, GEMM, tail, ownership and corrupted canary
+PASS: runtime M4 mock, GEMM, tail, ownership and corrupted canary
+PASS: V2.1 policies, preflight object count, adaptive M3/M4/M2 and rollback
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx tests/test_models_bench.c driver/nma_driver.c golden/nma_golden.c hal/mock/nma_hal_mock.c runtime/nma_layout.c runtime/nma_spad_alloc.c runtime/nma_runtime.c operators/nma_ops_matrix.c operators/nma_ops_fp.c operators/nma_ops_cnn.c operators/nma_ops_sfu.c operators/nma_ops_kv.c operators/nma_ops_transformer.c models/nma_model_tiny_gpt2.c models/nma_model_tiny_vit.c benchmark/nma_cpu_baseline.c benchmark/nma_benchmark.c -o ../../runs/v21_round34_TygPNvv2/host_build/test_models_bench
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Iinclude -Ihal/mock -Ihal/dpi -Ihal/xilinx -DNMA_XILINX_HOST_STUB -c baremetal/nma_v111_fpga_app.c -o ../../runs/v21_round34_TygPNvv2/host_build/nma_v111_fpga_app.o
+./../../runs/v21_round34_TygPNvv2/host_build/test_models_bench
+[PASS] test_cpu_baseline_equivalence (19x21x17 GEMM + 19x17 GEMV)
+[PASS] TinyGPT2 (L=4 H=64 FFN=256 S=16 V=256) max_err=0 hw_ops=95.2% hw_macs=100.0%
+[PASS] TinyViT (16x16 P=4 L=4 H=64 C=16) max_err=0 hw_ops=95.0% hw_macs=100.0%
+
+=== NMAForge Phase 7 Benchmark Summary ===
+Workload               | MAC/cyc |   GOPS |  Util% | DMA_MB/s |  Ovlp% |  Cnfl% | Lat_us |   K_Spd | E2E_Spd | Tok/Img |   Err
+GEMM_32x32x32          |   56.89 |  22.76 |  22.2% |      0.0 |   0.0% |   0.0% |    0.0 |   0.00x |   0.00x |     0.0 |     0
+DMA_4096B              |    0.00 |   0.00 |   0.0% |      0.0 |   0.0% |   0.0% |    0.0 |   0.00x |   0.00x |     0.0 |     0
+TinyGPT2_L1_H16_S4     |   38.00 |  15.20 |  14.8% |      0.0 |   0.0% |   0.0% |    0.0 |   0.00x |   0.00x |     0.0 |     0
+TinyViT_8x8_L1_H16     |   36.24 |  14.49 |  14.2% |      0.0 |   0.0% |   0.0% |    0.0 |   0.00x |   0.00x |     0.0 |     0
+NMA_BENCH_CSV_HEADER,name,mac_ops,dma_bytes,npu_kernel_cycles,npu_total_ticks,cpu_total_ticks,mac_per_cycle,gops,array_util_pct,dma_bw_mb_s,overlap_pct,bank_conflict_pct,cmd_latency_us,kernel_speedup,e2e_speedup,tokens_per_sec,images_per_sec,hw_op_ratio_pct,hw_mac_ratio_pct,max_abs_err
+NMA_BENCH_CSV,GEMM_32x32x32,32768,0,576,0,0,56.8889,22.7556,22.22,0.00,0.00,0.00,0.00,0.0000,0.0000,0.00,0.00,100.00,100.00,0
+NMA_BENCH_CSV,DMA_4096B,0,8192,0,0,0,0.0000,0.0000,0.00,0.00,0.00,0.00,0.00,0.0000,0.0000,0.00,0.00,100.00,0.00,0
+NMA_BENCH_CSV,TinyGPT2_L1_H16_S4,9728,0,256,0,0,38.0000,15.2000,14.84,0.00,0.00,0.00,0.00,0.0000,0.0000,0.00,0.00,91.38,100.00,0
+NMA_BENCH_CSV,TinyViT_8x8_L1_H16,9856,0,272,0,0,36.2353,14.4941,14.15,0.00,0.00,0.00,0.00,0.0000,0.0000,0.00,0.00,89.83,100.00,0
+[ALL_PASS] test_models_bench
+make: Leaving directory '/home/ray/nmaforge-v2.0/worktree-v2.1/sw'

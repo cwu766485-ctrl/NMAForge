@@ -19,6 +19,8 @@ extern int sw_val_run_phase8(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 
 extern int sw_val_run_phase10_scan(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_phase10(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
+extern int sw_val_run_phase21_budget(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
+extern int sw_val_run_phase21_gemm(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 extern int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id);
 
 static int run_smoke(nma_dev_t *dev)
@@ -138,6 +140,10 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
         status = sw_val_run_phase8(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase10_scan") == 0) {
         status = sw_val_run_phase10_scan(&dev, seed, case_id);
+    } else if (strcmp(test_name, "phase21_budget") == 0) {
+        status = sw_val_run_phase21_budget(&dev, seed, case_id);
+    } else if (strcmp(test_name, "phase21_gemm") == 0) {
+        status = sw_val_run_phase21_gemm(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase10") == 0) {
         status = sw_val_run_phase10(&dev, seed, case_id);
     } else if (strcmp(test_name, "phase9") == 0) {

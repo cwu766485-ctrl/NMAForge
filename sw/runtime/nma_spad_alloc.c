@@ -29,6 +29,35 @@ nma_status_t nma_spad_alloc_init(nma_spad_alloc_t *alloc, nma_dev_t *dev)
     return NMA_OK;
 }
 
+/* Shared address calculation for allocation and side-effect-free admission. */
+static uint64_t allocation_end(uint64_t cursor, uint32_t bytes, uint32_t align,
+                               uint32_t guard, uint64_t *aligned)
+{
+    *aligned = (cursor + guard + align - 1u) & ~((uint64_t)align - 1u);
+    return *aligned + (((uint64_t)bytes + 3u) & ~UINT64_C(3)) + guard;
+}
+
+nma_status_t nma_spad_alloc_preflight(const nma_spad_alloc_t *a,
+                                     const uint32_t *sizes, uint32_t count, uint32_t align)
+{
+    uint64_t cursor, aligned;
+    uint32_t guard, eff_align = align < 4u ? 4u : align;
+    if (!a || !a->dev || !sizes || !count || (eff_align & (eff_align - 1u)))
+        return NMA_ERR_INVAL;
+    if (a->fault || a->generation != a->dev->generation || a->dev->recovery_required)
+        return NMA_ERR_STATE;
+    if (a->count > NMA_SPAD_MAX_OBJECTS || count > NMA_SPAD_MAX_OBJECTS - a->count)
+        return NMA_ERR_RANGE;
+    cursor = a->cursor;
+    guard = a->guards ? 4u : 0u;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!sizes[i]) return NMA_ERR_INVAL;
+        cursor = allocation_end(cursor, sizes[i], eff_align, guard, &aligned);
+        if (cursor > a->limit) return NMA_ERR_RANGE;
+    }
+    return NMA_OK;
+}
+
 nma_status_t nma_spad_alloc_bytes(nma_spad_alloc_t *a, uint32_t bytes,
                                   uint32_t align, uint32_t *out_addr)
 {
@@ -41,8 +70,7 @@ nma_status_t nma_spad_alloc_bytes(nma_spad_alloc_t *a, uint32_t bytes,
         return NMA_ERR_STATE;
     if (a->count == NMA_SPAD_MAX_OBJECTS) return NMA_ERR_RANGE;
     padded = ((uint64_t)bytes + 3u) & ~UINT64_C(3);
-    aligned = ((uint64_t)a->cursor + guard + eff_align - 1u) & ~((uint64_t)eff_align - 1u);
-    end = aligned + padded + guard;
+    end = allocation_end(a->cursor, bytes, eff_align, guard, &aligned);
     if (end > a->limit) return NMA_ERR_RANGE;
     if (guard) {
         uint64_t t = now(a);

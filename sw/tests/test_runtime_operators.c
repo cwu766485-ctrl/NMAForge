@@ -164,8 +164,74 @@ static int test_runtime_modes(void)
     return 0;
 }
 
+static int test_v21_policy(void)
+{
+    nma_mock_ctx_t ctx;
+    nma_hal_t hal;
+    nma_dev_t dev;
+    nma_rt_ctx_t rt;
+    nma_config_t cfg;
+    int8_t a[16 * 64], b[64 * 64], q[16 * 64], qref[16 * 64];
+    int32_t c[16 * 64], ref[16 * 64];
+    const uint32_t sizes[] = {3, 5};
+    uint32_t addr, mark, original_highwater;
+    nma_hal_mock_init(&ctx, &hal, NMA_SPAD_BYTES_128K, 0);
+    nma_config_default(&cfg);
+    cfg.cmdq_size = 65; cfg.cplq_size = 65; cfg.event_on_complete = 1;
+    RT_CHECK(nma_init(&dev, &hal, &cfg) == NMA_OK);
+    RT_CHECK(nma_rt_init(&rt, &dev, NMA_POLICY_HW_ONLY) == NMA_OK);
+    RT_CHECK(rt.gemm_policy == NMA_GEMM_LEGACY);
+    RT_CHECK(nma_rt_configure(&rt, NMA_RT_M3, 256, 64, 0x10000u, 0x60000u) == NMA_OK);
+    RT_CHECK(nma_rt_set_gemm_policy(&rt, (nma_gemm_policy_t)99) == NMA_ERR_INVAL);
+    rt.spad.guards = 1;
+    mark = rt.spad.cursor;
+    original_highwater = rt.spad.highwater;
+    RT_CHECK(nma_spad_alloc_preflight(&rt.spad, sizes, 2, 16) == NMA_OK);
+    RT_CHECK(rt.spad.cursor == mark && rt.spad.count == 0 && rt.spad.highwater == original_highwater);
+    for (uint32_t i = 0; i < NMA_SPAD_MAX_OBJECTS - 1u; ++i)
+        RT_CHECK(nma_spad_alloc_bytes(&rt.spad, 4, 4, &addr) == NMA_OK);
+    RT_CHECK(nma_spad_alloc_preflight(&rt.spad, sizes, 2, 16) == NMA_ERR_RANGE);
+    RT_CHECK(nma_rt_set_gemm_policy(&rt, NMA_GEMM_AUTO) == NMA_ERR_STATE);
+    nma_spad_alloc_release(&rt.spad, mark);
+    RT_CHECK(!rt.spad.count && !rt.spad.fault);
+
+    for (uint32_t i = 0; i < sizeof(a); ++i) a[i] = (int8_t)((int32_t)(i % 19u) - 9);
+    for (uint32_t i = 0; i < sizeof(b); ++i) b[i] = (int8_t)((int32_t)(i % 23u) - 11);
+    nma_golden_gemm_i8(a, b, NULL, ref, 16, 64, 64, 0, 0, 0, NULL);
+    nma_golden_requant_i8(ref, qref, 1024, 3, 1);
+    for (unsigned i = NMA_GEMM_LEGACY; i <= NMA_GEMM_AUTO; ++i) {
+        RT_CHECK(nma_rt_set_gemm_policy(&rt, (nma_gemm_policy_t)i) == NMA_OK);
+        RT_CHECK(nma_op_int8_gemm(&rt, a, b, NULL, c, 16, 64, 64, 0, 0, 0) == NMA_OK);
+        RT_CHECK(memcmp(c, ref, sizeof(c)) == 0);
+        RT_CHECK(nma_op_int8_gemm_post(&rt, a, b, q, 16, 64, 64, 3, 0) == NMA_OK);
+        RT_CHECK(memcmp(q, qref, sizeof(q)) == 0);
+        RT_CHECK(rt.spad.cursor == mark && !rt.spad.count && !rt.spad.fault);
+    }
+
+    /* Explicit policies return RANGE when the configured mode cannot fit.
+     * AUTO can use a smaller resident set, without changing the caller mode. */
+    rt.spad.limit = mark + 5500;
+    RT_CHECK(nma_rt_set_gemm_policy(&rt, NMA_GEMM_ROLL_K64) == NMA_OK);
+    RT_CHECK(nma_op_int8_gemm(&rt, a, b, NULL, c, 16, 64, 64, 0, 0, 0) == NMA_ERR_RANGE);
+    RT_CHECK(!rt.spad.count && rt.spad.cursor == mark);
+    RT_CHECK(nma_rt_set_gemm_policy(&rt, NMA_GEMM_AUTO) == NMA_OK);
+    RT_CHECK(nma_op_int8_gemm(&rt, a, b, NULL, c, 16, 64, 64, 0, 0, 0) == NMA_OK);
+    RT_CHECK(memcmp(c, ref, sizeof(c)) == 0 && rt.stats.gemm_mode_calls[NMA_RT_M4] == 1);
+    rt.spad.limit = mark + 3600;
+    RT_CHECK(nma_op_int8_gemm_post(&rt, a, b, q, 16, 64, 64, 3, 0) == NMA_OK);
+    RT_CHECK(memcmp(q, qref, sizeof(q)) == 0 && rt.stats.gemm_mode_calls[NMA_RT_M2] == 1);
+    RT_CHECK(rt.mode == NMA_RT_M3 && !rt.spad.count && !rt.spad.fault && !rt.ddr_cursor);
+    rt.spad.limit = mark + 2048;
+    RT_CHECK(nma_op_int8_gemm(&rt, a, b, NULL, c, 16, 64, 64, 0, 0, 0) == NMA_ERR_RANGE);
+    RT_CHECK(!rt.spad.count && rt.spad.cursor == mark && !rt.spad.fault);
+    RT_CHECK(rt.stats.descriptors == rt.stats.completions && !rt.stats.cpu_fallback_ops);
+    printf("PASS: V2.1 policies, preflight object count, adaptive M3/M4/M2 and rollback\n");
+    return 0;
+}
+
 int main(void)
 {
     if (test_p0_operators_and_fallback()) return 1;
-    return test_runtime_modes();
+    if (test_runtime_modes()) return 1;
+    return test_v21_policy();
 }

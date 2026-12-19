@@ -56,3 +56,72 @@ python3 "$WT/research/v2.1/tools/host_focus.py" \
 
 实际命令源码与 VCS 编译候选哈希一致。24 项模型试验中 18 PASS、
 6 个预期 RANGE，36 项独立 GEMM 检查通过，Memcheck 0 errors / 0 leaks。
+
+## Round 2–4 验证入口
+
+Round 2 使用已审计的四组 focus 可执行文件和新的运行目录。保留原有
+RTL、C 变体、checker 和仿真配置，仅变化 case/seed/guard。
+
+```bash
+LAB=/home/ray/nmaforge-v2.0
+WT="$LAB/worktree-v2.1"
+HIST="$(cat "$LAB/current_round2_run")"
+FOCUS="$(cat "$LAB/current_v21_run")"
+R2="$(mktemp -d "$LAB/runs/v21_round2_XXXXXXXX")"
+python3 -u "$WT/research/v2.1/tools/run_round2.py" "$HIST" "$FOCUS" "$R2/replay" --jobs 4
+python3 "$WT/research/v2.1/tools/audit_multiseed.py" "$R2/replay" "$R2/summary"
+```
+
+Round 3–4 的正常源码入口为 V2.1 工作树中的 SW Runtime 和既有
+DPI/UVM runner。在同一套 asic_product 参数下编译一次，独立执行边界、
+异常、预算、直接源码四格重放和 K256/Auto/Legacy 对照。
+全部实验输出位于仓外。
+
+```bash
+R34="$(mktemp -d "$LAB/runs/v21_round34_XXXXXXXX")"
+cd "$WT"
+python3 -u dv/system/sw_validation/scripts/run_sw_regress.py \
+  --profile asic_product --long-task --jobs 2 --out "$R34/direct" --cases \
+  phase21_gemm:{0,1,2,3,4,5,6,7,8}:20261218 \
+  phase8:{0,1,2,8,9}:20261218 gate7:{0,1,3}:20261218
+python3 -u research/v2.1/tools/run_integrated.py "$WT" "$R34/direct" "$R34/full" --jobs 4 \
+  --groups budget exact k64 roll roll_k64 k256 auto legacy
+python3 -u dv/system/sw_validation/scripts/run_sw_regress.py \
+  --profile asic_product --long-task --jobs 2 --out "$R34/recovery" --cases \
+  phase21_gemm:{6,7,8}:20261218
+python3 research/v2.1/tools/audit_integrated.py "$R34/full" "$R34/direct" \
+  "$WT/research/v2.1/evidence/combo_cases.csv" "$R34/summary" --recovery "$R34/recovery"
+```
+
+实际直接源码编译清单与复核哈希分别保存在 Round 3–4 批次的
+`source.sha256` 和 `recovery_source.sha256`。首次编译与恢复补验间
+只改进了 phase21 恢复测试的旧 generation 检查，SW 产品源码相同。
+普通 phase10 不带百位策略编码，保留 V1.11 legacy 行为；百位数字为
+`nma_gemm_policy_t` 值，其余为原有 case/guard/threshold 选择。
+
+Host 正常回归及内存检查：
+
+```bash
+build="$(realpath --relative-to="$WT/sw" "$R34/host_build")"
+make -C "$WT/sw" test BUILD_DIR="$build"
+valgrind --tool=memcheck --leak-check=full --show-leak-kinds=all \
+  --errors-for-leak-kinds=all --error-exitcode=86 "$R34/host_build/test_runtime_operators"
+```
+
+### V2.1 Runtime 使用方法
+
+完成 `nma_rt_init` 和 `nma_rt_configure` 后，可用
+`nma_rt_set_gemm_policy(&rt, NMA_GEMM_ROLL_K64)` 启用经过验证的联合策略。
+默认 `NMA_GEMM_LEGACY` 保持旧 K16、原 C 槽分配和旧容量预检行为。
+显式策略 `NMA_GEMM_EXACT`、`NMA_GEMM_K64`、`NMA_GEMM_ROLL`、
+`NMA_GEMM_ROLL_K64`、`NMA_GEMM_K256` 支持四格和长 K 对照。
+`NMA_GEMM_AUTO` 使用 K64 上界及整除折半、Rolling C、精确容量预检。
+优先保留已配置模式；M3 容量不足时尝试 M4，再尝试 M2；M4 容量不足时
+尝试 M2。仅在尚未发起任何新 allocation 或 descriptor 的容量拒绝上
+切换方案，调用者的 `rt.mode` 不变。所有尝试都失败时返回 RANGE。
+策略切换要求有效且无在途任务、无已分配对象的 Runtime。
+容量预算使用现有 `rt.spad.limit`，并由调用方在需要时保留末端 sentinel。
+
+发生硬件错误或 timeout 后，Runtime 区域进入 fault 隔离，不能再次分配/
+提交。通过 `nma_recover` 或 `nma_reset` 完成设备恢复，随后创建新的
+Runtime context。设备 generation 改变后旧 Runtime context 无效。
