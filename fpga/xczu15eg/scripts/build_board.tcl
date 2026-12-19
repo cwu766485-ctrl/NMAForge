@@ -208,7 +208,7 @@ if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
             error "Invalid incremental implementation directive"
         }
         set_property -name INCREMENTAL_CHECKPOINT.MORE_OPTIONS \
-            -value [list -incremental_directive $incremental_directive] \
+            -value [list -directive $incremental_directive] \
             -objects [get_runs impl_1]
     }
     puts "Using incremental implementation reference: $incremental_dcp"
