@@ -56,4 +56,11 @@ Current actual OOC and full-board routed timing both FAIL the setup gate. OOC WN
 
 ## DSP mapping optimization experiment
 
-Vivado 2026.1 4×4 MAC array OOC synthesis reproduced the existing implementation with 0 DSP48E2 and 2,386 CLB LUTs. Binding the existing `use_dsp` attribute to each signed 16-bit product wire uses all 16 DSP48E2 and 1,204 CLB LUTs (-49.5%), with 1,041 registers versus 1,281 baseline. Arithmetic, bit widths, clocks, reset behavior and latency are identical. VCS array regression for sizes 8/16, seeds 20261218/20261219 (4/4), and top smoke with 512 KiB, 20 random cases, seed 20261218 PASS. The full 16×16 mapping audit and a fresh 512 KiB, System ILA-on, 100 MHz board implementation with Performance_Explore and explicit 8-thread budget are in progress in separate output directories. Final routed timing is required before claiming 100 MHz closure or selecting higher frequencies.
+Vivado 2026.1 4×4 MAC array OOC synthesis reproduced the existing implementation with 0 DSP48E2 and 2,386 CLB LUTs. Binding the existing `use_dsp` attribute to each signed 16-bit product wire uses all 16 DSP48E2 and 1,204 CLB LUTs (-49.5%), with 1,041 registers versus 1,281 baseline. Arithmetic, bit widths, clocks, reset behavior and latency are identical. VCS array regression for sizes 8/16, seeds 20261218/20261219 (4/4), and top smoke with 512 KiB, 20 random cases, seed 20261218 PASS. The full 16×16 isolated mapping audit also passed, using the same array parameters and 10 ns target in separate runs:
+
+| Array | Baseline DSP | Candidate DSP | Baseline CLB LUT | Candidate CLB LUT | Baseline FF | Candidate FF |
+|---|---:|---:|---:|---:|---:|---:|
+| 4×4 | 0 | 16 | 2386 | 1204 | 1281 | 1041 |
+| 16×16 | 0 | 256 | 31821 | 15982 | 18945 | 14850 |
+
+The 16×16 CLB LUT reduction is 49.8%, and FF reduction is 21.6%. These standalone OOC reports have unconstrained array input/output ports; they cannot establish full-system Fmax. The first 16×16 Vivado attempt failed with a tool exception while sharing the board-build work directory, and an isolated-directory retry successfully completed both variants. A fresh 512 KiB, System ILA-on, 100 MHz board implementation with Performance_Explore and explicit 8-thread budget is in progress in its own output directory. Final routed timing is required before claiming 100 MHz closure or selecting higher frequencies.

@@ -15,8 +15,9 @@ RTL focused replay 3/3 each for 512 KiB and 128 KiB, Host Mock fixed model
 fixture 12/12 PASS, offline test 15/15 on Linux and Windows. Actual internal
 ILA probe audit 21/21 PASS. DSP mapping root cause reproduced: 4x4 OOC baseline 0 DSP, 2386 LUT;
 signal attribute candidate 16 DSP, 1204 LUT. VCS focused array 4/4 and top
-smoke PASS. Fresh 16x16 OOC mapping audit and 100 MHz board implementation
-with 8-thread budget, Performance_Explore are running under a bounded monitor.
+smoke PASS. 16x16 isolated OOC baseline 0 DSP / 31821 LUT, candidate
+256 DSP / 15982 LUT PASS. 100 MHz board implementation with 8-thread
+budget and Performance_Explore is running under a bounded monitor.
 Release BLOCKED due to negative setup; physical board BOARD REQUIRED.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).
 
