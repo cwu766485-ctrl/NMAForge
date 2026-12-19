@@ -1,0 +1,17 @@
+{
+  "profile": "zu15eg_bringup_128k_no_ila",
+  "description": "ZU15EG 128 KiB single-clock timing comparison with ILA disabled",
+  "parameters": {
+    "ENABLE_CNM": 0,
+    "ENABLE_MATRIX_B_CACHE": 0,
+    "DMA_MAX_BURST_BEATS": 32,
+    "SPAD_WORDS_PER_BANK": 8192
+  },
+  "fpga": {
+    "part": "xczu15eg-ffvb1156-2-i",
+    "pl_freq_mhz": 100,
+    "enable_ila": 0,
+    "mmio_base": 2684354560,
+    "hw_version": 268435466
+  }
+}

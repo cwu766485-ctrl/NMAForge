@@ -123,6 +123,10 @@ options. Build, software and JTAG scripts source the same profile. Select
 `NMAFORGE_PL_FREQ_MHZ=150` or `200` explicitly for an experiment, and
 `NMAFORGE_ENABLE_ILA=0` for a separate debug-resource ablation. The board
 builder accepts `NMAFORGE_BOARD_BUILD` for a fresh output directory.
+The explicit `zu15eg_bringup_128k_no_ila` profile supports the independent
+100 MHz comparison, with identical accelerator parameters and ILA disabled.
+Its matched deployment package requires no debug probes file; ILA-enabled
+profiles retain the LTX gate.
 The explicit 75 MHz backup clock requires matching implementation and software
 artifacts, and deployment must specify `-Frequency 75` (Linux `--freq 75`).
 `NMAFORGE_INCREMENTAL_CHECKPOINT` optionally supplies a routed reference DCP

@@ -19,7 +19,10 @@ STAGES = ['01_ps_hello', '02_ddr_test', '03_nma_probe', '04_nma_compute',
 HARDWARE = ['hw/cimforge_board.bit', 'hw/cimforge_board.xsa', 'hw/cimforge_board.ltx',
             'hw/psu_init.tcl', 'sw/cimforge_fsbl.elf']
 MODELS = ['models/models.json', 'models/model_fixture.h'] + [f'models/{m}_{x}.bin' for m in ('gpt','vit') for x in ('input','weights','layers','logits')]
-PROFILES = {'zu15eg_bringup': (524288,0,0,32), 'zu15eg_bringup_128k': (131072,0,0,32), 'fpga_optimized': (131072,1,1,16)}
+PROFILES = {'zu15eg_bringup': (524288,0,0,32), 'zu15eg_bringup_128k': (131072,0,0,32), 'zu15eg_bringup_128k_no_ila': (131072,0,0,32), 'fpga_optimized': (131072,1,1,16)}
+
+def hardware_artifacts(ila):
+    return [name for name in HARDWARE if ila or name != 'hw/cimforge_board.ltx']
 
 class DeploymentError(RuntimeError):
     pass
@@ -49,6 +52,8 @@ def verify_profile(m, profile, spad, freq):
     actual = tuple(m.get(k) for k in ('spad_bytes','cnm','matrix_b_cache','dma_burst'))
     if actual != expected or (spad is not None and spad != actual[0]):
         raise DeploymentError('SPAD or functional parameter mismatch')
+    if m.get('ila') != int(profile != 'zu15eg_bringup_128k_no_ila'):
+        raise DeploymentError('ILA profile mismatch')
     if m.get('pl_freq_mhz') != freq or freq not in (75,100,150,200,250):
         raise DeploymentError('frequency mismatch')
     if m.get('part') != 'xczu15eg-ffvb1156-2-i' or m.get('mmio_base') != 0xa0000000 or m.get('hw_version') != 0x1000000a:
@@ -82,7 +87,7 @@ def preflight(root, profile, spad, freq, manifest=None):
         raise DeploymentError('deployment package BLOCKED: matched board/ELF build not released')
     if m.get('git_dirty') is not False or m.get('timing',{}).get('setup_wns_ns',-1)<0 or m.get('timing',{}).get('hold_whs_ns',-1)<0 or m.get('drc')!='PASS':
         raise DeploymentError('release timing/DRC/source gate failed')
-    verify_files(root, m['files'], HARDWARE+[f'sw/{s}.elf' for s in STAGES])
+    verify_files(root, m['files'], hardware_artifacts(m['ila'])+[f'sw/{s}.elf' for s in STAGES])
     cfg=json.loads((root/'source/config/profiles'/f'{profile}.json').read_text())
     xsa=inspect(root/'hw/cimforge_board.xsa',cfg,freq,bool(m['ila']))
     if not xsa['bitstream_in_xsa'] or xsa['actual_pl_hz']!=m.get('actual_pl_hz') or xsa['bit_sha256']!=digest(root/'hw/cimforge_board.bit') or xsa['psu_init_sha256']!=digest(root/'hw/psu_init.tcl'):

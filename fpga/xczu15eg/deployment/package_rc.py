@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import zipfile
-from deploy import HARDWARE, MODELS, STAGES, digest, verify_profile
+from deploy import MODELS, STAGES, digest, verify_profile, hardware_artifacts
 from inspect_xsa import inspect
 from summarize_vivado import summarize
 
@@ -98,7 +98,8 @@ def main():
         release_hw=(m['full_board_implementation']=='PASS' and review.get('unconstrained_paths')=='PASS' and review.get('methodology')=='PASS' and review.get('xsa_sha256')==digest(board/'cimforge_board.xsa'))
         hw_prefix=out/'hw' if release_hw else out/'nondeployable'/'hw'
         hw_prefix.mkdir(parents=True)
-        for name in HARDWARE[:4]: shutil.copy2(board/Path(name).name,hw_prefix/Path(name).name)
+        for name in hardware_artifacts(m['ila']):
+            if name.startswith('hw/'): shutil.copy2(board/Path(name).name,hw_prefix/Path(name).name)
     else:
         release_hw=False
     if a.sw_dir and a.board_dir:
@@ -106,17 +107,18 @@ def main():
         if build.get('xsa_sha256')!=digest(a.board_dir/'cimforge_board.xsa') or build.get('git_commit')!=commit or build.get('status')!='PASS' or build.get('linker_map_review')!='PASS' or build.get('bsp_review')!='PASS': raise ValueError('A53 build review mismatch')
         sw_prefix=out/'sw' if release_hw else out/'nondeployable'/'sw'
         sw_prefix.mkdir(parents=True)
-        for name in [HARDWARE[4]]+[f'sw/{s}.elf' for s in STAGES]:
+        fsbl_name='sw/cimforge_fsbl.elf'
+        for name in [fsbl_name]+[f'sw/{s}.elf' for s in STAGES]:
             src=sw/Path(name).name
             if not aarch64_executable(src): raise ValueError(f'Not AArch64 executable: {src.name}')
-            expected=build['fsbl_sha256'] if name==HARDWARE[4] else build['applications'][src.stem]['sha256']
+            expected=build['fsbl_sha256'] if name==fsbl_name else build['applications'][src.stem]['sha256']
             if expected!=digest(src): raise ValueError(f'ELF build review hash mismatch: {src.name}')
             shutil.copy2(src,sw_prefix/src.name)
         for stage in STAGES:
             for suffix in ('.map','.ld','.nm.txt','.segments.txt'):
                 shutil.copy2(sw/(stage+suffix),sw_prefix/(stage+suffix))
         m['a53_build']='PASS';m['vitis_version']=build['vitis_version'];m['ddr_window']=build['ddr_window'];m['release_status']='PASS' if release_hw else 'BLOCKED';shutil.copy2(sw/'build_review.json',reports/'build_review.json')
-    m['missing_artifacts']=[x for x in HARDWARE+[f'sw/{s}.elf' for s in STAGES]+MODELS if not (out/x).is_file()]
+    m['missing_artifacts']=[x for x in hardware_artifacts(m['ila'])+[f'sw/{s}.elf' for s in STAGES]+MODELS if not (out/x).is_file()]
     if m['missing_artifacts']: m['release_status']='BLOCKED'
     (out/'README_RC1.md').write_text(f'# NMAForge V1.11 ZU15EG RC1\n\nRelease status **{m["release_status"]}**. See V1_11_BUILD_MANIFEST.json and SHA256SUMS.\n\nMissing required deployment artifacts: {m["missing_artifacts"]}.\n')
     m['files']={x.relative_to(out).as_posix():digest(x) for x in sorted(out.rglob('*')) if x.is_file()}

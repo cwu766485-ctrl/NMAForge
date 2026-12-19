@@ -1,6 +1,6 @@
 # Single profile source shared by implementation, BSP and JTAG scripts.
 set NMA_PROFILE [expr {[info exists ::env(NMAFORGE_PROFILE)] ? $::env(NMAFORGE_PROFILE) : "zu15eg_bringup"}]
-if {$NMA_PROFILE ni {zu15eg_bringup zu15eg_bringup_128k fpga_optimized}} {error "Unsupported FPGA profile $NMA_PROFILE"}
+if {$NMA_PROFILE ni {zu15eg_bringup zu15eg_bringup_128k zu15eg_bringup_128k_no_ila fpga_optimized}} {error "Unsupported FPGA profile $NMA_PROFILE"}
 set profile_file [file normalize [file join [file dirname [info script]] ../../.. config profiles ${NMA_PROFILE}.json]]
 set fd [open $profile_file r]; set profile_json [read $fd]; close $fd
 proc nma_profile_number {key} {
