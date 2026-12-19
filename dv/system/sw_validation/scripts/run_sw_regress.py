@@ -156,7 +156,8 @@ def run_one(simv: Path, out_dir: Path, gate: str, case_id: int, seed: int, cov: 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--profile", choices=["feature_full", "asic_product", "fpga_optimized"], default="feature_full")
+    profiles=json.loads((SW_ROOT.parent / "config" / "nma_build_config.json").read_text())["profiles"]
+    ap.add_argument("--profile", choices=sorted(profiles), default="feature_full")
     ap.add_argument("--long-task", action="store_true", help="Use existing 200000-cycle representative-task assertion bound")
     ap.add_argument("--phase8", action="store_true", help="100 directed and 900 seeded randomized Phase 8 cases")
     ap.add_argument("--cases", nargs="+", help="Explicit test:case:seed triples")

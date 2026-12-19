@@ -33,6 +33,15 @@ def parse_util(path):
     for key,label in [('luts',r'CLB LUTs\*?'),('registers','CLB Registers'),('bram_tiles','Block RAM Tile'),('dsp','DSPs')]:
         match=re.search(rf'\|\s*{label}\s*\|\s*([\d,]+(?:\.\d+)?)',text)
         if match:r[key]=float(match[1].replace(',','')) if '.' in match[1] else int(match[1].replace(',',''))
+    if not r:
+        # The board script emits hierarchical utilization, with the total
+        # appearing in the row whose Module column is (top).
+        for line in text.splitlines():
+            cells=[cell.strip() for cell in line.strip().strip('|').split('|')]
+            if len(cells)==11 and cells[1]=='(top)':
+                luts, _, _, _, regs, ramb36, ramb18, _, dsp=(int(v.replace(',','')) for v in cells[2:])
+                r=dict(luts=luts,registers=regs,bram_tiles=ramb36+ramb18/2,dsp=dsp)
+                break
     return r
 
 

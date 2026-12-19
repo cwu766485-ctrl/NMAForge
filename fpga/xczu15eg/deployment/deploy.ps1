@@ -3,11 +3,26 @@ param(
   [ValidateSet('M0','M3','M4')][string]$Runtime='M3',
   [string]$PackageDir=(Split-Path -Parent $PSScriptRoot), [string]$Profile='zu15eg_bringup',
   [int]$Frequency=100, [int]$Spad=0, [string]$Port, [string]$HwServer='tcp:127.0.0.1:3121',
-  [string]$ToolDir, [string]$Xsct, [string]$Nm, [int]$TimeoutSeconds=600, [string]$Out='deployment_runs',
-  [string]$Python='python'
+  [string]$ToolDir=$env:VITIS_ROOT, [string]$Xsct, [string]$Nm, [int]$TimeoutSeconds=600, [string]$Out='deployment_runs',
+  [int]$Baud=115200, [string]$Python
 )
 $ErrorActionPreference='Stop'
-$cli=@((Join-Path $PSScriptRoot 'deploy.py'),'--mode',$Mode,'--runtime',$Runtime,'--package',$PackageDir,'--profile',$Profile,'--freq',"$Frequency",'--hw-server',$HwServer,'--timeout',"$TimeoutSeconds",'--out',$Out)
+if (!$Python) {
+    $cmd=Get-Command python -ErrorAction SilentlyContinue
+    if ($cmd) { $Python=$cmd.Source }
+    elseif ($ToolDir) {
+        $roots=@((Join-Path $ToolDir 'tps\win64'),(Join-Path (Split-Path -Parent $ToolDir) 'tps\win64'))
+        foreach($r in $roots){
+            foreach($d in (Get-ChildItem -Path $r -Filter 'python-*' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)){
+                $candidate=Join-Path $d.FullName 'python.exe'
+                if(Test-Path -LiteralPath $candidate){$Python=$candidate;break}
+            }
+            if($Python){break}
+        }
+    }
+    if(!$Python){throw 'Python 3.10+ or the Vitis bundled Python is required; set -Python or -ToolDir'}
+}
+$cli=@((Join-Path $PSScriptRoot 'deploy.py'),'--mode',$Mode,'--runtime',$Runtime,'--package',$PackageDir,'--profile',$Profile,'--freq',"$Frequency",'--hw-server',$HwServer,'--timeout',"$TimeoutSeconds",'--baud',"$Baud",'--out',$Out)
 if($Spad){$cli+=@('--spad',"$Spad")}; if($Port){$cli+=@('--port',$Port)}; if($ToolDir){$cli+=@('--tool-dir',$ToolDir)}; if($Xsct){$cli+=@('--xsct',$Xsct)}; if($Nm){$cli+=@('--nm',$Nm)}
 & $Python @cli
 exit $LASTEXITCODE

@@ -11,6 +11,7 @@ import subprocess
 import zipfile
 from deploy import HARDWARE, MODELS, STAGES, digest, verify_profile
 from inspect_xsa import inspect
+from summarize_vivado import summarize
 
 
 def copy_dir(src, dst):
@@ -28,11 +29,11 @@ def aarch64_executable(path):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--repo',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--evidence',type=Path,required=True);p.add_argument('--profile',default='zu15eg_bringup');p.add_argument('--freq',type=int,default=100);p.add_argument('--board-dir',type=Path);p.add_argument('--sw-dir',type=Path);p.add_argument('--ooc-summary',type=Path);p.add_argument('--manifest-copy',type=Path);p.add_argument('--source-snapshot',type=Path)
+    p.add_argument('--repo',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--evidence',type=Path,required=True);p.add_argument('--profile',default='zu15eg_bringup');p.add_argument('--freq',type=int,default=100);p.add_argument('--board-dir',type=Path);p.add_argument('--sw-dir',type=Path);p.add_argument('--ooc-summary',type=Path);p.add_argument('--manifest-copy',type=Path);p.add_argument('--source-snapshot',type=Path);p.add_argument('--board-status',choices=['BLOCKED','FAIL','NOT RUN'],default='BLOCKED');p.add_argument('--a53-status',choices=['BLOCKED','FAIL','NOT RUN'],default='BLOCKED')
     a=p.parse_args();repo=a.repo.resolve();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     commit=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip();dirty=bool(subprocess.check_output(['git','-C',str(repo),'status','--short'],text=True).strip())
     cfg=json.loads((repo/'config/profiles'/f'{a.profile}.json').read_text());params=cfg['parameters'];f=cfg['fpga']
-    m=dict(schema=1,git_commit=commit,git_dirty=dirty,profile=a.profile,part=f['part'],spad_bytes=params['SPAD_WORDS_PER_BANK']*16,cnm=params['ENABLE_CNM'],matrix_b_cache=params['ENABLE_MATRIX_B_CACHE'],dma_burst=params['DMA_MAX_BURST_BEATS'],pl_freq_mhz=a.freq,ila=f['enable_ila'],mmio_base=f['mmio_base'],hw_version=f['hw_version'],generated_utc=datetime.now(timezone.utc).isoformat(),vivado_version='2026.1',vitis_version='2026.1 XSCT disabled; 2024.1 XSCT available',ddr_window=None,actual_board_parameters=None,full_board_implementation='BLOCKED',a53_build='BLOCKED',timing={},drc='NOT RUN',release_status='BLOCKED',actual_fpga_measurement='BOARD REQUIRED')
+    m=dict(schema=1,git_commit=commit,git_dirty=dirty,profile=a.profile,part=f['part'],spad_bytes=params['SPAD_WORDS_PER_BANK']*16,cnm=params['ENABLE_CNM'],matrix_b_cache=params['ENABLE_MATRIX_B_CACHE'],dma_burst=params['DMA_MAX_BURST_BEATS'],pl_freq_mhz=a.freq,ila=f['enable_ila'],mmio_base=f['mmio_base'],hw_version=f['hw_version'],generated_utc=datetime.now(timezone.utc).isoformat(),vivado_version='2026.1',vitis_version='2026.1 XSCT disabled; 2024.1 XSCT available',ddr_window=None,actual_board_parameters=None,full_board_implementation=a.board_status,a53_build=a.a53_status,timing={},drc='NOT RUN',release_status='BLOCKED',actual_fpga_measurement='BOARD REQUIRED')
     verify_profile(m,a.profile,None,a.freq)
     snapshot_match=False
     if a.source_snapshot:
@@ -55,6 +56,9 @@ def main():
     reports=out/'reports';reports.mkdir()
     if (a.evidence/'deps').is_dir(): copy_dir(a.evidence/'deps',out/'deps')
     if (a.evidence/'vendor_reference_audit.json').is_file(): m['reference_audit']=json.loads((a.evidence/'vendor_reference_audit.json').read_text())
+    for name in ('board_source_snapshot.json','sw_snapshot.json','preimpl_compiler_source_match.json','xsa_wrong_profile.log','xsa_wrong_freq.log','profile_generator.log','dryrun_windows_v2.log','offline_windows_final.log','pyserial_windows.log','powershell_parse.log','ila_internal_audit_driver.log','ila_internal_audit_b_driver.log','ila_internal_audit_c_driver.log','rtl_128k.log','dryrun_windows_auto_final.log','vitis_clean_retry2.log','vitis_final.log'):
+        path=a.evidence/name
+        if path.is_file(): shutil.copy2(path,reports/name)
     for log in ('vivado_version.log','xsct_version.log','xsct_2024_version.log','cross_compile.log','offline_test.log','model_prepare.log','profile_checks.log','board_driver.log','rtl_driver.log','host_regress.log'):
         if (a.evidence/log).is_file(): shutil.copy2(a.evidence/log,reports/log)
     for log in ('model_fixture_mock.log','offline_windows.log','xsdb_2026_version.log','preimpl_xsa_inspection.json','board_100c_driver.log','vitis_pre_b_driver.log'):
@@ -69,6 +73,7 @@ def main():
     if (a.evidence/'ila_reports').is_dir(): copy_dir(a.evidence/'ila_reports',reports/'ila')
     for log in a.evidence.glob('jtag_mock_*.log'): shutil.copy2(log,reports/log.name)
     if (a.evidence/'ooc_reports').is_dir(): copy_dir(a.evidence/'ooc_reports',reports/'ooc')
+    if (a.evidence/'board_synth_reports').is_dir(): copy_dir(a.evidence/'board_synth_reports',reports/'board_synth')
     if a.ooc_summary and a.ooc_summary.is_file(): m['vivado_ooc']=json.loads(a.ooc_summary.read_text())
     else: m['vivado_ooc']={'status':'NOT RUN'}
     if a.board_dir:
@@ -78,6 +83,7 @@ def main():
         m['timing']={'setup_wns_ns':float(summary['SETUP_SLACK_NS']),'hold_whs_ns':float(summary['HOLD_SLACK_NS'])};m['drc']='PASS' if summary['DRC_ERRORS']=='0' else 'FAIL'
         m['vivado_version']=summary['VIVADO_VERSION'];m['actual_board_parameters']={k:summary[k] for k in ('PART','PL_FREQ_MHZ','SPAD_BYTES','ENABLE_CNM','ENABLE_MATRIX_B_CACHE','DMA_MAX_BURST_BEATS','ENABLE_ILA')}
         copy_dir(board/'reports',reports/'board')
+        m['board_report_summary']=summarize(board/'reports')
         m['full_board_implementation']='PASS' if min(m['timing'].values())>=0 and m['drc']=='PASS' else 'FAIL'
         xsa_info=inspect(board/'cimforge_board.xsa',cfg,a.freq,bool(m['ila']))
         if not xsa_info['bitstream_in_xsa'] or xsa_info['bit_sha256']!=digest(board/'cimforge_board.bit') or xsa_info['psu_init_sha256']!=digest(board/'psu_init.tcl'): raise ValueError('BIT or PSU_INIT differs from XSA')
