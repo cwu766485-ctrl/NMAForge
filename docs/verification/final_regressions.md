@@ -63,3 +63,12 @@ branch 71.72%, toggle 60.79%, FSM 30.18% and group 74.83%. The first 299/300
 run and independent Golden failure are preserved. The corrected 128 KiB
 1,000-case coverage replay has been launched. The matching 75 MHz RC1b BSP,
 FSBL and all eight AArch64 ELF builds have also passed actual build review.
+
+At 18:26 CST the full corrected 128 KiB Phase 8 regression (including the
+capacity-aware tests and corrected GEMV dependency) completed 1,000/1,000
+with actual merged URG coverage: line 49.51%, condition 39.56%, branch 40.07%,
+toggle 8.77%, FSM 9.61% and group 61.53%. The corrected full-model replay
+uses this same compiled simulator with the actual 128 KiB RTL profile and
+both fixed seeds, covering M0, M3 and M4. It is currently running one case at
+a time. The final profile-specific coverage numbers remain separate from the
+feature-full 300 and ASIC-capacity historical coverage.
