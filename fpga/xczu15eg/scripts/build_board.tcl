@@ -14,8 +14,8 @@ set REPORT_DIR "$BUILD_DIR/reports"
 set jobs 8
 if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
     source "$SCRIPT_DIR/configure_vivado_threads.tcl"
-    # Avoid launching eight high-memory synth runs concurrently.
-    set jobs 2
+    # Serialize child runs when a per-process thread budget is selected.
+    set jobs 1
 }
 set VENDOR_XPR ""
 if {[info exists ::env(NMAFORGE_VENDOR_XPR)]} {
@@ -202,6 +202,13 @@ if {[info exists ::env(NMAFORGE_PLACE_DIRECTIVE)]} {
 }
 if {[info exists ::env(NMAFORGE_ROUTE_DIRECTIVE)]} {
     set_property STEPS.ROUTE_DESIGN.ARGS.DIRECTIVE $::env(NMAFORGE_ROUTE_DIRECTIVE) [get_runs impl_1]
+}
+if {[info exists ::env(NMAFORGE_PHYS_OPT_DIRECTIVE)]} {
+    set_property STEPS.PHYS_OPT_DESIGN.IS_ENABLED true [get_runs impl_1]
+    set_property STEPS.PHYS_OPT_DESIGN.ARGS.DIRECTIVE $::env(NMAFORGE_PHYS_OPT_DIRECTIVE) [get_runs impl_1]
+    foreach property {STEPS.PLACE_DESIGN.ARGS.DIRECTIVE STEPS.PHYS_OPT_DESIGN.IS_ENABLED STEPS.PHYS_OPT_DESIGN.ARGS.DIRECTIVE STEPS.ROUTE_DESIGN.ARGS.DIRECTIVE} {
+        puts "RC2_IMPL_PROPERTY $property=[get_property $property [get_runs impl_1]]"
+    }
 }
 if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
     set incremental_dcp [file normalize $::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]
