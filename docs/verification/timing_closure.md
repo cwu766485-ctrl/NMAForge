@@ -32,3 +32,9 @@ the corrected collector runs after the active implementation to avoid two
 concurrent Vivado jobs. `monitor_implementation.ps1` records resource and
 routing evidence every five minutes. It does not terminate a run based on log
 silence. The R1 full routed result is pending, and release gates are open.
+
+At 17:22 CST the fresh two-thread R1 product and board synthesis finished.
+The full board synthesis reproduced the prior estimate exactly: WNS −0.477 ns,
+TNS −75.894 ns, 312 setup-failing endpoints. The actual Vivado run properties
+read back AltSpreadLogic_high, physical optimization enabled, Explore and
+Default. Implementation started at 17:22:42; final routed evidence is pending.
