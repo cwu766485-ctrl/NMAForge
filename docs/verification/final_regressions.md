@@ -36,3 +36,23 @@ The effective 128 KiB suite has 1,000/1,000 passing cases with 295,458 AXI4,
 1,003 Golden checks. Initial failure logs and both sets of telemetry are
 retained. The separate ASIC-capacity 1,000-case replay is running. `make -C sw
  test` also completed successfully in Host Mock.
+
+The separate actual 512 KiB ASIC-profile Phase 8 suite completed 1,000/1,000.
+It observed 527,010 AXI4 and 373,369 AXI-Lite checker observations, with
+1,003 Golden checks. The original three 65,533–65,535-word transfer tests
+passed at their full lengths. The initial 300-case feature-full replay then
+revealed one GEMV failure (299/300, `gate5:7:50007`, shape 6×32×7). Both write
+ledger and Golden tensor checkers reported eight wrong words. The incorrect
+outputs exactly matched the first four K products, excluding the remaining
+three. The RTL function reading the accumulator vector had a hidden nonlocal
+data dependency while the initial writeback coordinates stayed constant.
+Formality explicitly reported FMR_VLOG-091 / FM-089 for this pre-fix function.
+No verification warning was suppressed.
+
+The minimal fix passes the accumulator vector as an explicit function input.
+The original failing seed then passed real VCS (1/1). A separate Formality
+check of the four signed-lane sum at a fixed group passed 64/64 compare points;
+this is a local arithmetic proof, with dynamic coordinates covered by the
+actual VCS tests. The updated core checker independently sums the four lanes.
+Two core seeds passed 36/36 cases, 80 faults, 12 GEMV shape bins and 51,948
+payload checks. Top smoke also passed. The fresh legacy replay is running.

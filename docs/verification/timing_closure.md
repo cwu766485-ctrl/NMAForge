@@ -38,3 +38,13 @@ The full board synthesis reproduced the prior estimate exactly: WNS −0.477 ns,
 TNS −75.894 ns, 312 setup-failing endpoints. The actual Vivado run properties
 read back AltSpreadLogic_high, physical optimization enabled, Explore and
 Default. Implementation started at 17:22:42; final routed evidence is pending.
+
+The original R1 implementation was deliberately stopped at 17:53 after an
+actual legacy GEMV regression exposed a nonlocal accumulator dependency in
+simulation. This stop was a source-correctness decision, independent of log
+silence. Its opt checkpoint, synthesis timing, partial placement log and
+monitor history are retained. No routed result was produced. The corrected
+RTL passes the original failing seed, focused core checks and top smoke. The
+next physical implementation will use that corrected source in a new directory
+with the same two-thread serial strategy. The independent RC1b A53 rebuild
+against the existing timing-closed 75 MHz XSA was launched after R1 exited.
