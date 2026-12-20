@@ -1690,9 +1690,15 @@ module tb_ai_tensor_matrix_core_random;
       for (integer lane = 0; lane < 4; lane++) begin
         col = int'(dut.write_col_r) + lane;
         index = int'(dut.write_row_r) * PHYSICAL_ARRAY_SIZE + col;
-        accumulator = dut.gemv_kfold_r ?
-            dut.gemv_reduced_accumulator(dut.write_row_r, col) :
-            $signed(dut.array_accumulator_vector[index*64 +: 64]);
+        if (dut.gemv_kfold_r) begin
+          accumulator = 64'sd0;
+          for (integer fold = 0; fold < 4; fold++) begin
+            index = (int'(dut.write_row_r)*4 + fold)*PHYSICAL_ARRAY_SIZE + col;
+            accumulator += $signed(dut.array_accumulator_vector[index*64 +: 64]);
+          end
+        end else begin
+          accumulator = $signed(dut.array_accumulator_vector[index*64 +: 64]);
+        end
         bias = dut.bias_enable_r ? dut.bias_words_r[col] : 32'sd0;
         expected = dut.post_process_matrix(accumulator, bias, dut.scale_shift_r, dut.activation_r);
         assert (dut.writeback_data_r[lane*32 +: 32] === expected)
