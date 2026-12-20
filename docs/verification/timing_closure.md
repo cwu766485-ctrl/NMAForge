@@ -80,3 +80,11 @@ motivate the already-integrated command predicate and local writeback pipeline.
 They describe the older routed checkpoint and cannot establish the corrected
 candidate's critical endpoints. The corrected fresh implementation began after
 the diagnostic exited, with no second concurrent Vivado run.
+
+At 19:19 the corrected full-board synthesis reproduced WNS −0.477 ns / TNS
+−75.894 ns with 312 synthesis setup-failing endpoints. At 20:45 the actual
+placement checkpoint was generated; reported placement estimate WNS −1.053 ns.
+The installed Vivado read back `Explore` for the subsequent physical
+optimization. Both actual opt and placed DCP hashes are retained. The stage
+estimates are diagnostic only; the current route and final timing gate are
+still pending.
