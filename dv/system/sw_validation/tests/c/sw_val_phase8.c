@@ -56,6 +56,24 @@ int sw_val_run_phase8(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         SW_CHECK(memcmp(data, result, sizeof(data)) == 0);
     } else if (scenario < 6u) {
         uint32_t words = 65530u + scenario;
+        const uint32_t spad = 0x4000u;
+        /* The original full-length regression requires the ASIC capacity.
+         * On the smaller FPGA profile, verify rejection before any DMA
+         * transaction and then transfer the maximum legal in-range length.
+         */
+        if ((uint64_t)spad + (uint64_t)words * 4u > dev->caps.spad_bytes) {
+            uint32_t read_before, write_before, read_after, write_after;
+            SW_CHECK(dev->caps.spad_bytes > spad);
+            SW_CHECK_OK(nma_reg_read(dev, NMA_REG_PERF_DMA_READ_BYTES, &read_before));
+            SW_CHECK_OK(nma_reg_read(dev, NMA_REG_PERF_DMA_WRITE_BYTES, &write_before));
+            SW_CHECK(nma_dma_load(dev, 0u, spad, words, 200000u) == NMA_ERR_RANGE);
+            SW_CHECK(nma_dma_store(dev, spad, 0x40000u, words, 200000u) == NMA_ERR_RANGE);
+            SW_CHECK_OK(nma_reg_read(dev, NMA_REG_PERF_DMA_READ_BYTES, &read_after));
+            SW_CHECK_OK(nma_reg_read(dev, NMA_REG_PERF_DMA_WRITE_BYTES, &write_after));
+            SW_CHECK(read_before == read_after && write_before == write_after);
+            printf("[PHASE8_SPAD_RANGE] requested_words=%u capacity=%u rejected=2\n", words, dev->caps.spad_bytes);
+            words = (dev->caps.spad_bytes - spad) / 4u;
+        }
         uint32_t *src = calloc(words, sizeof(*src));
         uint32_t *dst = calloc(words, sizeof(*dst));
         SW_CHECK(src && dst);
@@ -65,6 +83,8 @@ int sw_val_run_phase8(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         SW_CHECK_OK(nma_dma_store(dev, 0x4000u, 0x40000u, words, 200000u));
         SW_CHECK(dev->hal->ddr_read(dev->hal->ctx, 0x40000u, dst, words * 4u) == 0);
         SW_CHECK(memcmp(src, dst, words * 4u) == 0);
+        SW_CHECK_OK(nma_spad_read32(dev, spad + (words - 1u) * 4u, &val));
+        SW_CHECK(val == src[words - 1u]);
         free(src);
         free(dst);
     } else if (case_id == 6u || case_id == 7u) {
