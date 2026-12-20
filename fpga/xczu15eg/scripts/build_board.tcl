@@ -197,6 +197,12 @@ if {[info exists ::env(NMAFORGE_VIVADO_THREADS)]} {
 if {[info exists ::env(NMAFORGE_IMPL_STRATEGY)]} {
     set_property strategy $::env(NMAFORGE_IMPL_STRATEGY) [get_runs impl_1]
 }
+if {[info exists ::env(NMAFORGE_PLACE_DIRECTIVE)]} {
+    set_property STEPS.PLACE_DESIGN.ARGS.DIRECTIVE $::env(NMAFORGE_PLACE_DIRECTIVE) [get_runs impl_1]
+}
+if {[info exists ::env(NMAFORGE_ROUTE_DIRECTIVE)]} {
+    set_property STEPS.ROUTE_DESIGN.ARGS.DIRECTIVE $::env(NMAFORGE_ROUTE_DIRECTIVE) [get_runs impl_1]
+}
 if {[info exists ::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]} {
     set incremental_dcp [file normalize $::env(NMAFORGE_INCREMENTAL_CHECKPOINT)]
     if {![file isfile $incremental_dcp]} {error "Missing incremental checkpoint"}

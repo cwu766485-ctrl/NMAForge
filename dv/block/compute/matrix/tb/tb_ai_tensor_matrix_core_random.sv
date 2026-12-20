@@ -1662,6 +1662,58 @@ module tb_ai_tensor_matrix_core_random;
   end
   final $display("MATRIX_RESPONSE_ADDRESS_CHECK hits=%0d", response_addr_check_hits);
 
+  // A GEMV command has one instance, so its cached B/destination overlap
+  // predicate remains identical to the live extent-based check until done.
+  always @(posedge clk) begin : gemv_cache_overlap_reference
+    logic [32:0] b_end, dst_end;
+    if (resetn && busy && dut.gemv_kfold_r) begin
+      b_end = {1'b0,dut.b_batch_base_r} +
+          (33'(dut.gemv_k_elements_r) * 33'(dut.gemv_b_row_stride));
+      dst_end = {1'b0,dut.dst_batch_base_r} +
+          (33'(dut.m_r) * 33'(dut.n_r) << 2);
+      assert (dut.gemv_b_dst_overlap_r ===
+              (({1'b0,dut.b_batch_base_r} < dst_end) &&
+               ({1'b0,dut.dst_batch_base_r} < b_end)))
+        else $fatal(1,"GEMV cache command overlap differs from live extent check");
+    end
+  end
+
+  integer writeback_data_check_hits = 0;
+  always @(posedge clk) begin : writeback_data_reference
+    logic signed [63:0] accumulator;
+    logic signed [31:0] bias;
+    logic [31:0] expected;
+    integer index;
+    integer col;
+    if (resetn && dut.state_r == dut.ST_WRITE &&
+        !dut.fused_requant_output && dut.writeback_data_valid_r) begin
+      for (integer lane = 0; lane < 4; lane++) begin
+        col = int'(dut.write_col_r) + lane;
+        index = int'(dut.write_row_r) * PHYSICAL_ARRAY_SIZE + col;
+        accumulator = dut.gemv_kfold_r ?
+            dut.gemv_reduced_accumulator(dut.write_row_r, col) :
+            $signed(dut.array_accumulator_vector[index*64 +: 64]);
+        bias = dut.bias_enable_r ? dut.bias_words_r[col] : 32'sd0;
+        expected = dut.post_process_matrix(accumulator, bias, dut.scale_shift_r, dut.activation_r);
+        assert (dut.writeback_data_r[lane*32 +: 32] === expected)
+          else $fatal(1,"Pipeline output data belongs to a different Matrix write group");
+        writeback_data_check_hits++;
+      end
+    end
+    if (resetn && dut.matrix_overlap_wb_active_r && dut.matrix_overlap_data_valid_r) begin
+      for (integer lane = 0; lane < 4; lane++) begin
+        index = int'(dut.matrix_overlap_write_row_r) * 16 +
+                int'(dut.matrix_overlap_write_col_r) + lane;
+        expected = dut.post_process_matrix(dut.matrix_overlap_accumulator_r[index],
+            32'sd0, dut.matrix_overlap_shift_r, dut.matrix_overlap_activation_r);
+        assert (dut.matrix_overlap_data_r[lane*32 +: 32] === expected)
+          else $fatal(1,"Pipeline overlap write data belongs to a different Matrix write group");
+        writeback_data_check_hits++;
+      end
+    end
+  end
+  final $display("MATRIX_WRITEBACK_DATA_CHECK hits=%0d", writeback_data_check_hits);
+
   // GEMM accumulate epilogue (accumulate=1 on 0x30/0x31):
   // C = sat32(C_old + post_process(A*B + bias)). Old C words are seeded
   // with values near both INT32 limits so saturation is exercised.

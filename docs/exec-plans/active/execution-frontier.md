@@ -55,7 +55,13 @@ estimated WNS/TNS -1.239/-1284.145 ns, 104018 product-IP LUT. After correcting
 Vivado 2026.1 directive options, incremental legality checking failed with
 EXCEPTION_ACCESS_VIOLATION (route NOT RUN). Fresh nonincremental
 Performance_Explore implementation of the synthesized candidate launched.
-Release BLOCKED; physical board BOARD REQUIRED.
+Explore and AlternateCLBRouting failed congestion; AltSpreadLogic_high
+completed route WNS -0.655 ns, TNS -1729.554 ns, WHS +0.003 ns, DRC 0.
+100 MHz primary release BLOCKED; 75 MHz fallback RC1 PASS, board BOARD REQUIRED.
+No-ILA independent 100 MHz route is running. Next local writeback pipeline and
+GEMV predicate candidate: Formality 1/1, Matrix Core 36/36, 80 faults, 51,948
+payload checks, top smoke, 128/512 KiB full-model replays 8/8 PASS.
+Measured M3 observed execution intervals unchanged in both profiles.
 FP32 adder optimization: accumulator OOC WNS -2.746 to -0.242 ns;
 Formality 32/32 equivalent; FP32 golden/accumulation and UVM 220/220 PASS.
 See [Phase 12 readiness](../../verification/V1_11_FPGA_DEPLOYMENT_READINESS.md).

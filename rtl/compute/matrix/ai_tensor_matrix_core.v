@@ -464,14 +464,11 @@ module ai_tensor_matrix_core #(
     wire banked_request_buffer = prefetch_direct_kick ? prefetch_kick_buffer :
                                  prefetch_active ? prefetch_buffer_r : 1'b0;
     wire gemv_a_line_reuse = gemv_kfold_r && (k_group_r[1:0] != 2'b00);
-    // Matrix extent products are invariant for the entire command, including
-    // batch advances. Retain exact 33-bit modulo arithmetic for overlap checks.
-    reg [32:0] gemv_b_span_r, gemv_dst_span_r;
-    wire [32:0] gemv_b_cache_end = {1'b0,b_batch_base_r} + gemv_b_span_r;
-    wire [32:0] gemv_dst_cache_end = {1'b0,dst_batch_base_r} + gemv_dst_span_r;
-    wire gemv_b_dst_overlap =
-        ({1'b0,b_batch_base_r} < gemv_dst_cache_end) &&
-        ({1'b0,dst_batch_base_r} < gemv_b_cache_end);
+    // Product GEMV has a single instance. Cache eligibility uses the same
+    // command-level 33-bit overlap check as initial bulk-fill selection.
+    // Capture the invariant predicate before the prefetch control path.
+    reg gemv_b_dst_overlap_r;
+    reg gemv_b_single_panel_r;
     wire [31:0] gemv_b_request_stride =
         ({16'd0,n_size} + 32'd15) & 32'hffff_fff0;
     wire [32:0] gemv_b_request_end = {1'b0,src1_base} +
@@ -492,9 +489,9 @@ module ai_tensor_matrix_core #(
     // so it is valid only with a single panel (N<=16); wide N with M>4 reads
     // B per tile. (The M=1 bulk-fill/panel modes invalidate per panel.)
     wire gemv_b_cache_allowed = ENABLE_GEMV_B_TILE_CACHE && gemv_kfold_r &&
-                                (((m_r > 16'd4) && (n_r <= 16'd16)) || gemv_b_bulk_fill_r ||
+                                (gemv_b_single_panel_r || gemv_b_bulk_fill_r ||
                                  gemv_b_panel_cached_r) &&
-                                !gemv_b_dst_overlap;
+                                !gemv_b_dst_overlap_r;
     wire gemv_b_cache_hit = gemv_b_cache_allowed &&
                             (k_group_r < A_TILE_CACHE_K_WORDS) &&
                             gemv_b_cache_valid_r[k_group_r[3:0]];
@@ -685,8 +682,16 @@ module ai_tensor_matrix_core #(
         (valid_rows == 32'd16) && (valid_cols == 32'd16);
     wire matrix_overlap_launch = (state_r == ST_NEXT) &&
         matrix_overlap_capture_pending_r && !matrix_overlap_wb_active_r;
+    reg matrix_overlap_data_valid_r;
+    reg [127:0] matrix_overlap_data_r;
+    wire [3:0] matrix_overlap_fetch_row = matrix_overlap_data_valid_r &&
+        (matrix_overlap_write_col_r == 4'd12) ?
+        matrix_overlap_write_row_r + 1'b1 : matrix_overlap_write_row_r;
+    wire [3:0] matrix_overlap_fetch_col = matrix_overlap_data_valid_r ?
+        (matrix_overlap_write_col_r == 4'd12 ? 4'd0 : matrix_overlap_write_col_r + 4'd4) :
+        matrix_overlap_write_col_r;
     wire [7:0] matrix_overlap_index0 =
-        {matrix_overlap_write_row_r,4'b0} + {4'd0,matrix_overlap_write_col_r};
+        {matrix_overlap_fetch_row,4'b0} + {4'd0,matrix_overlap_fetch_col};
     wire [31:0] matrix_overlap_word0 =
         post_process_matrix(matrix_overlap_accumulator_r[matrix_overlap_index0],
                             32'sd0,matrix_overlap_shift_r,matrix_overlap_activation_r);
@@ -702,7 +707,8 @@ module ai_tensor_matrix_core #(
     wire [31:0] matrix_overlap_line_addr = matrix_overlap_dst_base_r +
         ({28'd0,matrix_overlap_write_row_r} * matrix_overlap_row_stride_r) +
         ({28'd0,matrix_overlap_write_col_r} << 2);
-    wire matrix_overlap_write_accept = matrix_overlap_wb_active_r && line_ready;
+    wire matrix_overlap_write_accept = matrix_overlap_wb_active_r &&
+                                      matrix_overlap_data_valid_r && line_ready;
     wire matrix_overlap_write_fault = matrix_overlap_write_accept &&
                                       line_protection_error;
     wire gemv_kfold_command = (op_mode == OP_TENSOR_GEMV_KFOLD);
@@ -865,12 +871,17 @@ module ai_tensor_matrix_core #(
                                 (prefetch_state_r == PF_IDLE) &&
                                 gemv_b_prefetch_hit && !abort &&
                                 !watchdog_expired;
+    reg writeback_data_valid_r;
+    reg [127:0] writeback_data_r;
+    wire writeback_payload_ready = fused_requant_output || writeback_data_valid_r;
     wire output_write_accepted = fused_pingpong ? fused_pingpong_commit :
-                                (line_store_eligible && line_ready &&
+                                writeback_payload_ready &&
+                                ((line_store_eligible && line_ready &&
+                                  !matrix_overlap_wb_active_r &&
                                   acc_line_ready_to_write &&
                                   (!fused_requant_output || fused_commit_pending_r)) ||
                                  (!line_store_eligible && scalar_output_valid &&
-                                  spad_ready);
+                                  spad_ready));
     wire gemv_cached_last_write = gemv_b_bulk_fill_r && gemv_kfold_r &&
         (state_r == ST_WRITE) && output_write_accepted &&
         line_store_eligible &&
@@ -883,44 +894,59 @@ module ai_tensor_matrix_core #(
          (!fused_requant_output || fused_commit_pending_r)) ||
         (!line_store_eligible && scalar_output_valid && spad_protection_error);
 
+    // While the registered line is held at the SPAD interface, select and
+    // process the following output group. Capture it only on retirement of
+    // the current group. The first group costs one fill cycle; subsequent
+    // accepted line stores retain one-line-per-cycle throughput.
+    wire writeback_next_row = ({28'd0,write_col_r} + 32'd4) >= valid_cols;
+    wire [TILE_INDEX_WIDTH-1:0] writeback_fetch_row =
+        !fused_requant_output && writeback_data_valid_r && writeback_next_row ?
+        write_row_r + 1'b1 : write_row_r;
+    wire [TILE_INDEX_WIDTH-1:0] writeback_fetch_col =
+        !fused_requant_output && writeback_data_valid_r ?
+        (writeback_next_row ? {TILE_INDEX_WIDTH{1'b0}} : write_col_r + 4) : write_col_r;
     wire [31:0] write_row_for_output = fused_requant_output ?
         ({{(32-TILE_INDEX_WIDTH){1'b0}},write_row_r} + {30'd0,write_lane_r}) :
-        {{(32-TILE_INDEX_WIDTH){1'b0}},write_row_r};
+        {{(32-TILE_INDEX_WIDTH){1'b0}},writeback_fetch_row};
     wire [31:0] write_index0 =
         (write_row_for_output * ARRAY_SIZE) +
-        {{(32-TILE_INDEX_WIDTH){1'b0}},write_col_r};
+        {{(32-TILE_INDEX_WIDTH){1'b0}},writeback_fetch_col};
     // Every write column advances in groups of four, including scalar tails.
     // Select one contiguous accumulator line instead of four separate words.
     wire [255:0] write_acc_line = array_accumulator_vector[
         (write_index0 >> 2)*256 +: 256];
     wire signed [63:0] write_acc0 = gemv_kfold_r ?
-        gemv_reduced_accumulator(write_row_r,write_col_r) :
+        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col) :
         $signed(write_acc_line[0 +: 64]);
     wire signed [63:0] write_acc1 = gemv_kfold_r ?
-        gemv_reduced_accumulator(write_row_r,write_col_r+1) :
+        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+1) :
         $signed(write_acc_line[64 +: 64]);
     wire signed [63:0] write_acc2 = gemv_kfold_r ?
-        gemv_reduced_accumulator(write_row_r,write_col_r+2) :
+        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+2) :
         $signed(write_acc_line[128 +: 64]);
     wire signed [63:0] write_acc3 = gemv_kfold_r ?
-        gemv_reduced_accumulator(write_row_r,write_col_r+3) :
+        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+3) :
         $signed(write_acc_line[192 +: 64]);
     wire signed [31:0] write_bias0 =
-        bias_enable_r ? bias_words_r[write_col_r] : 32'sd0;
+        bias_enable_r ? bias_words_r[writeback_fetch_col] : 32'sd0;
     wire signed [31:0] write_bias1 =
-        bias_enable_r ? bias_words_r[write_col_r+1'b1] : 32'sd0;
+        bias_enable_r ? bias_words_r[writeback_fetch_col+1'b1] : 32'sd0;
     wire signed [31:0] write_bias2 =
-        bias_enable_r ? bias_words_r[write_col_r+2'd2] : 32'sd0;
+        bias_enable_r ? bias_words_r[writeback_fetch_col+2'd2] : 32'sd0;
     wire signed [31:0] write_bias3 =
-        bias_enable_r ? bias_words_r[write_col_r+2'd3] : 32'sd0;
-    wire [31:0] write_result0 =
+        bias_enable_r ? bias_words_r[writeback_fetch_col+2'd3] : 32'sd0;
+    wire [31:0] write_fetch_result0 =
         post_process_matrix(write_acc0,write_bias0,scale_shift_r,activation_r);
-    wire [31:0] write_result1 =
+    wire [31:0] write_fetch_result1 =
         post_process_matrix(write_acc1,write_bias1,scale_shift_r,activation_r);
-    wire [31:0] write_result2 =
+    wire [31:0] write_fetch_result2 =
         post_process_matrix(write_acc2,write_bias2,scale_shift_r,activation_r);
-    wire [31:0] write_result3 =
+    wire [31:0] write_fetch_result3 =
         post_process_matrix(write_acc3,write_bias3,scale_shift_r,activation_r);
+    wire [31:0] write_result0 = fused_requant_output ? write_fetch_result0 : writeback_data_r[31:0];
+    wire [31:0] write_result1 = fused_requant_output ? write_fetch_result1 : writeback_data_r[63:32];
+    wire [31:0] write_result2 = fused_requant_output ? write_fetch_result2 : writeback_data_r[95:64];
+    wire [31:0] write_result3 = fused_requant_output ? write_fetch_result3 : writeback_data_r[127:96];
     // Accumulate epilogue: one old-C line is read through the banked port
     // (phase 0 -> 1), captured on its response (1 -> 2), then the saturated
     // sums are written as one line (2 -> 0). Only line stores are used.
@@ -1134,7 +1160,7 @@ module ai_tensor_matrix_core #(
 
         spad_valid = ((state_r == ST_BIAS_REQ) && !bias_line_mode) ||
                      ((state_r == ST_WRITE) && !fused_requant_output &&
-                      !line_store_eligible && scalar_output_valid);
+                      writeback_data_valid_r && !line_store_eligible && scalar_output_valid);
         spad_write = (state_r == ST_WRITE) && !fused_requant_output &&
                      !line_store_eligible && scalar_output_valid;
         spad_addr = (state_r == ST_BIAS_REQ) ? bias_read_addr :
@@ -1142,10 +1168,9 @@ module ai_tensor_matrix_core #(
         spad_wdata = scalar_write_result;
 
         if (matrix_overlap_wb_active_r) begin
-            line_valid = 1'b1;
+            line_valid = matrix_overlap_data_valid_r;
             line_addr = matrix_overlap_line_addr;
-            line_wdata = {matrix_overlap_word3,matrix_overlap_word2,
-                          matrix_overlap_word1,matrix_overlap_word0};
+            line_wdata = matrix_overlap_data_r;
         end else if (fused_pingpong) begin
             line_valid = (state_r == ST_WRITE) &&
                          fused_line_full_r[fused_commit_bank_r];
@@ -1153,6 +1178,7 @@ module ai_tensor_matrix_core #(
             line_wdata = fused_commit_data;
         end else begin
             line_valid = (state_r == ST_WRITE) && line_store_eligible &&
+                         writeback_payload_ready &&
                          acc_line_ready_to_write &&
                          (!fused_requant_output || fused_commit_pending_r);
             line_addr = fused_linearized_output_r ? fused_linearized_line_addr :
@@ -1714,6 +1740,36 @@ module ai_tensor_matrix_core #(
         gemv_b_stream_enable_r && gemv_panel_advance_pending_r &&
         (prefetch_state_r == PF_IDLE) && (read_outstanding_next == 0);
 
+    wire writeback_skip_group = !line_store_eligible && !scalar_output_valid;
+    wire writeback_advance_group = output_write_accepted &&
+        (line_store_eligible || write_lane_r == 2'd3);
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            writeback_data_valid_r <= 1'b0;
+            writeback_data_r <= 128'd0;
+            matrix_overlap_data_valid_r <= 1'b0;
+            matrix_overlap_data_r <= 128'd0;
+        end else begin
+            if ((state_r != ST_WRITE) || fused_requant_output || main_fault_trap ||
+                (output_write_accepted && output_write_has_protection_error)) begin
+                writeback_data_valid_r <= 1'b0;
+            end else if ((!writeback_data_valid_r && !writeback_skip_group) ||
+                         (writeback_data_valid_r && (writeback_advance_group || writeback_skip_group))) begin
+                writeback_data_valid_r <= 1'b1;
+                writeback_data_r <= {write_fetch_result3,write_fetch_result2,
+                                     write_fetch_result1,write_fetch_result0};
+            end
+
+            if (!matrix_overlap_wb_active_r || overlap_abort_clear || main_idle_start) begin
+                matrix_overlap_data_valid_r <= 1'b0;
+            end else if (!matrix_overlap_data_valid_r || matrix_overlap_write_accept) begin
+                matrix_overlap_data_valid_r <= 1'b1;
+                matrix_overlap_data_r <= {matrix_overlap_word3,matrix_overlap_word2,
+                                          matrix_overlap_word1,matrix_overlap_word0};
+            end
+        end
+    end
+
     // Prefetch kick control (single sequential owner, identical priority to FSM).
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
@@ -1886,7 +1942,7 @@ module ai_tensor_matrix_core #(
                 (fused_requant_output ? (fused_linearized_output_r ? 32'd4 : 32'd16) :
                  (line_store_eligible ? 32'd4 : 32'd1));
         end else if (matrix_overlap_write_accept && !matrix_overlap_write_fault) begin
-            result <= matrix_overlap_word3;
+            result <= matrix_overlap_data_r[127:96];
             element_count <= element_count + 32'd4;
         end
     end
@@ -2104,8 +2160,8 @@ module ai_tensor_matrix_core #(
             gemv_next_panel_kick_pending_r <= 1'b0;
             gemv_panel_advance_pending_r <= 1'b0;
             gemv_k_elements_r <= 16'd0;
-            gemv_b_span_r <= 33'd0;
-            gemv_dst_span_r <= 33'd0;
+            gemv_b_dst_overlap_r <= 1'b0;
+            gemv_b_single_panel_r <= 1'b0;
             watchdog_limit_r <= 32'd0;
             a_batch_base_r <= 32'd0;
             b_batch_base_r <= 32'd0;
@@ -2339,9 +2395,8 @@ module ai_tensor_matrix_core #(
                                 k_words_kfold_padded[15:0] : k_words;
                             gemv_k_elements_r <=
                                 (op_mode == OP_TENSOR_GEMV_KFOLD) ? k_words : 16'd0;
-                            gemv_b_span_r <= (op_mode == OP_TENSOR_GEMV_KFOLD) ?
-                                ({17'd0,k_words} * gemv_b_request_stride) : 33'd0;
-                            gemv_dst_span_r <= ({17'd0,m_size} * {17'd0,n_size}) << 2;
+                            gemv_b_dst_overlap_r <= gemv_b_request_dst_overlap;
+                            gemv_b_single_panel_r <= (m_size > 16'd4) && (n_size <= 16'd16);
                             instance_count_r <= (instance_count == 0) ?
                                                 32'd1 : instance_count;
                             transpose_a_r <= transpose_a;
