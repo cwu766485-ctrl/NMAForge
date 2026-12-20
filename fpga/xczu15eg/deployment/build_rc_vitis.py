@@ -19,7 +19,11 @@ out=Path(os.environ['NMAFORGE_SW_BUILD']).resolve();resume=os.environ.get("NMAFO
 profile=os.environ.get('NMAFORGE_PROFILE','zu15eg_bringup')
 cfg=json.loads((repo/'config/profiles'/f'{profile}.json').read_text());p=cfg['parameters'];f=cfg['fpga']
 freq=int(os.environ.get('NMAFORGE_PL_FREQ_MHZ',f['pl_freq_mhz']))
-actual_hz=inspect(xsa,cfg,freq,True)["actual_pl_hz"]
+actual_hz=inspect(xsa,cfg,freq,bool(f["enable_ila"]))["actual_pl_hz"]
+commit=os.environ.get("NMAFORGE_SW_COMMIT")
+if not commit:
+    commit=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
+if not re.fullmatch(r"[0-9a-f]{40}",commit): raise RuntimeError("Missing full software source commit")
 client=vitis.create_client(port=int(os.environ.get("NMAFORGE_VITIS_PORT","54937")));workspace=out/'workspace';client.set_workspace(str(workspace))
 names=['01_ps_hello','02_ddr_test','03_nma_probe','04_nma_compute','05_nma_dma','06_nma_irq','07_nma_models','nma_v111_full_demo']
 
@@ -104,7 +108,7 @@ try:
                 for group in ('driver','golden','runtime','operators','models','benchmark'):
                     for path in (repo/'sw'/group).glob('*.c'): shutil.copy2(path,src/path.name)
                 shutil.copy2(repo/'sw/baremetal/phase12/model_image.h',src/'model_image.h');shutil.copy2(model/'model_fixture.h',src/'model_fixture.h')
-                (src/'nma_fpga_config.h').write_text(f'#define NMA_FPGA_MMIO_BASE {f["mmio_base"]}u\n#define NMA_FPGA_HW_VERSION {f["hw_version"]}u\n#define NMA_FPGA_SPAD_BYTES_EXPECTED {p["SPAD_WORDS_PER_BANK"]*16}u\n#define NMA_FPGA_CNM {p["ENABLE_CNM"]}u\n#define NMA_FPGA_PL_FREQ_HZ {actual_hz}ULL\n#define NMA_FPGA_IRQ_ID {irq_id}u\n')
+                (src/'nma_fpga_config.h').write_text(f'#define NMA_FPGA_MMIO_BASE {f["mmio_base"]}u\n#define NMA_FPGA_HW_VERSION {f["hw_version"]}u\n#define NMA_FPGA_SPAD_BYTES_EXPECTED {p["SPAD_WORDS_PER_BANK"]*16}u\n#define NMA_FPGA_CNM {p["ENABLE_CNM"]}u\n#define NMA_FPGA_PL_FREQ_HZ {actual_hz}ULL\n#define NMA_FPGA_IRQ_ID {irq_id}u\n#define NMA_RC_BUILD_ID "{commit}"\n')
                 (src/'rc_stage.c').write_text(f'#define RC_STAGE {stage}\n'+(repo/'sw/baremetal/phase12/nma_rc_app.c').read_text())
             linker=unique(location.rglob('lscript.ld'),'generated linker');original_linker=linker.read_text();memory=configure_linker(linker,fsbl,stage)
             component.set_app_config(key='USER_COMPILE_OPTIMIZATION_LEVEL',values='-O2')
@@ -119,10 +123,12 @@ try:
             print(f'RC_APP_MEMORY {name} {memory}',flush=True)
             elf=unique(location.rglob(f'{name}.elf'),'application ELF');shutil.copy2(elf,out/f'{name}.elf');shutil.copy2(linker,out/f'{name}.ld')
             maps=list(location.rglob('*.map'));shutil.copy2(unique(maps,'link map'),out/f'{name}.map')
+            if stage==8: shutil.copy2(src/'nma_fpga_config.h',out/'nma_fpga_build_config.h')
             statuses[name]='PASS'
         except Exception as exc:
             print(f'RC_BUILD_FAIL {name}: {exc}',flush=True);statuses[name]='FAIL'
-    (out/'build_status.json').write_text(json.dumps(dict(xsa_sha256=hashlib.sha256(xsa.read_bytes()).hexdigest(),profiles=profile,stages=statuses),indent=2)+'\n')
+    source_hashes={str(path.relative_to(repo)).replace('\\','/'):hashlib.sha256(path.read_bytes()).hexdigest() for path in (repo/'sw').rglob('*') if path.is_file()}
+    (out/'build_status.json').write_text(json.dumps(dict(xsa_sha256=hashlib.sha256(xsa.read_bytes()).hexdigest(),profiles=profile,git_commit=commit,stages=statuses,source_sha256=source_hashes,model_fixture_sha256=hashlib.sha256((model/'model_fixture.h').read_bytes()).hexdigest()),indent=2)+'\n')
     if any(s!='PASS' for s in statuses.values()): raise RuntimeError('One or more stages failed')
 finally:
     vitis.dispose()

@@ -1,9 +1,9 @@
 param(
   [ValidateSet('Preflight','DryRun','Bringup','Models','Benchmark')][string]$Mode='Preflight',
   [ValidateSet('M0','M3','M4')][string]$Runtime='M3',
-  [string]$PackageDir=(Split-Path -Parent $PSScriptRoot), [string]$Profile='zu15eg_bringup',
-  [int]$Frequency=100, [int]$Spad=0, [string]$Port, [string]$HwServer='tcp:127.0.0.1:3121',
-  [string]$ToolDir=$env:VITIS_ROOT, [string]$Xsct, [string]$Nm, [int]$TimeoutSeconds=600, [string]$Out='deployment_runs',
+  [string]$PackageDir=(Split-Path -Parent $PSScriptRoot), [string]$Profile,
+  [int]$Frequency=0, [int]$Spad=0, [string]$Port, [string]$HwServer='tcp:127.0.0.1:3121',
+  [string]$ToolDir=$env:VITIS_ROOT, [string]$Xsct, [string]$Nm, [int]$TimeoutSeconds=1800, [string]$Out='deployment_runs',
   [int]$Baud=115200, [string]$Python
 )
 $ErrorActionPreference='Stop'
@@ -22,7 +22,7 @@ if (!$Python) {
     }
     if(!$Python){throw 'Python 3.10+ or the Vitis bundled Python is required; set -Python or -ToolDir'}
 }
-$cli=@((Join-Path $PSScriptRoot 'deploy.py'),'--mode',$Mode,'--runtime',$Runtime,'--package',$PackageDir,'--profile',$Profile,'--freq',"$Frequency",'--hw-server',$HwServer,'--timeout',"$TimeoutSeconds",'--baud',"$Baud",'--out',$Out)
-if($Spad){$cli+=@('--spad',"$Spad")}; if($Port){$cli+=@('--port',$Port)}; if($ToolDir){$cli+=@('--tool-dir',$ToolDir)}; if($Xsct){$cli+=@('--xsct',$Xsct)}; if($Nm){$cli+=@('--nm',$Nm)}
+$cli=@((Join-Path $PSScriptRoot 'deploy.py'),'--mode',$Mode,'--runtime',$Runtime,'--package',$PackageDir,'--hw-server',$HwServer,'--timeout',"$TimeoutSeconds",'--baud',"$Baud",'--out',$Out)
+if($PSBoundParameters.ContainsKey('Profile')){$cli+=@('--profile',$Profile)}; if($PSBoundParameters.ContainsKey('Frequency')){$cli+=@('--freq',"$Frequency")}; if($PSBoundParameters.ContainsKey('Spad')){$cli+=@('--spad',"$Spad")}; if($Port){$cli+=@('--port',$Port)}; if($ToolDir){$cli+=@('--tool-dir',$ToolDir)}; if($Xsct){$cli+=@('--xsct',$Xsct)}; if($Nm){$cli+=@('--nm',$Nm)}
 & $Python @cli
 exit $LASTEXITCODE

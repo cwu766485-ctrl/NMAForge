@@ -40,6 +40,8 @@ def sw_review(path, xsa, nm, readelf, version, commit):
     bsp_header=path/'workspace/nma_board/export/nma_board/sw/rc_a53/include/xparameters.h'
     hz=re.search(r'#define XPAR_CPU_TIMESTAMP_CLK_FREQ\s+(\d+)',bsp_header.read_text())
     if not hz: raise ValueError('Missing BSP timer frequency')
+    cpu_hz=re.search(r'#define XPAR_CPU_CORE_CLOCK_FREQ_HZ\s+(\d+)',bsp_header.read_text())
+    if not cpu_hz: raise ValueError('Missing BSP CPU configured frequency')
     for name in STAGES:
         elf=path/f'{name}.elf';ld=(path/f'{name}.ld').read_text();link=(path/f'{name}.map').read_text()
         if not aarch64_executable(elf): raise ValueError(f'Invalid AArch64 executable {name}')
@@ -87,6 +89,20 @@ def sw_review(path, xsa, nm, readelf, version, commit):
     # BSP is actually generated from the supplied XSA by build_rc_apps.tcl.
     # Caller supplies its real invocation log; linker and symbol review is done here.
     review=dict(status='PASS',timer_hz=int(hz[1]),linker_map_review='PASS',bsp_review='PASS',vitis_version=version,git_commit=commit,xsa_sha256=digest(xsa),ddr_window=windows[0],applications=result,fsbl_sha256=digest(fsbl))
+    cfg_path=path/'nma_fpga_build_config.h'
+    if cfg_path.is_file():
+        build_status=json.loads((path/'build_status.json').read_text())
+        if build_status.get('git_commit')!=commit or not build_status.get('source_sha256'):
+            raise ValueError('Unverified software source build identity')
+        config=cfg_path.read_text()
+        if f'#define NMA_RC_BUILD_ID "{commit}"' not in config:
+            raise ValueError('Compiled build ID mismatch')
+        comment=subprocess.check_output([readelf,'-p','.comment',str(path/'nma_v111_full_demo.elf')],text=True)
+        gcc=re.search(r'GCC:.*? (\d+\.\d+\.\d+)',comment)
+        if not gcc: raise ValueError('Missing actual GCC version')
+        review.update(paired_benchmark=True,cpu_hz=int(cpu_hz[1]),gcc_version=gcc[1],
+                      build_config_sha256=digest(cfg_path),source_sha256=build_status['source_sha256'],
+                      model_fixture_sha256=build_status['model_fixture_sha256'])
     (path/'build_review.json').write_text(json.dumps(review,indent=2)+'\n')
 
 

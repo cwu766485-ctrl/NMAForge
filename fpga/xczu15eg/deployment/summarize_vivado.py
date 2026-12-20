@@ -19,6 +19,7 @@ def parse_timing(path):
     hold='WHS(ns)' in header
     result=dict(setup_wns_ns=float(values[0]),setup_tns_ns=float(values[1]),setup_failing_endpoints=int(values[2]),setup_endpoints=int(values[3]))
     if hold: result.update(hold_whs_ns=float(values[4]),hold_ths_ns=float(values[5]),hold_failing_endpoints=int(values[6]),hold_endpoints=int(values[7]))
+    if 'WPWS(ns)' in header: result.update(pulse_wns_ns=float(values[8]),pulse_tns_ns=float(values[9]),pulse_failing_endpoints=int(values[10]))
     for key in ('no_clock','unconstrained_internal_endpoints','no_input_delay','no_output_delay'):
         found=re.search(rf'\b{key}\s*\(\s*(\d+)\s*\)',text)
         if found: result[key]=int(found[1])

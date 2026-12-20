@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from inspect_xsa import inspect
+from paired_uart import parse as parse_pairs, expected_crc, write_results
 from datetime import datetime, timezone
 
 STAGES = ['01_ps_hello', '02_ddr_test', '03_nma_probe', '04_nma_compute',
@@ -92,6 +93,20 @@ def preflight(root, profile, spad, freq, manifest=None):
     xsa=inspect(root/'hw/cimforge_board.xsa',cfg,freq,bool(m['ila']))
     if not xsa['bitstream_in_xsa'] or xsa['actual_pl_hz']!=m.get('actual_pl_hz') or xsa['bit_sha256']!=digest(root/'hw/cimforge_board.bit') or xsa['psu_init_sha256']!=digest(root/'hw/psu_init.tcl'):
         raise DeploymentError('XSA clock or bitstream mismatch')
+    if m.get('paired_benchmark'):
+        if m.get('fully_routed')!='PASS':
+            raise DeploymentError('full routed design gate failed')
+        t=m.get('board_report_summary',{}).get('routed_timing',{})
+        if any(t.get(k)!=0 for k in ('setup_tns_ns','hold_ths_ns','setup_failing_endpoints','hold_failing_endpoints','pulse_tns_ns','pulse_failing_endpoints','no_clock','unconstrained_internal_endpoints')) or t.get('pulse_wns_ns',-1)<0:
+            raise DeploymentError('routed timing endpoint gate failed')
+        b=json.loads((root/'reports/build_review.json').read_text())
+        if (b.get('git_commit')!=m['sw_git_commit'] or b.get('xsa_sha256')!=digest(root/'hw/cimforge_board.xsa') or
+            any(b.get(k)!=m.get(k) for k in ('cpu_hz','timer_hz','gcc_version','paired_benchmark')) or
+            b.get('model_fixture_sha256')!=digest(root/'models/model_fixture.h') or
+            b.get('build_config_sha256')!=digest(root/'models/nma_fpga_build_config.h')):
+            raise DeploymentError('software/XSA/fixture build review mismatch')
+        if b.get('fsbl_sha256')!=digest(root/'sw/cimforge_fsbl.elf') or any(b['applications'][s]['sha256']!=digest(root/f'sw/{s}.elf') for s in STAGES):
+            raise DeploymentError('ELF differs from matched build review')
     return m
 
 def plan(mode):
@@ -166,7 +181,10 @@ def execute(root, args, manifest, out):
             finally:
                 stop.set();reader.join(timeout=2)
         validate_jtag(ran.returncode,jtag.read_text(errors='replace'),nonce)
-        validate_uart(uart.read_text(errors='replace'),stage,nonce,args.runtime,args.mode=='Benchmark')
+        section=validate_uart(uart.read_text(errors='replace'),stage,nonce,args.runtime,args.mode=='Benchmark')
+        if args.mode=='Benchmark' and manifest.get('paired_benchmark'):
+            rows=parse_pairs(section,nonce,manifest,expected_crc(root))
+            write_results(out,rows)
         results.append({'stage':stage,'status':'PASS','nonce':nonce,'uart':uart.name,'jtag':jtag.name})
         (out/'stages.json').write_text(json.dumps(results,indent=2))
     return results
@@ -174,8 +192,8 @@ def execute(root, args, manifest, out):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--mode',choices=['Preflight','DryRun','Bringup','Models','Benchmark'],default='Preflight')
-    p.add_argument('--package',type=Path,default=Path(__file__).resolve().parents[1]);p.add_argument('--profile',default='zu15eg_bringup');p.add_argument('--spad',type=int);p.add_argument('--freq',type=int,default=100)
-    p.add_argument('--runtime',choices=['M0','M3','M4'],default='M3');p.add_argument('--port');p.add_argument('--baud',type=int,default=115200);p.add_argument('--hw-server',default='tcp:127.0.0.1:3121');p.add_argument('--xsct');p.add_argument('--nm');p.add_argument('--tool-dir',type=Path);p.add_argument('--timeout',type=int,default=600);p.add_argument('--out',type=Path,default=Path('deployment_runs'))
+    p.add_argument('--package',type=Path,default=Path(__file__).resolve().parents[1]);p.add_argument('--profile');p.add_argument('--spad',type=int);p.add_argument('--freq',type=int)
+    p.add_argument('--runtime',choices=['M0','M3','M4'],default='M3');p.add_argument('--port');p.add_argument('--baud',type=int,default=115200);p.add_argument('--hw-server',default='tcp:127.0.0.1:3121');p.add_argument('--xsct');p.add_argument('--nm');p.add_argument('--tool-dir',type=Path);p.add_argument('--timeout',type=int,default=1800);p.add_argument('--out',type=Path,default=Path('deployment_runs'))
     a=p.parse_args();root=a.package.resolve();out=a.out.resolve()/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ');out.mkdir(parents=True)
     if a.tool_dir:
         if not a.xsct:
@@ -187,6 +205,9 @@ def main():
     report={'domain':'Offline Deployment Rehearsal' if a.mode in ('Preflight','DryRun') else 'Actual FPGA Measurement','mode':a.mode,'status':'BLOCKED','plan':[STAGES[s-1] for s in plan(a.mode)],'runtime':a.runtime}
     try:
         verified=read_verified_manifest(root)
+        if a.profile is None: a.profile=verified['profile']
+        if a.freq is None: a.freq=verified['pl_freq_mhz']
+        if a.spad is None: a.spad=verified['spad_bytes']
         verify_profile(verified,a.profile,a.spad,a.freq)
         if a.xsct or a.nm or a.mode not in ('Preflight','DryRun'):
             report['tools']=check_tools(root,a,verified['vivado_version'])
