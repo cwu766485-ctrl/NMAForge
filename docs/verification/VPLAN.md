@@ -30,6 +30,21 @@ remains an independent acceptance gate.
 Refer to [Phase 12 readiness](V1_11_FPGA_DEPLOYMENT_READINESS.md) and
 [deployment test report](V1_11_DEPLOYMENT_TEST_REPORT.md) for actual evidence.
 
+## V1.11 RC2 deployment acceptance — 2026-12-20
+
+- Gate A: corrected 128 KiB, 100 MHz fully routed PS+PL timing, no setup/hold or
+  pulse violations, zero routing/DRC errors, explicit source and XSA identity.
+- Gate B: independent final-XSA Standalone A53 BSP, FSBL, all eight ELFs, matched
+  manifests, independent Windows/Linux extraction and offline Preflight/DryRun.
+  The 75 MHz RC1b has completed these gates for its own clock and source.
+- Gate C: physical board, 01–06 bring-up, M0/M3 bit-exact full models and three
+  restart epochs with repeated model stability. BOARD REQUIRED.
+- Gate D: physical 30-pair CPU/M0/M3 model and three GEMM comparisons, no fallback,
+  correct counters, nonce and Golden evidence. BOARD REQUIRED.
+
+See [timing closure](timing_closure.md), [final regressions](final_regressions.md),
+[one-click deployment](ONE_CLICK.md) and [board speedup](BOARD_SPEEDUP.md).
+
 ## V1.11 Phase 10/11 supplement — 2026-12-18
 
 Baseline `3fba472e17429e3cede96ebe718028169f56498f`. Phase 10/11 uses
