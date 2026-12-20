@@ -1,0 +1,34 @@
+# V1.11 RC2 timing closure
+
+The target is a single-clock 128 KiB/100 MHz full ZU15EG PS+PL design, CNM=0,
+Matrix B Cache=0, burst=32, 16×16 Matrix, ILA on. The 512 KiB ASIC profile and
+frozen V1.10 remain separate source baselines. The original 75 MHz debug RC1
+passed routed timing and is preserved byte-for-byte.
+
+## Actual reference implementations
+
+See `timing_runs.csv`. Prior 100 MHz placement and route at the older RTL
+snapshot completed with WNS −0.655 ns; a real post-route AggressiveExplore run
+improved that to −0.470 ns. It still has 12,094 failing setup endpoints. The
+reported hold slack is 0.000 ns, with zero hold-failing endpoints. The current
+writeback-pipeline RTL synthesis estimate was −0.477 ns; it is a different
+snapshot and stage. Its earlier route was incomplete. The R1 rerun uses the
+same verified datapath source with a serial build and explicit two-thread
+budget, AltSpreadLogic_high placement, Explore physical optimization, Default
+routing, fresh checkpoints and a distinct directory.
+
+The source hash column is SHA256 of the sorted RTL relative paths, NUL separators
+and per-file SHA256 bytes. This identifies the RTL tree. Board and software
+release manifests additionally verify the complete implementation inputs and
+actual artifacts. `private_stage/` denotes the builder's local native Windows
+staging area. Empty data fields are unmeasured or unavailable.
+
+## Current RC2 R1
+
+The new run was launched on 2026-12-20 with source commit `1707888`. Previous
+source comparison found identical RTL to `c665128b`. The independent old-DCP
+collector first encountered an argument-order failure. The log was preserved;
+the corrected collector runs after the active implementation to avoid two
+concurrent Vivado jobs. `monitor_implementation.ps1` records resource and
+routing evidence every five minutes. It does not terminate a run based on log
+silence. The R1 full routed result is pending, and release gates are open.
