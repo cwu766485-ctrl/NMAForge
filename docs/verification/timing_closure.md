@@ -54,3 +54,29 @@ The single native run began at 18:01 CST with the corrected old-DCP diagnostic
 collector followed by the same clean board implementation. The independent
 75 MHz RC1b offline release passed before the new physical run. No 100 MHz
 release claim is made from the previous incomplete placement.
+
+### Older routed path collection
+
+The corrected serial diagnostic completed with actual Vivado exit 0 at 18:14.
+It enumerated 12,094 unique failing setup endpoints with a 20,000-path cap,
+matching the report's authoritative setup failing-endpoint count; the hold
+sample contains zero violations. The detailed setup100, hold50, congestion,
+fanout, methodology, route and DRC reports and worst-20 CSV remain in the local
+R1 evidence. The five largest setup groups by sampled negative-slack sum are:
+
+| Source | Destination / pin | Unique endpoints | Worst ns | Negative sum ns |
+|---|---|---:|---:|---:|
+| Matrix core | DMA CE | 3,611 | -0.461 | -624.338 |
+| Matrix core | Matrix core CE | 2,277 | -0.464 | -352.497 |
+| Matrix core | MAC array D | 2,204 | -0.451 | -268.178 |
+| Matrix core | MAC array CE | 2,790 | -0.303 | -229.668 |
+| Matrix core | Matrix core D | 525 | -0.445 | -74.855 |
+
+The single worst path is Matrix accumulator to SPAD RAMB36E2 data input:
+32 logic levels, 2.774 ns logic and 7.087 ns route delay (71.869%), WNS
+−0.470 ns. The old design also reports a 20,224-load accumulator control
+register and 10,251-load matrix overlap launch network. These observations
+motivate the already-integrated command predicate and local writeback pipeline.
+They describe the older routed checkpoint and cannot establish the corrected
+candidate's critical endpoints. The corrected fresh implementation began after
+the diagnostic exited, with no second concurrent Vivado run.

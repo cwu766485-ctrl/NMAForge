@@ -9,14 +9,14 @@ import re
 
 def module(pin):
     parts=pin.split('/')
-    for name in ('tensor_matrix_u','mac_array_u','scratchpad_u','spad_subsystem_u','dma_u','command_processor_u','control_fabric_u','compute_cluster_u'):
+    for name in ('mac_array_u','tensor_matrix_u','scratchpad_u','spad_subsystem_u','dma_u','command_processor_u','control_fabric_u','compute_cluster_u'):
         if name in parts:
             return name
     return '/'.join(parts[:-2]) or pin
 
 
 def endpoint_kind(pin):
-    leaf=pin.rsplit('/',1)[-1]
+    leaf=re.sub(r'\[\d+\]$','',pin.rsplit('/',1)[-1])
     if re.match(r'^(ADDR|DI|DO|WE|EN)[A-Z0-9]*',leaf): return 'memory/'+leaf
     return leaf if leaf in ('D','CE','R','S','C') else leaf
 
