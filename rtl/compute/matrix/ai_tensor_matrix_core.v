@@ -916,16 +916,16 @@ module ai_tensor_matrix_core #(
     wire [255:0] write_acc_line = array_accumulator_vector[
         (write_index0 >> 2)*256 +: 256];
     wire signed [63:0] write_acc0 = gemv_kfold_r ?
-        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col) :
+        gemv_reduced_accumulator(array_accumulator_vector,writeback_fetch_row,writeback_fetch_col) :
         $signed(write_acc_line[0 +: 64]);
     wire signed [63:0] write_acc1 = gemv_kfold_r ?
-        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+1) :
+        gemv_reduced_accumulator(array_accumulator_vector,writeback_fetch_row,writeback_fetch_col+1) :
         $signed(write_acc_line[64 +: 64]);
     wire signed [63:0] write_acc2 = gemv_kfold_r ?
-        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+2) :
+        gemv_reduced_accumulator(array_accumulator_vector,writeback_fetch_row,writeback_fetch_col+2) :
         $signed(write_acc_line[128 +: 64]);
     wire signed [63:0] write_acc3 = gemv_kfold_r ?
-        gemv_reduced_accumulator(writeback_fetch_row,writeback_fetch_col+3) :
+        gemv_reduced_accumulator(array_accumulator_vector,writeback_fetch_row,writeback_fetch_col+3) :
         $signed(write_acc_line[192 +: 64]);
     wire signed [31:0] write_bias0 =
         bias_enable_r ? bias_words_r[writeback_fetch_col] : 32'sd0;
@@ -1068,6 +1068,9 @@ module ai_tensor_matrix_core #(
     endfunction
 
     function signed [63:0] gemv_reduced_accumulator;
+        // Explicit data dependency: the selected coordinates can remain fixed
+        // through the final MAC drain while the accumulator values change.
+        input [ARRAY_SIZE*ARRAY_SIZE*64-1:0] accumulators;
         input [TILE_INDEX_WIDTH-1:0] logical_row;
         input [TILE_INDEX_WIDTH-1:0] logical_col;
         integer fold_lane;
@@ -1078,7 +1081,7 @@ module ai_tensor_matrix_core #(
             for (fold_lane = 0; fold_lane < 4; fold_lane = fold_lane + 1) begin
                 physical_index = ((({28'd0, logical_row} * 4) + fold_lane) * ARRAY_SIZE) +
                                  {28'd0, logical_col};
-                sum = sum + $signed(array_accumulator_vector[
+                sum = sum + $signed(accumulators[
                     physical_index*64 +: 64]);
             end
             gemv_reduced_accumulator = sum;
