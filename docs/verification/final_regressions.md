@@ -72,3 +72,16 @@ uses this same compiled simulator with the actual 128 KiB RTL profile and
 both fixed seeds, covering M0, M3 and M4. It is currently running one case at
 a time. The final profile-specific coverage numbers remain separate from the
 feature-full 300 and ASIC-capacity historical coverage.
+
+At 19:17 CST the corrected full 128 KiB RTL model replay completed 12/12:
+TinyGPT2 and TinyViT, each M0/M3/M4, seeds 20261218 and 20261219. All used the
+full default configurations with per-layer Golden and final exact checks,
+zero CPU GEMM fallback and zero UVM ERROR/FATAL. Actual independent checker
+counts and hardware observations are in `final_model_replay.csv`. M4 retains
+its slightly higher total cycle count in these matched runs. These are RTL
+simulation observations, independent of A53 board speedup measurements.
+
+The new actual product synthesis also reproduced the preceding utilization
+exactly: 103,797 LUTs, 67,535 registers, 35 BRAM tiles, 374 DSPs. This is a
+separate synthesis of the corrected explicit accumulator dependency, with its
+own DCP and source snapshot. Final board timing remains pending.
