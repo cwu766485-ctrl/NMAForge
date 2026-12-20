@@ -61,3 +61,32 @@ The portable 75 MHz fallback RC1 manifest records PASS for full board implementa
 ### 100 MHz bounded timing investigation completion (2026-12-20 12:48 CST)
 
 The two additional full-board routing experiments (128 KiB with and without ILA) were stopped under the documented monitor/resource limits. Both final routed timing results are NOT RUN. An actual independent post-route physical optimization of the preceding fully routed 100 MHz ILA-on checkpoint completed successfully. The final setup WNS/TNS are −0.470/−1,650.893 ns with 12,094 setup-failing endpoints; WHS/THS 0.000/0 with zero hold-failing endpoints. All 167,124 routable nets routed, zero DRC errors and zero no-clock/unconstrained internal endpoints. The timing release gate is FAIL. The diagnostic updated DCP is retained without a new deployment package. The actual 75 MHz RC1 ZIP was rechecked by SHA256 and ZIP CRC and remains the deployment artifact that passes the offline release gate. No physical-board measurements were performed.
+
+### RC1b actual matched 75 MHz rebuild (2026-12-20 18:03 CST)
+
+The independent RC1b deployment package is PASS. It retains the original
+128 KiB/75 MHz/ILA-on hardware and its exact XSA/bitstream/PSU_INIT/ILA assets
+from commit `6087ca7a`. Vitis Unified 2026.1 regenerated the actual Standalone
+BSP and FSBL and compiled all eight AArch64 applications from software commit
+`50c5753451d3fbf9b1525e76ab3ae0decd961d0f`. GCC 13.4.0, actual `-O2` compile
+command, linker maps, ELF symbols, load segments, board configuration header,
+software source hashes and model fixture hash were reviewed. Configured PL
+clock 74,999,252 Hz, A53 BSP timer 33,333,000 Hz, configured CPU clock
+1,333,320,068 Hz. The actual reserved DDR range is unchanged.
+
+`NMAForge_V1.11_ZU15EG_RC1b.zip` has SHA256
+`4fd320bf76b2a21eaec453ff4364f39dc23120c81f66ebf881c904daffb123e7`.
+ZIP CRC, manifest and SHA checks, fresh Linux Preflight/DryRun and fresh native
+Windows Preflight/DryRun all passed. Windows tool detection was actual XSDB
+2026.1, GNU nm 2.32 and pyserial 3.5. Eight actual-package negative rehearsals
+rejected wrong profile/SPAD/frequency, missing ELF, wrong hash, an ELF swapped
+with its manifest hash updated, the wrong build configuration header and a zero
+timer. Separate synthetic parser tests also passed. The original RC1 ZIP hash
+was rechecked and is unchanged. The new archive does not require a Vivado
+project directory or Vitis build at deployment time.
+
+The package provides Stage 8 paired CPU/M0/M3 Benchmark and Stage 7 repeated
+model Stability. Both are BOARD REQUIRED. The exact archived manifest is
+`V1_11_BUILD_MANIFEST_RC1b.json`. Its actual hardware timing and software
+compilation evidence are offline; acceleration factors and board frequency
+measurements remain unmeasured.

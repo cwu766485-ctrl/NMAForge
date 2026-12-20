@@ -48,3 +48,9 @@ RTL passes the original failing seed, focused core checks and top smoke. The
 next physical implementation will use that corrected source in a new directory
 with the same two-thread serial strategy. The independent RC1b A53 rebuild
 against the existing timing-closed 75 MHz XSA was launched after R1 exited.
+
+The corrected physical source is frozen at `51a28a9a` (RTL fix `50ad4173`).
+The single native run began at 18:01 CST with the corrected old-DCP diagnostic
+collector followed by the same clean board implementation. The independent
+75 MHz RC1b offline release passed before the new physical run. No 100 MHz
+release claim is made from the previous incomplete placement.

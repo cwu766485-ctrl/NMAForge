@@ -56,3 +56,10 @@ this is a local arithmetic proof, with dynamic coordinates covered by the
 actual VCS tests. The updated core checker independently sums the four lanes.
 Two core seeds passed 36/36 cases, 80 faults, 12 GEMV shape bins and 51,948
 payload checks. Top smoke also passed. The fresh legacy replay is running.
+
+At 18:01 CST the corrected full feature-full legacy regression completed
+300/300 with actual merged URG coverage: line 79.97%, condition 66.81%,
+branch 71.72%, toggle 60.79%, FSM 30.18% and group 74.83%. The first 299/300
+run and independent Golden failure are preserved. The corrected 128 KiB
+1,000-case coverage replay has been launched. The matching 75 MHz RC1b BSP,
+FSBL and all eight AArch64 ELF builds have also passed actual build review.
