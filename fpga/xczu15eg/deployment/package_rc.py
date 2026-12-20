@@ -62,7 +62,7 @@ def main():
     for filename in ('ai_accel_rtl.tcl','README.md','BOARD_REFERENCE.md'):
         shutil.copy2(hardware_repo/'fpga/xczu15eg'/filename,out/'source/fpga/xczu15eg'/filename)
     docs_dir=a.docs_dir.resolve() if a.docs_dir else repo/'docs/verification'
-    for filename in ('V1_11_FPGA_DEPLOYMENT_READINESS.md','V1_11_BOARD_BRINGUP_CHECKLIST.md','V1_11_FPGA_DEBUG_GUIDE.md','V1_11_DEPLOYMENT_TEST_REPORT.md','ONE_CLICK.md','timing_closure.md','final_regressions.md','KNOWN_LIMITS.md'):
+    for filename in ('V1_11_FPGA_DEPLOYMENT_READINESS.md','V1_11_BOARD_BRINGUP_CHECKLIST.md','V1_11_FPGA_DEBUG_GUIDE.md','V1_11_DEPLOYMENT_TEST_REPORT.md','ONE_CLICK.md','timing_closure.md','timing_runs.csv','final_regressions.md','KNOWN_LIMITS.md'):
         path=docs_dir/filename
         if path.is_file(): shutil.copy2(path,out/filename)
     reports=out/'reports';reports.mkdir()

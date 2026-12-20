@@ -49,9 +49,11 @@ def parse(section, nonce, manifest, expected, domain="BOARD"):
             raise ValueError('benchmark matrix counter mismatch')
         if mode=='M0' and any((dr,dw)) or mode=='M3' and not (dr and dw):
             raise ValueError('benchmark DMA counter mismatch')
+        if mode!='CPU' and ticks*int(pl)>=(1<<32)*int(timer):
+            raise ValueError('benchmark interval exceeds 32-bit PL counter range')
         if matrix*int(timer)>(ticks+1)*int(pl):
             raise ValueError('matrix busy exceeds measured wall interval')
-        rows.append(dict(domain=domain,build_id=build,fixture='seed20261218',profile=manifest['profile'],pl_hz=pl,timer_hz=timer,
+        rows.append(dict(domain=domain,build_id=build,fixture=manifest.get('files',{}).get('models/model_fixture.h','seed20261218'),profile=manifest['profile'],pl_hz=pl,timer_hz=timer,
                          run_id=nonce,cpu_build=f'GCC {gcc} -O2',cache_policy='warm',model=w,mode=mode,phase=phase,pair=pair,
                          ticks=ticks,output_hash=crc,fallback=fallback,matrix_cycles=matrix,matrix_mac_cycles=mac,
                          dma_read_bytes=dr,dma_write_bytes=dw,useful_macs=useful,issued_shape_macs=issued,cpu_hz=cpu,**{'pass':1}))
@@ -72,4 +74,5 @@ def write_results(out, rows):
     kernels=[r for r in rows if r['phase']==2 and r['model'] in KERNELS]
     write('paired_samples.csv',models);write('kernel.csv',kernels)
     summary=analyze(models);summary['kernels']=analyze(kernels,KERNELS)['models']
+    summary['initial_post_validation_us']={work:{r['mode']:int(r['ticks'])*1e6/int(r['timer_hz']) for r in rows if r['model']==work and r['phase']==0} for work in WORKLOADS}
     (out/'paired_summary.json').write_text(json.dumps(summary,indent=2,allow_nan=False)+'\n')

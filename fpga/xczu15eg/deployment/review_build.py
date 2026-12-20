@@ -102,6 +102,10 @@ def sw_review(path, xsa, nm, readelf, version, commit):
         comment=subprocess.check_output([readelf,'-p','.comment',str(path/'nma_v111_full_demo.elf')],text=True)
         gcc=re.search(r'GCC:.*? (\d+\.\d+\.\d+)',comment)
         if not gcc: raise ValueError('Missing actual GCC version')
+        commands=json.loads((path/'workspace/nma_v111_full_demo/build/compile_commands.json').read_text())
+        app_commands=[r['command'] for r in commands if Path(r['file'].replace('\\','/')).name=='rc_stage.c']
+        if len(app_commands)!=1 or not re.search(r'\s-O2(?:\s|$)',app_commands[0]):
+            raise ValueError('Missing actual -O2 application compiler evidence')
         review.update(paired_benchmark=True,cpu_hz=int(cpu_hz[1]),gcc_version=gcc[1],
                       build_config_sha256=digest(cfg_path),source_sha256=build_status['source_sha256'],
                       model_fixture_sha256=build_status['model_fixture_sha256'])
