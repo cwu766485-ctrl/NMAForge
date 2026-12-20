@@ -24,6 +24,7 @@
 volatile uint32_t nma_rc_result __attribute__((aligned(64))) = 0xffffffffu;
 volatile uint32_t nma_rc_runtime __attribute__((aligned(64))) = 3u;
 volatile uint32_t nma_rc_nonce __attribute__((aligned(64)));
+volatile uint32_t nma_rc_repeats __attribute__((aligned(64))) = 1u;
 /* Linker owns these disjoint aligned ranges. No arbitrary physical DDR writes. */
 static uint32_t ddr_test[16384] __attribute__((aligned(64)));
 static uint8_t dma_workspace[0x60000] __attribute__((aligned(64)));
@@ -282,6 +283,7 @@ int main(void)
 #if defined(__aarch64__) && !defined(NMA_XILINX_HOST_STUB)
     Xil_DCacheInvalidateRange((INTPTR)&nma_rc_nonce,sizeof(nma_rc_nonce));
     Xil_DCacheInvalidateRange((INTPTR)&nma_rc_runtime,sizeof(nma_rc_runtime));
+    Xil_DCacheInvalidateRange((INTPTR)&nma_rc_repeats,sizeof(nma_rc_repeats));
 #endif
     printf("RC_BEGIN stage=%u nonce=%08x\n",RC_STAGE,(unsigned)nma_rc_nonce);
     if(RC_STAGE==1) printf("RC_PS_HELLO timer_hz=%llu\n",(unsigned long long)nma_hal_xilinx_timer_hz());
@@ -290,7 +292,14 @@ int main(void)
         if(RC_STAGE==4 || RC_STAGE==8) rc=compute();
         if(!rc && (RC_STAGE==5 || RC_STAGE==8)) rc=dma();
         if(!rc && RC_STAGE==6) rc=irq();
-        if(!rc && (RC_STAGE==7 || RC_STAGE==8)) rc=models();
+        if(!rc && RC_STAGE==7) {
+            if(nma_rc_repeats<1 || nma_rc_repeats>100) rc=1;
+            for(unsigned i=1;!rc && i<=nma_rc_repeats;++i) {
+                rc=models();
+                if(!rc && nma_rc_repeats>1) printf("RC_STABILITY %u PASS\n",i);
+            }
+        }
+        if(!rc && RC_STAGE==8) rc=models();
         if(!rc && RC_STAGE==8) rc=paired_benchmark((uintptr_t)dma_workspace);
     }}
     nma_rc_result=(uint32_t)rc;

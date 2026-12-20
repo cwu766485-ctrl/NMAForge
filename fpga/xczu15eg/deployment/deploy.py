@@ -110,9 +110,9 @@ def preflight(root, profile, spad, freq, manifest=None):
     return m
 
 def plan(mode):
-    return list(range(1,7)) if mode=='Bringup' else [7] if mode=='Models' else [8] if mode=='Benchmark' else list(range(1,9))
+    return list(range(1,7)) if mode=='Bringup' else [7] if mode in ('Models','Stability') else [8] if mode=='Benchmark' else list(range(1,9))
 
-def validate_uart(text, stage, nonce, runtime, benchmark=False):
+def validate_uart(text, stage, nonce, runtime, benchmark=False, repeats=1):
     begin=f'RC_BEGIN stage={stage} nonce={nonce}'
     end=f'RC_END stage={stage} nonce={nonce} result=0'
     lines=[x.strip() for x in text.splitlines()]
@@ -121,6 +121,11 @@ def validate_uart(text, stage, nonce, runtime, benchmark=False):
     section=lines[lines.index(begin):lines.index(end)+1]
     if any('RC_CHECK_FAIL' in x for x in section):
         raise DeploymentError('Golden or application mismatch')
+    if stage==7 and repeats>1:
+        expected=[line for i in range(1,repeats+1) for line in (f'RC_MODEL TinyGPT2 {runtime} PASS',f'RC_MODEL TinyViT {runtime} PASS',f'RC_STABILITY {i} PASS')]
+        if [line for line in section if line.startswith(('RC_MODEL ','RC_STABILITY '))]!=expected:
+            raise DeploymentError('stability iteration or Golden mismatch')
+        return section
     if stage in (7,8):
         for model in ('TinyGPT2','TinyViT'):
             if section.count(f'RC_MODEL {model} {runtime} PASS')!=1:
@@ -164,8 +169,9 @@ def execute(root, args, manifest, out):
     if not args.port or not args.xsct or not args.nm:
         raise DeploymentError('actual deployment requires --port, --xsct and --nm')
     results=[]
-    for stage in plan(args.mode):
-        nonce=secrets.token_hex(4); uart=out/f'{stage:02}_uart.log'; jtag=out/f'{stage:02}_jtag.log'
+    for cold,stage in ((cold,stage) for cold in range(1,args.cold_runs+1) for stage in plan(args.mode)):
+        nonce=secrets.token_hex(4); prefix=f'{stage:02}' if args.cold_runs==1 else f'{stage:02}_run{cold:02}'
+        uart=out/f'{prefix}_uart.log'; jtag=out/f'{prefix}_jtag.log'
         stop=threading.Event()
         with serial.Serial(args.port,args.baud,timeout=0.2) as ser, uart.open('wb') as log:
             ser.reset_input_buffer()
@@ -173,7 +179,7 @@ def execute(root, args, manifest, out):
                 while not stop.is_set():
                     log.write(ser.read(4096));log.flush()
             reader=threading.Thread(target=collect,daemon=True);reader.start()
-            env=os.environ.copy();env.update(RC_PACKAGE=str(root),RC_STAGE=str(stage),RC_ELF=str(root/'sw'/f'{STAGES[stage-1]}.elf'),RC_NONCE=nonce,RC_RUNTIME=args.runtime[1:],RC_NM=args.nm,RC_SERVER=args.hw_server,RC_TIMEOUT=str(args.timeout),RC_PART=manifest['part'].split('-')[0],RC_SPAD=str(manifest['spad_bytes']),RC_VERSION=str(manifest['hw_version']))
+            env=os.environ.copy();env.update(RC_PACKAGE=str(root),RC_STAGE=str(stage),RC_ELF=str(root/'sw'/f'{STAGES[stage-1]}.elf'),RC_NONCE=nonce,RC_RUNTIME=args.runtime[1:],RC_REPEATS=str(args.repeats if args.mode=='Stability' else 1),RC_NM=args.nm,RC_SERVER=args.hw_server,RC_TIMEOUT=str(args.timeout),RC_PART=manifest['part'].split('-')[0],RC_SPAD=str(manifest['spad_bytes']),RC_VERSION=str(manifest['hw_version']))
             try:
                 with jtag.open('w') as f:
                     ran=subprocess.run([args.xsct,str(root/'deploy'/'jtag_rc.tcl')],env=env,stdout=f,stderr=subprocess.STDOUT,timeout=args.timeout+180)
@@ -181,20 +187,24 @@ def execute(root, args, manifest, out):
             finally:
                 stop.set();reader.join(timeout=2)
         validate_jtag(ran.returncode,jtag.read_text(errors='replace'),nonce)
-        section=validate_uart(uart.read_text(errors='replace'),stage,nonce,args.runtime,args.mode=='Benchmark')
+        section=validate_uart(uart.read_text(errors='replace'),stage,nonce,args.runtime,args.mode=='Benchmark',args.repeats if args.mode=='Stability' else 1)
         if args.mode=='Benchmark' and manifest.get('paired_benchmark'):
             rows=parse_pairs(section,nonce,manifest,expected_crc(root))
             write_results(out,rows)
-        results.append({'stage':stage,'status':'PASS','nonce':nonce,'uart':uart.name,'jtag':jtag.name})
+        results.append({'stage':stage,'cold_run':cold,'status':'PASS','nonce':nonce,'uart':uart.name,'jtag':jtag.name})
         (out/'stages.json').write_text(json.dumps(results,indent=2))
     return results
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--mode',choices=['Preflight','DryRun','Bringup','Models','Benchmark'],default='Preflight')
+    p.add_argument('--mode',choices=['Preflight','DryRun','Bringup','Models','Benchmark','Stability'],default='Preflight')
     p.add_argument('--package',type=Path,default=Path(__file__).resolve().parents[1]);p.add_argument('--profile');p.add_argument('--spad',type=int);p.add_argument('--freq',type=int)
     p.add_argument('--runtime',choices=['M0','M3','M4'],default='M3');p.add_argument('--port');p.add_argument('--baud',type=int,default=115200);p.add_argument('--hw-server',default='tcp:127.0.0.1:3121');p.add_argument('--xsct');p.add_argument('--nm');p.add_argument('--tool-dir',type=Path);p.add_argument('--timeout',type=int,default=1800);p.add_argument('--out',type=Path,default=Path('deployment_runs'))
-    a=p.parse_args();root=a.package.resolve();out=a.out.resolve()/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ');out.mkdir(parents=True)
+    p.add_argument('--repeats',type=int,choices=range(2,101),default=100)
+    p.add_argument('--cold-runs',type=int,choices=range(1,4),default=1)
+    a=p.parse_args()
+    if a.cold_runs!=1 and a.mode not in ('Bringup','Stability'): p.error('--cold-runs only supported by Bringup and Stability')
+    root=a.package.resolve();out=a.out.resolve()/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ');out.mkdir(parents=True)
     if a.tool_dir:
         if not a.xsct:
             xsdb=a.tool_dir/'bin'/('xsdb.bat' if os.name=='nt' else 'xsdb')
@@ -212,6 +222,7 @@ def main():
         if a.xsct or a.nm or a.mode not in ('Preflight','DryRun'):
             report['tools']=check_tools(root,a,verified['vivado_version'])
         m=preflight(root,a.profile,a.spad,a.freq,verified)
+        if a.mode=='Stability' and not m.get('paired_benchmark'): raise DeploymentError('Stability requires the RC1b/RC2 application')
         if a.mode in ('Preflight','DryRun'): report['status']='PASS'
         else: report['stages']=execute(root,a,m,out);report['status']='PASS'
     except (DeploymentError,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as e:

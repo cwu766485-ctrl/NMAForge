@@ -44,6 +44,9 @@ proc deploy_stage {} {
     bpremove $bp
     mwr [symaddr nma_rc_nonce] 0x$::env(RC_NONCE)
     mwr [symaddr nma_rc_runtime] $::env(RC_RUNTIME)
+    if {$::env(RC_STAGE) == 7 && [info exists ::env(RC_REPEATS)] && $::env(RC_REPEATS) > 1} {
+        mwr [symaddr nma_rc_repeats] $::env(RC_REPEATS)
+    }
     set bp [bpadd -addr &_exit]
     configparams force-mem-access 0
     con -block -timeout $::env(RC_TIMEOUT)

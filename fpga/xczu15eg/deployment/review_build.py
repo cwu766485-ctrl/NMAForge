@@ -91,6 +91,8 @@ def sw_review(path, xsa, nm, readelf, version, commit):
     review=dict(status='PASS',timer_hz=int(hz[1]),linker_map_review='PASS',bsp_review='PASS',vitis_version=version,git_commit=commit,xsa_sha256=digest(xsa),ddr_window=windows[0],applications=result,fsbl_sha256=digest(fsbl))
     cfg_path=path/'nma_fpga_build_config.h'
     if cfg_path.is_file():
+        if not re.search(r'\bnma_rc_repeats$',(path/'07_nma_models.nm.txt').read_text(),re.M):
+            raise ValueError('Missing stability control ELF symbol')
         build_status=json.loads((path/'build_status.json').read_text())
         if build_status.get('git_commit')!=commit or not build_status.get('source_sha256'):
             raise ValueError('Unverified software source build identity')

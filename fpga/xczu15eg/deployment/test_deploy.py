@@ -53,6 +53,11 @@ class Rehearsal(unittest.TestCase):
     def test_success(self):
         deploy.validate_uart(self.good,7,'aabbccdd','M3',True)
         deploy.validate_jtag(0,'RC_JTAG_PASS nonce=aabbccdd','aabbccdd')
+    def test_stability(self):
+        good='RC_BEGIN stage=7 nonce=aabbccdd\n'+''.join(f'RC_MODEL TinyGPT2 M3 PASS\nRC_MODEL TinyViT M3 PASS\nRC_STABILITY {i} PASS\n' for i in range(1,4))+'RC_END stage=7 nonce=aabbccdd result=0\n'
+        deploy.validate_uart(good,7,'aabbccdd','M3',repeats=3)
+        with self.assertRaisesRegex(deploy.DeploymentError,'stability'):
+            deploy.validate_uart(good.replace('RC_STABILITY 2 PASS',''),7,'aabbccdd','M3',repeats=3)
     def test_unsafe_path(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(deploy.DeploymentError,'unsafe'): deploy.verify_files(Path(d),{'../fixture.dat':'bad'},[])
