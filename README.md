@@ -17,13 +17,17 @@ external-memory traffic.
 
 ## V1.11 Phase 12 FPGA deployment readiness
 
-The ZU15EG bring-up configuration uses the ASIC functional parameters,
-512 KiB SPAD and a single 100 MHz PL clock with ILA enabled. M0 is the
+The FPGA release candidates use the ASIC functional parameters and a 128 KiB
+SPAD with a single PL clock. RC1 is the timing-closed 75 MHz debug profile and
+RC2 targets 100 MHz with ILA enabled. The ASIC product configuration retains
+512 KiB SPAD. M0 is the
 bring-up Runtime, M3 the preferred measured RTL mode, and M4 the
 experimental comparison. See [deployment readiness](docs/verification/V1_11_FPGA_DEPLOYMENT_READINESS.md),
 [board checklist](docs/verification/V1_11_BOARD_BRINGUP_CHECKLIST.md), and
 [debug guide](docs/verification/V1_11_FPGA_DEBUG_GUIDE.md). The portable
 JTAG controller and offline tests are under `fpga/xczu15eg/deployment/`.
+See [one-click deployment](docs/verification/ONE_CLICK.md) for the portable
+bring-up, paired A53 benchmark and repeated model stability commands.
 
 ## V1.11 software-driven verification
 

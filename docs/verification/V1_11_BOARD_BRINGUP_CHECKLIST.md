@@ -35,3 +35,10 @@ Linux uses `deploy/deploy.sh --mode Bringup --port /dev/ttyUSB0 --tool-dir /path
 For the 128 KiB, 75 MHz fallback package, append `-Profile zu15eg_bringup_128k -Frequency 75 -Spad 131072` to each PowerShell command (Linux `--profile zu15eg_bringup_128k --freq 75 --spad 131072`). The actual configured clock is 74,999,252 Hz. All board checks remain BOARD REQUIRED.
 
 All operations use volatile JTAG loading. If the board fails a stage, preserve the logs and stop before changing clock, reset or memory parameters. Use a separately verified profile package for the smaller SPAD option.
+
+## RC1b / RC2 paired verification
+
+Follow [ONE_CLICK.md](ONE_CLICK.md) from an independently extracted, released
+archive. Benchmark requires CPU, M0 and M3 for both full models and all three
+GEMM shapes. Stability alternates the two model checks 100 times per restart
+epoch; use three separate restart epochs. Both remain BOARD REQUIRED.
