@@ -39,6 +39,9 @@ module ai_descriptor_validator (
     assign op_valid = ((op >= 8'h10) && (op <= 8'h17)) ||
                       (op == 8'h20) || (op == 8'h21) ||
                       ((op >= 8'h30) && (op <= 8'h3b)) ||
+`ifdef AI_ENABLE_SFU_GELU_RQ
+                      (op == 8'h3c) ||
+`endif
                       ((op >= 8'h43) && (op <= 8'h44)) ||
                       is_macro || (op == 8'h50) || (op == 8'h51) ||
                       (op == 8'h52) || (op == 8'h53) || (op == 8'h60);
@@ -46,7 +49,11 @@ module ai_descriptor_validator (
     assign is_tensor_matrix = (op == 8'h30) || (op == 8'h31) ||
                               (op == 8'h52) ||
                               (op == 8'h53);
-    assign is_tensor_sfu = (op >= 8'h32) && (op <= 8'h3b);
+    assign is_tensor_sfu = (op >= 8'h32) && (op <= 8'h3b)
+`ifdef AI_ENABLE_SFU_GELU_RQ
+                          || (op == 8'h3c)
+`endif
+                          ;
     wire is_bf16_dot = (op == 8'h50);
     wire is_fp16_dot = (op == 8'h51);
     wire is_fp_dot = is_bf16_dot || is_fp16_dot;
@@ -306,7 +313,18 @@ module ai_descriptor_validator (
         !(flags[7] && ((op == 8'h30) || (op == 8'h31)) &&
           ((|dst[3:0]) || ((batch_count > 16'd1) && (|dst_stride[3:0]))));
 
-    assign descriptor_invalid = !op_valid || !dimensions_valid ||
+    wire [32:0] fusion_s_end = {1'b0,src0} + ({17'd0,length} << 2);
+    wire [32:0] fusion_d_end = {1'b0,dst} + {17'd0,length};
+    wire fusion_fields_valid = (op != 8'h3c) ||
+        ((version == 8'd7) && (flags == 8'h90) && !bias_enable &&
+         (src1 == 0) && (bias_base == 0) && (m_size == 1) && (n_size == 1) &&
+         (length >= 4) && (length <= 1024) && (length[1:0] == 0) &&
+         (activation == 0) && (aux0 == 0) && (src0_stride == 0) &&
+         (src1_stride == 0) && (dst_stride == 0) &&
+         (batch_count == 0) && (head_count == 0) &&
+         (fusion_s_end <= 33'd524288) && (fusion_d_end <= 33'd524288) &&
+         ((fusion_s_end <= {1'b0,dst}) || (fusion_d_end <= {1'b0,src0})));
+    assign descriptor_invalid = !fusion_fields_valid || !op_valid || !dimensions_valid ||
                                 !version_valid ||
                                 (flags[6] && !ln_tile_a_fields_valid) ||
                                 (((op == 8'h36) || (op == 8'h35)) && flags[5] &&

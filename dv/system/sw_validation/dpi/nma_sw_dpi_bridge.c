@@ -1,3 +1,6 @@
+#include <stdlib.h>
+#include "nma_operators.h"
+extern int sw_val_run_r2(nma_dev_t *,uint32_t,uint32_t);
 #include <stdio.h>
 #include <string.h>
 #include "svdpi.h"
@@ -101,6 +104,8 @@ static int run_cnm_disabled_check(nma_dev_t *dev)
     return 0;
 }
 
+extern int sw_val_run_r3(nma_dev_t *,uint32_t,uint32_t);
+
 void nma_sw_test_entry(const char *test_name, unsigned int seed,
                        unsigned int case_id, int *rc)
 {
@@ -116,7 +121,63 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
         return;
     }
 
-    if (strcmp(test_name, "smoke") == 0) {
+    const char *policy = getenv("NMA_R2");
+    if (!policy) policy = "0";
+    if (policy[0] < '0' || policy[0] > '5' || policy[1]) { *rc=98; return; }
+    nma_r2_select((unsigned)(policy[0]-'0'));
+    printf("[R2_POLICY] variant=%s\n",policy);
+    const char *r3 = getenv("NMA_R3");
+    if(!r3)r3="0";
+    if(r3[0]<'0'||r3[0]>'9'||r3[1]){*rc=98;return;}
+    nma_r3_select((unsigned)(r3[0]-'0'));
+    printf("[R3_POLICY] variant=%s\n",r3);
+    const char *r4=getenv("NMA_R4");
+    if(!r4)r4="0";
+    if(r4[0]<'0'||r4[0]>'9'||r4[1]){*rc=98;return;}
+    nma_r4_select((unsigned)(r4[0]-'0'));
+    printf("[R4_POLICY] variant=%s\n",r4);
+    const char *r5=getenv("NMA_R5");
+    if(!r5)r5="0";
+    if(r5[0]<'0'||r5[0]>'6'||r5[1]){*rc=98;return;}
+    nma_r5_select((unsigned)(r5[0]-'0'));
+    if (strcmp(test_name, "r5_wide") == 0) {
+        extern int sw_val_run_r5_wide(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r5_wide(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r5_fault") == 0) {
+        extern int sw_val_run_r5_fault(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r5_fault(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r5_weight_model") == 0) {
+        extern int sw_val_run_r5_weight_model(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r5_weight_model(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_cache_life") == 0) {
+        extern int sw_val_run_r4_cache_life(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_cache_life(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_cpl_full") == 0) {
+        extern int sw_val_run_r4_cpl_full(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_cpl_full(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_chain_fault") == 0) {
+        extern int sw_val_run_r4_chain_fault(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_chain_fault(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_weight_model") == 0) {
+        extern int sw_val_run_r4_weight_model(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_weight_model(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_weight_life") == 0) {
+        extern int sw_val_run_r4_weight_life(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_weight_life(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_fusion") == 0) {
+        extern int sw_val_run_r4_fusion(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_fusion(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_ln") == 0) {
+        extern int sw_val_run_r4_ln(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_ln(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r4_weight") == 0) {
+        extern int sw_val_run_r4_weight(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r4_weight(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r3_sm") == 0) {
+        status=sw_val_run_r3(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r2_ln") == 0) {
+        status = sw_val_run_r2(&dev,seed,case_id);
+    } else if (strcmp(test_name, "smoke") == 0) {
         status = run_smoke(&dev);
     } else if (strcmp(test_name, "cnm_disabled") == 0) {
         status = run_cnm_disabled_check(&dev);

@@ -17,7 +17,12 @@
 // they do not create unbounded combinational timing paths.
 module ai_tensor_sfu_core #(
     // 1: eligible commands use ai_tensor_sfu_stream; 0: legacy FSM only.
-    parameter integer FAST_PATH_ENABLE_P = 1
+    parameter integer FAST_PATH_ENABLE_P = 1,
+`ifdef AI_ENABLE_SFU_GELU_RQ
+    parameter integer ENABLE_SFU_GELU_RQ = 1
+`else
+    parameter integer ENABLE_SFU_GELU_RQ = 0
+`endif
 )(
     input  wire        clk,
     input  wire        resetn,
@@ -383,7 +388,17 @@ module ai_tensor_sfu_core #(
     wire fp_common_ok = (FAST_PATH_ENABLE != 0) && (length != 0) &&
                         !input_alignment_error && !pack_tile_config_error &&
                         !repack_config_error && !input_tile_a;
+    wire fused_request = ENABLE_SFU_GELU_RQ != 0 && op_mode == 8'h3c;
+    wire fused_fields_ok = length != 0 && length[1:0] == 0 &&
+        length <= 16'd1024 && pack_enable && act_flag && !pack_tile_a &&
+        !beta_enable && !input_tile_a && src1_base == 0 && beta_base == 0 &&
+        src0_stride == 0 && epsilon == 0 && m_size == 1 && n_size == 1 &&
+        src0_base[1:0] == 0 && dst_base[1:0] == 0 &&
+        ({2'd0,src0_base}+fp_len_bytes <= 34'd524288) &&
+        ({2'd0,dst_base}+{18'd0,length} <= 34'd524288) &&
+        fp_disjoint(src0_base,fp_len_bytes,dst_base,{18'd0,length});
     wire stream_eligible = fp_common_ok && (
+        (fused_request && fused_fields_ok) ||
         ((op_mode == OP_RESIDUAL_I32) && fp_dst_src0_ok && fp_dst_src1_ok) ||
         ((op_mode == OP_GELU_Q8_8) && fp_dst_src0_ok &&
          (!act_flag || ((src1_base[1:0] == 2'b00) &&
@@ -396,7 +411,7 @@ module ai_tensor_sfu_core #(
          fp_softmax_fits && fp_dst_src0_ok));
     wire stream_start = start && (state_r == ST_IDLE) && !s_busy && stream_eligible;
 
-    ai_tensor_sfu_stream #(.CACHE_DEPTH(FAST_CACHE_DEPTH), .CACHE_AW(10)) stream_u(
+    ai_tensor_sfu_stream #(.CACHE_DEPTH(FAST_CACHE_DEPTH), .CACHE_AW(10), .ENABLE_SFU_GELU_RQ(ENABLE_SFU_GELU_RQ)) stream_u(
         .clk(clk), .resetn(resetn), .start(stream_start), .abort(abort),
         .op_mode(op_mode), .src0_base(src0_base), .src1_base(src1_base),
         .beta_base(beta_base), .beta_enable(beta_enable), .pack_enable(pack_enable),
@@ -628,7 +643,7 @@ module ai_tensor_sfu_core #(
                         max_r<=32'sh8000_0000; sum_exp_r<=0; sum_sq_r<=0; sum_x_r<=0;
                         mean_r<=0; beta_r<=0; pack_word_r<=0;
                         rms_normalize_phase_r<=0;
-                        if (length==0 || input_alignment_error ||
+                        if ((fused_request && !fused_fields_ok) || length==0 || input_alignment_error ||
                             (act_flag && ((op_mode == OP_GELU_Q8_8) ||
                                           (op_mode == OP_REQUANT_I8))) ||
                             (op_mode == OP_RESIDUAL_REQUANT_I8 &&

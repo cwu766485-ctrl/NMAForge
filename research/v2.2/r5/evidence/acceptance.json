@@ -1,0 +1,26 @@
+{
+  "intentional_negative": [
+    {
+      "run": "R50_R5NF_6_COMBO_probe_r5_wide_8_20261218",
+      "attempt": "try01",
+      "expected_checker": "c[i]==ref[i]",
+      "verdict": "REJECTED_AS_EXPECTED"
+    },
+    {
+      "run": "R50_R5NF_6_COMBO_probe_r5_wide_16_20261218",
+      "attempt": "try01",
+      "expected_checker": "!memcmp(r,rr,sizeof(r))",
+      "verdict": "REJECTED_AS_EXPECTED"
+    }
+  ],
+  "unresolved_failed_attempts": [],
+  "attempts": 150,
+  "successful_attempts": 148,
+  "successful_keys": 148,
+  "expected_unique": 148,
+  "missing": [],
+  "failed_attempts": [
+    "R50_R5NF_6_COMBO_probe_r5_wide_16_20261218/try01",
+    "R50_R5NF_6_COMBO_probe_r5_wide_8_20261218/try01"
+  ]
+}

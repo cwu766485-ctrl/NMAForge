@@ -82,4 +82,6 @@ interface ai_sys_ctrl_if(
             end
         end
     endtask
+    // R5 read-only phase indicators, driven only by the research TB.
+    wire [2:0] r5_phase;
 endinterface

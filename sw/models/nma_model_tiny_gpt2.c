@@ -197,6 +197,7 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
     uint32_t canary = 0x7ac01eafU, observed_canary = 0u;
     uint32_t mark;
     nma_status_t st = NMA_OK;
+    nma_r5_state_t r5={0};
     uint32_t hw_ops_start, cpu_ops = 0u;
     uint64_t hw_macs_start, cpu_macs_start;
     uint64_t t0, t1;
@@ -266,6 +267,8 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
         }
     }
     cpu_ops += 1u;
+    st=nma_r5_begin(rt,&r5,x_i32,seq,dm,dff,vs);
+    if(st!=NMA_OK)goto cleanup_spad;
 
     for (l = 0u; l < c->n_layers; ++l) {
         uint64_t layer_start = rt->dev->hal->get_time(rt->dev->hal->ctx);
@@ -288,11 +291,7 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
         const int32_t *b2 = &w->layers.beta2[(size_t)l * dm];
 
         /* Pre-LN + Requant */
-        for (s = 0u; s < seq; ++s) {
-            st = nma_op_sfu_layernorm(rt, &x_i32[s * dm], g1, b1, &tmp_m[s * dm], dm, 1);
-            if (st != NMA_OK) goto cleanup_spad;
-        }
-        st = nma_op_sfu_requant(rt, tmp_m, x_i8, seq * dm, 1u, 1);
+        st = nma_r5_ln(rt,&r5,x_i32,g1,b1,tmp_m,x_i8,seq,dm,1);
         if (st != NMA_OK) goto cleanup_spad;
 
         /* Q, K, V projections (shift=0 in GEMM for multi-K-tile HW, shift applied in SFU requant) */
@@ -345,18 +344,25 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
             goto cleanup_spad;
         }
         st = nma_spad_read32(rt->dev, kv_end, &observed_canary);
-        if (st != NMA_OK || observed_canary != canary || rt->spad.cursor != kv_mark_after) {
+        if (st != NMA_OK || observed_canary != canary || rt->spad.cursor != (r5.mode?r5.end:kv_mark_after)) {
             st = NMA_ERR_HW_ERROR;
             goto cleanup_spad;
         }
 
         /* Multi-head causal attention */
+        extern nma_status_t nma_r3_list_begin(nma_rt_ctx_t *);
+        extern nma_status_t nma_r3_list_end(nma_rt_ctx_t *);
+        st=nma_r3_list_begin(rt);
+        if(st!=NMA_OK)goto cleanup_spad;
         for (h = 0u; h < nh; ++h) {
             extract_head_q_v(q_i8, qh, seq, dm, h, dh);
             extract_head_k_t(k_i8, kh_t, seq, dm, h, dh);
             extract_head_q_v(v_i8, vh, seq, dm, h, dh);
             cpu_ops += 1u;
 
+            if (nma_r3_strategy() && rt->mode >= NMA_RT_M3) {
+                st = nma_r3_head(rt,qh,kh_t,vh,scores_i32,probs_q15,prob_i8,ctx_h,seq,dh,c->av_shift,1);
+            } else {
             st = nma_op_int8_gemm(rt, qh, kh_t, NULL, scores_i32,
                                   seq, seq, dh, 0u, NMA_ACT_NONE, 0);
             if (st != NMA_OK) goto cleanup_spad;
@@ -379,25 +385,21 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
                 st = nma_op_sfu_requant(rt, ctx_i32, ctx_h, seq * dh, c->av_shift, 1);
             }
             if (st != NMA_OK) goto cleanup_spad;
+            }
+            if (st != NMA_OK) goto cleanup_spad;
             scatter_head_ctx(ctx_h, concat_i8, seq, dm, h, dh);
             cpu_ops += 1u;
         }
+        st=nma_r3_list_end(rt);
+        if(st!=NMA_OK)goto cleanup_spad;
+
 
         /* Output projection + Residual */
-        st = nma_op_int8_gemm(rt, concat_i8, wo, NULL, tmp_m,
-                              seq, dm, dm, 0u, NMA_ACT_NONE, 0);
-        if (st != NMA_OK) goto cleanup_spad;
-
-
-        st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, seq * dm, c->out_shift);
+        st = nma_r5_projection(rt,&r5,concat_i8,wo,tmp_m,x_i32,seq,dm,dm,c->out_shift,0);
         if (st != NMA_OK) goto cleanup_spad;
 
         /* Post-LN + FFN (Up -> GELU -> Requant -> Down -> Residual) */
-        for (s = 0u; s < seq; ++s) {
-            st = nma_op_sfu_layernorm(rt, &x_i32[s * dm], g2, b2, &tmp_m[s * dm], dm, 1);
-            if (st != NMA_OK) goto cleanup_spad;
-        }
-        st = nma_op_sfu_requant(rt, tmp_m, x_i8, seq * dm, 1u, 1);
+        st = nma_r5_ln(rt,&r5,x_i32,g2,b2,tmp_m,x_i8,seq,dm,1);
         if (st != NMA_OK) goto cleanup_spad;
 
         if (rt->mode >= NMA_RT_M3) {
@@ -418,14 +420,9 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
             }
         }
 
-        st = nma_op_int8_gemm(rt, ffn_i8, wd, NULL, tmp_m,
-                              seq, dm, dff, 0u, NMA_ACT_NONE, 0);
+        st = nma_r5_projection(rt,&r5,ffn_i8,wd,tmp_m,x_i32,seq,dm,dff,c->down_shift,layer_outputs!=NULL);
         if (st != NMA_OK) goto cleanup_spad;
-
-
-        st = nma_op_sfu_residual(rt, x_i32, tmp_m, x_i32, seq * dm, c->down_shift);
-        if (st != NMA_OK) goto cleanup_spad;
-        if (rt->spad.cursor != kv_mark_after) {
+        if (rt->spad.cursor != (r5.mode?r5.end:kv_mark_after)) {
             st = NMA_ERR_HW_ERROR;
             goto cleanup_spad;
         }
@@ -443,12 +440,7 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
 
     rt->layer_index = c->n_layers + 1u;
     /* Final LayerNorm + Requant + LM Head */
-    for (s = 0u; s < seq; ++s) {
-        st = nma_op_sfu_layernorm(rt, &x_i32[s * dm], w->gamma_f, w->beta_f,
-                                  &tmp_m[s * dm], dm, 1);
-        if (st != NMA_OK) goto cleanup_spad;
-    }
-    st = nma_op_sfu_requant(rt, tmp_m, x_i8, seq * dm, 1u, 1);
+    st = nma_r5_ln(rt,&r5,x_i32,w->gamma_f,w->beta_f,tmp_m,x_i8,seq,dm,1);
     if (st != NMA_OK) goto cleanup_spad;
 
     st = nma_op_int8_gemm(rt, x_i8, w->lm_head, NULL, logits_out,
@@ -456,6 +448,9 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
     if (st != NMA_OK) goto cleanup_spad;
 
 
+    st=nma_r5_end(rt,&r5,NMA_OK);
+    r5.mode=0;
+    if(st!=NMA_OK)goto cleanup_spad;
     t1 = rt->dev->hal->get_time(rt->dev->hal->ctx);
     if (report) {
         uint32_t hw_ops = rt->stats.hw_ops - hw_ops_start;
@@ -476,6 +471,8 @@ nma_status_t nma_model_tiny_gpt2_forward_layers(
     }
 
 cleanup_spad:
+    { extern void nma_r3_list_discard(nma_rt_ctx_t *); nma_r3_list_discard(rt); }
+    st=nma_r5_end(rt,&r5,st);
     nma_spad_alloc_release(&rt->spad, mark);
 cleanup:
     free(x_i32); free(tmp_m); free(ffn_up_i32); free(scores_i32);

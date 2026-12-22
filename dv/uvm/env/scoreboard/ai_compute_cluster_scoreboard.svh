@@ -155,7 +155,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
             8'h20, 8'h21:                             return 2; // cnm
             8'h30, 8'h31, 8'h52, 8'h53:               return 3; // matrix
             8'h32, 8'h33, 8'h34, 8'h35,
-            8'h36, 8'h37, 8'h38, 8'h39:               return 4; // sfu
+            8'h36, 8'h37, 8'h38, 8'h39, 8'h3c:               return 4; // sfu
             8'h16, 8'h17:                             return 5; // cnn
             8'h43, 8'h44:                             return 6; // kv
             default:                                  return -1;

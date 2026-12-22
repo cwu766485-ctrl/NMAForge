@@ -248,6 +248,9 @@ module ai_parallel_compute_dispatcher #(
                      op == 8'h52 || op == 8'h53)
                 engine_for_op = 3'd3;
             else if (op >= 8'h32 && op <= 8'h3b) engine_for_op = 3'd4;
+`ifdef AI_ENABLE_SFU_GELU_RQ
+            else if (op == 8'h3c) engine_for_op = 3'd4;
+`endif
             else if (op == 8'h16 || op == 8'h17) engine_for_op = 3'd5;
             else if (op == 8'h43 || op == 8'h44) engine_for_op = 3'd6;
             else if (op == 8'h60) engine_for_op = 3'd7;

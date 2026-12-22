@@ -80,6 +80,9 @@ class ai_descriptor_predictor extends uvm_component;
             8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h16, 8'h17,
             8'h20, 8'h21,
             8'h30, 8'h31, 8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39,
+            `ifdef AI_ENABLE_SFU_GELU_RQ
+            8'h3c,
+`endif
             8'h40, 8'h41, 8'h42, 8'h43, 8'h44,
             8'h50, 8'h51, 8'h52, 8'h53,
             8'h60
@@ -134,6 +137,21 @@ class ai_descriptor_predictor extends uvm_component;
             exp.legal               = 1'b0;
             exp.expected_error_code = 4'd7; // ERR_DESC zero length
             exp.illegal_reason      = "ZERO_K_OR_LEN";
+        end
+        if (exp.legal && exp.opcode == 8'h3c &&
+            (exp.version != 7 || exp.flags != 8'h90 || exp.src1 != 0 ||
+             exp.bias_base != 0 || exp.m_size != 1 || exp.n_size != 1 ||
+             exp.k_or_len < 4 || exp.k_or_len > 1024 || exp.k_or_len % 4 != 0 ||
+             exp.activation != 0 || exp.aux0 != 0 || exp.src0_stride != 0 ||
+             exp.src1_stride != 0 || exp.dst_stride != 0 || exp.batch_count != 0 ||
+             exp.head_count != 0 ||
+             longint'(exp.src0)+4*longint'(exp.k_or_len)>524288 ||
+             longint'(exp.dst)+longint'(exp.k_or_len)>524288 ||
+             !(longint'(exp.src0)+4*longint'(exp.k_or_len)<=longint'(exp.dst) ||
+               longint'(exp.dst)+longint'(exp.k_or_len)<=longint'(exp.src0)))) begin
+            exp.legal=0;
+            exp.expected_error_code=7;
+            exp.illegal_reason="FUSION_FIELDS";
         end
         return exp;
     endfunction

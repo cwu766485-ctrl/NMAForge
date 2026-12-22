@@ -179,6 +179,7 @@ extern "C" {
 #define NMA_CAP2_GEMM_ACC          (1u << 9)
 #define NMA_CAP2_DMA_EXPAND_I4     (1u << 10)
 #define NMA_CAP2_BANKED_CNM        (1u << 11)
+#define NMA_CAP2_EXPERIMENT_GELU_RQ (1u << 12)
 
 /* Opcodes */
 #define NMA_OP_VDOT_INT8         0x10u
@@ -203,6 +204,7 @@ extern "C" {
 #define NMA_OP_CAUSAL_SOFTMAX_Q15 0x39u
 #define NMA_OP_QKV_PROJ          0x40u
 #define NMA_OP_MHA               0x41u
+#define NMA_OP_EXPERIMENT_GELU_RQ 0x3cu
 #define NMA_OP_FFN               0x42u
 #define NMA_OP_KV_WRITE          0x43u
 #define NMA_OP_KV_READ           0x44u

@@ -217,4 +217,29 @@ module tb_ai_accel_uvm;
         uvm_config_db#(int unsigned)::set(null, "*", "dma_max_burst_beats", `AI_DMA_MAX_BURST_BEATS);
         run_test();
     end
+    assign sys_ctrl.r5_phase[0]=dut.matrix_busy &&
+        dut.compute_cluster_u.tensor_matrix_u.col_tile_r==3 &&
+        dut.compute_cluster_u.tensor_matrix_u.output_write_accepted;
+    assign sys_ctrl.r5_phase[1]=dut.sfu_busy &&
+        dut.compute_cluster_u.tensor_sfu_u.stream_u.is_residual &&
+        dut.compute_cluster_u.tensor_sfu_u.stream_u.wr_fire;
+    assign sys_ctrl.r5_phase[2]=dut.sfu_busy &&
+        dut.compute_cluster_u.tensor_sfu_u.stream_u.is_ln &&
+        dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_valid &&
+        !dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_write &&
+        dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_ready;
+    // R5 passive extension. Original checker and assertions stay intact.
+    bit r5_trace_enabled;
+    initial r5_trace_enabled=$test$plusargs("R5_TRACE");
+    always @(posedge aclk) if (aresetn && r5_trace_enabled) begin
+        if (dut.launch_valid)
+            $display("[R5_DUT_LAUNCH] tick=%0d op=%0d id=%0d shift=%0d act=%0d",
+                $time/10,dut.launch_op,dut.parallel_compute_dispatcher_u.launch_task_id,
+                dut.launch_shift,dut.launch_activation);
+        if (dut.core_abort)
+            $display("[R5_DUT_ABORT] tick=%0d matrix=%0d col=%0d sfu=%0d ew=%0d op=%0d",
+                $time/10,dut.matrix_busy,dut.compute_cluster_u.tensor_matrix_u.col_tile_r,
+                dut.sfu_busy,dut.compute_cluster_u.tensor_sfu_u.stream_u.ew_elem_r,
+                dut.compute_cluster_u.tensor_sfu_u.stream_u.op_r);
+    end
 endmodule

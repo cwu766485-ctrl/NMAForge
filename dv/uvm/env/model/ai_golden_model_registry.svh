@@ -897,7 +897,8 @@ class ai_golden_model_registry extends uvm_object;
             8'h20, 8'h21:                             return "CNM";
             8'h30, 8'h31, 8'h52, 8'h53:               return "MATRIX";
             8'h32, 8'h33, 8'h34, 8'h35,
-            8'h36, 8'h37, 8'h38, 8'h39:               return "SFU";
+            8'h36, 8'h37, 8'h38, 8'h39,
+            8'h3c:               return "SFU";
             8'h40, 8'h41, 8'h42:                      return "MACRO";
             8'h43, 8'h44:                             return "KV";
             8'h50, 8'h51:                             return "FP16_BF16";
@@ -987,6 +988,24 @@ class ai_golden_model_registry extends uvm_object;
                         mem, task_id, op, src0, src1, dst, length, m_size, n_size, shift, flags);
                 return predict_sfu_activation(
                     mem, task_id, (op == 8'h37), src0, dst, length, flags);
+            end
+            8'h3c: begin
+                bit [7:0] local_mem[longint unsigned];
+                ai_expected_result gelu;
+                longint unsigned pos;
+                for (int i = 0; i < 4*int'(length); i++) begin
+                    pos = longint'(src0)+i;
+                    if(mem.exists(pos)) local_mem[pos]=mem[pos];
+                end
+                gelu=predict_sfu_activation(local_mem,task_id,0,src0,src0,length,0);
+                if(!gelu.supported) return gelu;
+                foreach(gelu.expected_writes[i]) begin
+                    for(int j=0;j<4;j++)
+                        local_mem[longint'(gelu.expected_writes[i].addr)+j] =
+                            gelu.expected_writes[i].data[j*8+:8];
+                end
+                return predict_sfu_byte_mode(local_mem,task_id,8'h36,src0,0,dst,
+                    length,m_size,n_size,shift,flags);
             end
             8'h36: begin
                 return predict_sfu_byte_mode(

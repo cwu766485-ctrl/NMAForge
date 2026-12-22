@@ -25,6 +25,7 @@ package nma_sw_dpi_pkg;
     export "DPI-C" task nma_dpi_sv_ddr_write32;
     export "DPI-C" task nma_dpi_sv_ddr_read32;
     export "DPI-C" task nma_dpi_sv_wait_cycles;
+    export "DPI-C" task nma_dpi_sv_r5_wait_phase;
     export "DPI-C" task nma_dpi_sv_hw_reset;
     export "DPI-C" task nma_dpi_sv_get_irq;
     export "DPI-C" task nma_dpi_sv_get_cycles;
@@ -100,6 +101,19 @@ package nma_sw_dpi_pkg;
         g_vsqr.sys_vif.ddr_word_addr <= word_addr;
         #1;
         val = g_vsqr.sys_vif.ddr_rdata;
+    endtask
+
+    task automatic nma_dpi_sv_r5_wait_phase(input int unsigned kind, output int unsigned hit);
+        hit=0;
+        if (g_vsqr == null || g_vsqr.sys_vif == null || kind>2) return;
+        for (int i=0;i<20000;i++) begin
+            @(posedge g_vsqr.sys_vif.aclk);
+            if (g_vsqr.sys_vif.r5_phase[kind]) begin
+                hit=1;
+                $display("[R5_FAULT_PHASE] kind=%0d tick=%0d accepted=1",kind,$time/10);
+                return;
+            end
+        end
     endtask
 
     task automatic nma_dpi_sv_wait_cycles(input int unsigned cycles);

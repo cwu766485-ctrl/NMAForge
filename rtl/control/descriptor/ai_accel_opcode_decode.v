@@ -23,7 +23,11 @@ module ai_accel_opcode_decode (
     assign is_tensor_matrix = (op == 8'h30) || (op == 8'h31) ||
                               (op == 8'h52) ||
                               (op == 8'h53);
-    assign is_tensor_sfu   = (op >= 8'h32) && (op <= 8'h3b);
+    assign is_tensor_sfu   = (op >= 8'h32) && (op <= 8'h3b)
+`ifdef AI_ENABLE_SFU_GELU_RQ
+                          || (op == 8'h3c)
+`endif
+                          ;
     assign is_cnn_kv       = (op == 8'h43) || (op == 8'h44);
     assign is_macro        = (op >= 8'h40) && (op <= 8'h42);
     assign is_bf16_dot     = (op == 8'h50);

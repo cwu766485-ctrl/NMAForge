@@ -1,0 +1,13 @@
+case,role,before,after,saved
+506,initial_hidden_stage,4096,4096,0
+506,skip_stage,32768,0,32768
+506,projection_stage,32768,0,32768
+506,ln_input_stage,32768,0,32768
+506,projection_read,32768,0,32768
+506,residual_read,32768,16384,16384
+507,initial_hidden_stage,4096,4096,0
+507,skip_stage,32768,0,32768
+507,projection_stage,32768,0,32768
+507,ln_input_stage,32768,0,32768
+507,projection_read,32768,0,32768
+507,residual_read,32768,16384,16384

@@ -31,7 +31,8 @@
 // (q_est + 1) * s <= a test restores the exact legacy quotient.
 module ai_tensor_sfu_stream #(
     parameter integer CACHE_DEPTH = 256,
-    parameter integer CACHE_AW = 8
+    parameter integer CACHE_AW = 8,
+    parameter integer ENABLE_SFU_GELU_RQ = 0
 )(
     input  wire        clk,
     input  wire        resetn,
@@ -86,6 +87,7 @@ module ai_tensor_sfu_stream #(
     output reg  [31:0] cycle_count,
     output reg  [31:0] element_count
 );
+    localparam [7:0] OP_GELU_RQ = 8'h3c;
     localparam [7:0] OP_SOFTMAX_Q15        = 8'h32;
     localparam [7:0] OP_RESIDUAL_I32       = 8'h34;
     localparam [7:0] OP_GELU_Q8_8          = 8'h35;
@@ -136,6 +138,11 @@ module ai_tensor_sfu_stream #(
     reg [2:0]  fifo_head_r, fifo_tail_r;
     reg [3:0]  fifo_count_r;
 
+    wire is_fused = ENABLE_SFU_GELU_RQ != 0 && op_r == OP_GELU_RQ;
+    reg fused_valid_r;
+    reg signed [31:0] fused_gelu_r;
+    wire fused_pop;
+    wire fused_consume;
     wire is_residual = (op_r == OP_RESIDUAL_I32);
     wire is_gelu     = (op_r == OP_GELU_Q8_8);
     wire is_ln       = (op_r == OP_LAYERNORM_Q15);
@@ -186,9 +193,11 @@ module ai_tensor_sfu_stream #(
     reg [31:0] pack_group_base_r;
 
     wire signed [31:0] fifo_x = fifo_r[fifo_head_r];
+    wire signed [31:0] rq_input = is_fused ? fused_gelu_r : fifo_x;
+
     wire rsp_to_fifo = spad_rsp_valid && (outstanding_r != 0) && !is_rowop && !rsp_is_lut;
     // Round-to-nearest shift + INT8 saturation (LUT code / rounded REQUANT).
-    wire signed [32:0] rs_in = {fifo_x[31], fifo_x} +
+    wire signed [32:0] rs_in = {rq_input[31], rq_input} +
         ((shift_r == 5'd0) ? 33'sd0 : (33'sd1 <<< (shift_r - 5'd1)));
     wire signed [32:0] rs_sh = rs_in >>> shift_r;
     wire [7:0] rs_sat = (rs_sh > 33'sd127) ? 8'h7f :
@@ -366,6 +375,9 @@ module ai_tensor_sfu_stream #(
 
     // Elementwise output for the FIFO head.
     wire ew_operands_ready = fifo_count_r >= {2'd0, operands};
+    assign fused_consume = is_fused && fused_valid_r && wr_free && ew_elem_r < len18;
+    assign fused_pop = is_fused && ew_operands_ready &&
+        (!fused_valid_r || fused_consume) && phase_r == P_STREAM;
     wire [7:0]  ew_byte  = lut_mode_r ? lut_out : (round_r ? rs_sat : m_requant[7:0]);
     wire [31:0] ew_value = is_residual ? m_residual :
                            (is_gelu && !lut_mode_r) ? gelu_piecewise :
@@ -399,6 +411,7 @@ module ai_tensor_sfu_stream #(
 
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
+            fused_valid_r <= 0; fused_gelu_r <= 0;
             phase_r <= P_IDLE; busy <= 1'b0; done <= 1'b0; error <= 1'b0;
             error_code <= 4'd0; result <= 32'd0; cycle_count <= 32'd0;
             element_count <= 32'd0; op_r <= 8'd0; src0_r <= 32'd0; src1_r <= 32'd0;
@@ -438,6 +451,7 @@ module ai_tensor_sfu_stream #(
 
             // ---------------- command snapshot
             if (phase_r == P_IDLE) begin
+                fused_valid_r <= 0;
                 busy <= 1'b0;
                 sx_pend_r <= 1'b0; vc_pend_r <= 1'b0; vp_pend_r <= 1'b0;
                 sq_cy_r <= 1'b0;
@@ -448,10 +462,10 @@ module ai_tensor_sfu_stream #(
                                  (epsilon == 32'd0 ? 32'd1 : epsilon);
                     watchdog_r <= watchdog_limit; length_r <= length; n_size_r <= n_size;
                     shift_r <= scale_shift; beta_en_r <= beta_enable;
-                    pack_r <= pack_enable && ((op_mode == OP_REQUANT_I8) ||
+                    pack_r <= pack_enable && ((ENABLE_SFU_GELU_RQ != 0 && op_mode == OP_GELU_RQ) || (op_mode == OP_REQUANT_I8) ||
                                               ((op_mode == OP_GELU_Q8_8) && act_flag));
                     lut_mode_r <= (op_mode == OP_GELU_Q8_8) && act_flag;
-                    round_r <= (op_mode == OP_REQUANT_I8) && act_flag;
+                    round_r <= ((op_mode == OP_REQUANT_I8) || (ENABLE_SFU_GELU_RQ != 0 && op_mode == OP_GELU_RQ)) && act_flag;
                     tile_a_r <= pack_tile_a; error_code <= 4'd0; element_count <= 32'd0;
                     use_gamma_r <= (op_mode == OP_LAYERNORM_Q15) && (src1_base != 32'd0);
                     pending_error_r <= 4'd0; error_pending_r <= 1'b0;
@@ -550,7 +564,7 @@ module ai_tensor_sfu_stream #(
                 // ---------------- error / abort handling
                 if (phase_r != P_DRAIN && phase_r != P_FINISH &&
                     (abort || watchdog_expired || error_pending_r)) begin
-                    wr_valid_r <= 1'b0;
+                    wr_valid_r <= 1'b0; fused_valid_r <= 0;
                     drain_timer_r <= 5'd0;
                     phase_r <= P_DRAIN;
                     // a div/sqrt done in this cycle is not seen by the phase
@@ -560,13 +574,24 @@ module ai_tensor_sfu_stream #(
                 end else case (phase_r)
                     // -------------------------------- elementwise
                     P_STREAM: begin
+                        if (is_fused) begin
+                            if (fused_pop) begin
+                                fused_gelu_r <= gelu_piecewise;
+                                fused_valid_r <= 1'b1;
+                                fifo_head_r <= fifo_head_r + 3'd1;
+                            end else if (fused_consume) fused_valid_r <= 1'b0;
+                            fifo_count_r <= fifo_count_r - (fused_pop ? 4'd1 : 4'd0) +
+                                    (rsp_to_fifo ? 4'd1 : 4'd0);
+                        end
                         if (wr_fire && wr_last_r) begin
                             wr_valid_r <= 1'b0;
                             phase_r <= P_FINISH;
-                        end else if (wr_free && ew_operands_ready && ew_elem_r < len18) begin
-                            fifo_head_r <= fifo_head_r + {1'b0, operands};
-                            fifo_count_r <= fifo_count_r - {2'd0, operands} +
-                                (rsp_to_fifo ? 4'd1 : 4'd0);
+                        end else if ((is_fused ? fused_consume : (wr_free && ew_operands_ready)) && ew_elem_r < len18) begin
+                            if (!is_fused) begin
+                                fifo_head_r <= fifo_head_r + {1'b0, operands};
+                                fifo_count_r <= fifo_count_r - {2'd0, operands} +
+                                    (rsp_to_fifo ? 4'd1 : 4'd0);
+                            end
                             ew_elem_r <= ew_elem_r + 18'd1;
                             if (pack_r) begin
                                 if (ew_elem_r[1:0] == 2'd3 || ew_last) begin
@@ -598,7 +623,7 @@ module ai_tensor_sfu_stream #(
                             end
                         end else begin
                             if (wr_fire) wr_valid_r <= 1'b0;
-                            fifo_count_r <= fifo_count_r +
+                            if (!is_fused) fifo_count_r <= fifo_count_r +
                                 (rsp_to_fifo ? 4'd1 : 4'd0);
                         end
                     end
