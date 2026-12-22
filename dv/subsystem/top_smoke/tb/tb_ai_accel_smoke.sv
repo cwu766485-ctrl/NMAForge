@@ -1436,6 +1436,53 @@ module tb_ai_accel_smoke;
         end
     end
 
+`ifdef VCS
+    // Optional SAIF capture for PrimePower (asic/power/saif_sim.sh), without a
+    // VCD. +SAIF_FILE=<path> enables it; the window counts aclk cycles from the
+    // first cycle with aresetn high: +SAIF_START_CYCLE=<n> (default 0) and
+    // +SAIF_STOP_CYCLE=<n> (default: end of simulation). Only the DUT is counted.
+    string  saif_file;
+    longint saif_cycle = -1;
+    longint saif_start_cycle = 0;
+    longint saif_stop_cycle = 0;
+    bit     saif_on = 1'b0;
+    bit     saif_done = 1'b0;
+    longint saif_started_at = 0;
+    initial begin
+        if ($value$plusargs("SAIF_FILE=%s", saif_file)) begin
+            void'($value$plusargs("SAIF_START_CYCLE=%d", saif_start_cycle));
+            void'($value$plusargs("SAIF_STOP_CYCLE=%d", saif_stop_cycle));
+            if (saif_stop_cycle != 0 && saif_stop_cycle <= saif_start_cycle)
+                $fatal(1, "SAIF_STOP_CYCLE (%0d) must be after SAIF_START_CYCLE (%0d)",
+                       saif_stop_cycle, saif_start_cycle);
+            $set_toggle_region(tb_ai_accel_smoke.dut);
+        end
+    end
+    // The window is cycles [start_cycle, stop_cycle): stop_cycle is exclusive.
+    function automatic void saif_finish(longint stop_at);
+        if (saif_on && !saif_done) begin
+            $toggle_stop;
+            $toggle_report(saif_file, 1.0e-9, "tb_ai_accel_smoke.dut");
+            saif_done = 1'b1;
+            $display("SAIF_WINDOW file=%s start_cycle=%0d stop_cycle=%0d cycles=%0d",
+                     saif_file, saif_started_at, stop_at, stop_at - saif_started_at);
+        end
+    endfunction
+    always @(posedge aclk) begin
+        if (saif_file.len() != 0 && !saif_done && (saif_cycle >= 0 || aresetn)) begin
+            saif_cycle <= saif_cycle + 1;  // index of this edge is saif_cycle + 1
+            if (!saif_on && saif_cycle + 1 == saif_start_cycle) begin
+                $toggle_start;
+                saif_on <= 1'b1;
+                saif_started_at <= saif_cycle + 1;
+            end
+            if (saif_on && saif_stop_cycle != 0 && saif_cycle + 1 == saif_stop_cycle)
+                saif_finish(saif_cycle + 1);
+        end
+    end
+    final saif_finish(saif_cycle + 1);
+`endif
+
     always @(posedge aclk) begin
         // Keep an aggregate count across the reset-recovery test near the
         // end of this smoke; initialization is owned by the main initial block.
