@@ -21,19 +21,14 @@ set_app_var report_default_significant_digits 3
 set_host_options -max_cores $::env(NMA_CORES)
 define_design_lib WORK -path $out/WORK
 set_svf $out/netlist/$top.svf
+# Hierarchy-map guidance in the SVF for Formality. set_verification_top must
+# come right after elaborate, before rename_design (a design modification).
+set_app_var hdlin_enable_hier_map true
 
-# Product source list with the memories replaced by their ASIC forms.
-set rtl {}
-set fh [open $repo/dv/spyglass/a8_rtl.f]
-while {[gets $fh line] >= 0} {
-    set line [string trim $line]
-    if {$line eq "" || [string match "#*" $line]} continue
-    set f [string map {../../ ""} $line]
-    if {$f eq "rtl/memory/ai_scratchpad.v"} { set f asic/syn/rtl/ai_scratchpad_asic.v }
-    if {$f eq "rtl/memory/ai_sram_1rw.v"}   { set f asic/syn/rtl/ai_sram_1rw_asic.v }
-    lappend rtl $repo/$f
-}
-close $fh
+# Product source list with the memories replaced by their ASIC forms
+# (shared with Formality and the ASIC simulation).
+source $repo/asic/syn/scripts/rtl_list.tcl
+set rtl [nma_rtl_list $repo]
 lappend rtl $::env(NMA_SRAM_WRAPPER)
 redirect -tee -file $out/reports/analyze.rpt {
     if {![analyze -format sverilog -work WORK $rtl]} { puts "NMA_FAIL analyze"; exit 2 }
@@ -43,6 +38,7 @@ redirect -tee -file $out/reports/elaborate.rpt {
     else { set ok [elaborate $top -work WORK -parameters $::env(NMA_PARAMS)] }
 }
 if {!$ok} { puts "NMA_FAIL elaborate"; exit 3 }
+if {![set_verification_top]} { puts "NMA_FAIL verification_top"; exit 3 }
 if {[get_object_name [current_design]] ne $top} { rename_design [current_design] $top }
 current_design $top
 redirect -tee -file $out/reports/link.rpt { set ok [link] }
@@ -82,6 +78,8 @@ puts "NMA_ELAB_DONE"
 if {$::env(NMA_STAGE) eq "elab"} { exit 0 }
 
 source $::env(NMA_SDC)
+# Record RTL-to-gate name changes so PrimeTime can map an RTL SAIF onto the netlist.
+saif_map -start
 set_max_fanout 32 [current_design]
 set_fix_multiple_port_nets -all -buffer_constants
 # With multi-Vt libraries, recover leakage on paths that do not need LVT.
@@ -93,7 +91,18 @@ group_path -name IN  -from [remove_from_collection [all_inputs] [get_ports $::en
 group_path -name OUT -to [all_outputs]
 redirect -file $out/reports/check_timing_pre.rpt { check_timing }
 
-if {![eval compile_ultra $::env(NMA_COMPILE_OPTS)]} { puts "NMA_FAIL compile"; exit 5 }
+# NMA_CLOCK_GATING=1: DC inserts integrated clock-gating cells (latch-based ICG
+# from the target library) for register banks with a common load enable.
+# The library ICGs are all *_precontrol (test-enable pin), so the style names a
+# control point; without scan insertion DC ties the TE pin to 0.
+set compile_opts $::env(NMA_COMPILE_OPTS)
+if {$::env(NMA_CLOCK_GATING)} {
+    set_clock_gating_style -sequential_cell latch -positive_edge_logic integrated \
+        -control_point before -control_signal scan_enable \
+        -minimum_bitwidth $::env(NMA_CG_MIN_BITS) -max_fanout $::env(NMA_CG_MAX_FANOUT)
+    lappend compile_opts -gate_clock
+}
+if {![eval compile_ultra $compile_opts]} { puts "NMA_FAIL compile"; exit 5 }
 change_names -rules verilog -hierarchy
 
 redirect -file $out/reports/qor.rpt { report_qor }
@@ -104,9 +113,14 @@ redirect -file $out/reports/constraints.rpt { report_constraint -all_violators -
 redirect -file $out/reports/check_design_post.rpt { check_design -nosplit }
 redirect -file $out/reports/power_vectorless.rpt { report_power -nosplit }
 redirect -file $out/reports/reference.rpt { report_reference -nosplit }
+if {$::env(NMA_CLOCK_GATING)} {
+    redirect -file $out/reports/clock_gating.rpt { report_clock_gating -nosplit }
+    redirect -file $out/reports/clock_gating_ungated.rpt { report_clock_gating -ungated -nosplit }
+}
 write -format ddc -hierarchy -output $out/netlist/$top.ddc
 write -format verilog -hierarchy -output $out/netlist/$top.v
 write_sdc -nosplit $out/netlist/$top.sdc
+saif_map -type ptpx -write_map $out/netlist/$top.saif.map
 set_svf -off
 set unmapped [get_cells -hier -quiet -filter "is_unmapped==true"]
 puts "NMA_COMPILE_DONE unmapped=[sizeof_collection $unmapped]"
