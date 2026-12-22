@@ -88,3 +88,42 @@ The installed Vivado read back `Explore` for the subsequent physical
 optimization. Both actual opt and placed DCP hashes are retained. The stage
 estimates are diagnostic only; the current route and final timing gate are
 still pending.
+
+### Checkpoint recovery — 2026-12-22
+
+The corrected native implementation was interrupted by Windows shutdown at
+00:08 CST on 2026-12-21 (exit code 1073807364). No routed checkpoint was
+produced. The opt, placed and physical-optimization checkpoints are retained.
+The physical-optimization estimate was WNS -0.738 ns, TNS -1891.186 ns.
+
+At 17:41 CST on 2026-12-22 a single native Vivado 2026.1 process began a
+Default route from the corrected physical-optimization checkpoint in a
+new Windows D: directory, `private_stage/nma_v111_rc2_route_resume_1222`.
+The source checkpoint SHA256 verified as
+`7f3c047755715350c2e457ad376d2eacf7f7eb64a936887e3e60269fd66a7a9f`.
+The run reports two routing threads. A five-minute monitor records CPU time,
+process memory, IO counters, available memory, disk space and routing progress;
+it has a 144-check observation limit. At 17:46 the router reported intermediate
+WNS -0.147 ns, TNS -2.126 ns, WHS -0.076 ns and THS -5.049 ns. These are
+intermediate estimates. The final route, release timing review and matched
+hardware export remain pending. One post-route optimization is configured if
+needed. RC1b remains the independent timing-closed 75 MHz offline release.
+
+The router reported 140,583 overlapping nodes at 17:57, 35,852 at 18:21,
+and 14,531 at 19:02 CST. Native process 29260 accumulated 8,386.9 seconds
+of CPU time by the 19:01 monitor sample. The reported available virtual
+memory was 13.75 GiB. This verifies active routing and reduction of node
+overlaps beyond the previous interrupted run. No final timing result exists yet.
+
+At 19:41 and 20:19 the router reported 8,004 and 5,079 overlapping nodes,
+respectively. The 20:21 monitor still reports one Vivado process with 16,667.8
+CPU seconds, 7.72 GiB available physical memory and 23.48 GiB virtual memory.
+A separate bounded native follow-up queue was started at 20:21. It waits for
+actual `board.exit` and verifies that no Vivado process is active before
+launching any later Vivado command. Its route, timing and XSA hash checks were
+actually exercised on the existing 75 MHz routed PASS artifacts, and the
+negative 100 MHz routed result was rejected. It collects a new timing-path
+report on failure, or attempts matched hardware export and the A53 build on
+a passing route. Any export or review error is recorded without retry loops.
+The queue is waiting for the current implementation; it has produced no
+new routed result, XSA or ELF yet.

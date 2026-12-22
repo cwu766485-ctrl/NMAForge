@@ -1,5 +1,17 @@
 # NMAForge execution frontier
 
+## V1.11 RC2 checkpoint recovery — 2026-12-22
+
+The corrected 100 MHz implementation was interrupted by Windows shutdown on
+December 21 during routing. At 17:41 CST on December 22, a single Vivado
+2026.1 process resumed Default routing from the SHA256-verified physopt DCP
+with two threads in a new Windows D: directory. The five-minute native
+resource/progress monitor is active. Final routed timing and matched XSA
+export are pending. See [timing closure](../../verification/timing_closure.md).
+The independently validated 75 MHz RC1b package, including the actual A53
+benchmark ELF and offline deployment checks, remains available. Board tests
+remain BOARD REQUIRED.
+
 
 ## Phase 12 active — 2026-12-19
 
