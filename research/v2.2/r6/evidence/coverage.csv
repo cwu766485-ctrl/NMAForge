@@ -1,0 +1,7 @@
+module,score,line,cond,toggle,fsm,branch,source
+ai_tensor_sfu_core,17.28,20.56,33.39,14.52,0.00,17.96,cov_report/modlist.txt
+ai_descriptor_validator,44.28,--,60.29,32.55,--,40.00,cov_report/modlist.txt
+ai_parallel_compute_dispatcher,63.18,92.14,54.27,37.03,80.00,52.44,cov_report/modlist.txt
+ai_accel_opcode_decode,64.76,--,64.81,64.71,--,--,cov_report/modlist.txt
+ai_accel_regs,65.24,85.52,82.53,15.78,--,77.14,cov_report/modlist.txt
+ai_tensor_sfu_stream,71.81,96.10,76.77,57.08,44.44,84.65,cov_report/modlist.txt

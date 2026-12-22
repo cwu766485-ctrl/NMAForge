@@ -1,0 +1,5 @@
+01_v22_default_compat_and_selectors.patch
+02_v22_dataflow_sw.patch
+03_v22_h1_fusion_rtl_default_off.patch
+04_v22_dv_uvm_validation.patch
+05_v22_build_entry.patch

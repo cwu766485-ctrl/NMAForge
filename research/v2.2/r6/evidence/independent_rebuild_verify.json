@@ -1,0 +1,43 @@
+{
+  "verdict": "PASS",
+  "stage_bundle_sha256": "375e0d2a0e80e639f0107019a56a889ab061b7acb2130099ea69ca1c6aec3fc1",
+  "replay_out": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/independent_rebuild/run",
+  "pin": "b6b5ec8276981c627ea4b1c92346a111a5e0d245",
+  "source_sha256_ok": "32/32",
+  "builds_passed": 3,
+  "runs_passed": 42,
+  "smoke_runs": 26,
+  "main_runs": 16,
+  "clean_probe_delta_cycles": 0,
+  "main_vs_primary_delta_cycles": 0,
+  "interaction": {
+    "gpt": 0,
+    "vit": 0
+  },
+  "key_cycles": {
+    "compat_default_no_h1_gpt": 1083312,
+    "compat_default_no_h1_vit": 1067677,
+    "compat_old_sw_new_hw_gpt": 1083312,
+    "compat_old_sw_new_hw_vit": 1067677,
+    "compat_new_sw_old_hw_gpt": 579049,
+    "compat_new_sw_old_hw_vit": 570982,
+    "anchor_r3_a0_gpt": 738139,
+    "anchor_r3_a0_vit": 724799,
+    "main_T00_clean_gpt_20261218": 683823,
+    "main_T01_clean_gpt_20261218": 645519,
+    "main_T10_clean_gpt_20261218": 579049,
+    "main_T11_clean_gpt_20261218": 540745,
+    "main_T00_probe_gpt_20261218": 683823,
+    "main_T01_probe_gpt_20261218": 645519,
+    "main_T10_probe_gpt_20261218": 579049,
+    "main_T11_probe_gpt_20261218": 540745,
+    "main_T00_clean_vit_20261218": 675756,
+    "main_T01_clean_vit_20261218": 637452,
+    "main_T10_clean_vit_20261218": 570982,
+    "main_T11_clean_vit_20261218": 532678,
+    "main_T00_probe_vit_20261218": 675756,
+    "main_T01_probe_vit_20261218": 637452,
+    "main_T10_probe_vit_20261218": 570982,
+    "main_T11_probe_vit_20261218": 532678
+  }
+}

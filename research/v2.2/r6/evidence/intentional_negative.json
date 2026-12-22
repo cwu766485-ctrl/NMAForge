@@ -1,0 +1,42 @@
+{
+  "anchor_run": "main_T11_probe_gpt_20261218",
+  "baseline_completion_count": 497,
+  "baseline_ledger_errors": [],
+  "ledger_mutations": {
+    "wrong_column": [
+      "wrong_column_or_write_count:1023"
+    ],
+    "stale_x": [
+      "stale_x_generation"
+    ],
+    "wrong_shift": [
+      "wrong_shift:id=1:got=4:exp=3"
+    ],
+    "missing_completion": [
+      "missing_completion:[497]"
+    ]
+  },
+  "live_vcs_negatives": {
+    "neg_wrong_col_c8": {
+      "attempt": "try01",
+      "marker": "c[i]==ref[i]",
+      "verdict": "REJECTED_AS_EXPECTED"
+    },
+    "neg_wrong_shift_c16": {
+      "attempt": "try01",
+      "marker": "!memcmp(r,rr,sizeof(r))",
+      "verdict": "REJECTED_AS_EXPECTED"
+    },
+    "r6_neg_stale_x_c0": {
+      "attempt": "try02",
+      "marker": "NMA_ERR_STATE",
+      "verdict": "REJECTED_AS_EXPECTED"
+    },
+    "r6_neg_stale_x_c1": {
+      "attempt": "try02",
+      "marker": "NMA_ERR_STATE",
+      "verdict": "REJECTED_AS_EXPECTED"
+    }
+  },
+  "verdict": "PASS"
+}

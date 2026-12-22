@@ -19,6 +19,10 @@ typedef struct {
     uint8_t *shadow;
     int valid;
 } r4_weight_entry_t;
+static _Thread_local int r4_fuse_requested;
+void nma_r4_fuse_select(int enable) { r4_fuse_requested = enable ? 1 : 0; }
+int nma_r4_fuse_enabled(void) { return r4_fuse_requested; }
+
 static _Thread_local struct {
     nma_rt_ctx_t *owner;
     uint32_t generation,mode,mark,ddmark,spad,capacity,used,count;
@@ -224,6 +228,7 @@ static nma_status_t gemm_optimized(nma_rt_ctx_t *rt, const int8_t *a, const int8
     uint32_t sp_a, sp_b, sp_c, sp_q = 0, mi, ni, ki, ti, r;
     uint32_t *ap = NULL, *bp = NULL;
     unsigned strategy = nma_r4_strategy();
+    int fuse_fb_logged = 0;
     int multi = post && gelu && (strategy == 6u || strategy == 7u || strategy == 8u) &&
         mode == NMA_RT_M3 && !rolling && mt * nt >= 2u &&
         (strategy != 7u || (rt->dev->caps.cap & NMA_CAP_MACRO_V4));
@@ -354,7 +359,11 @@ static nma_status_t gemm_optimized(nma_rt_ctx_t *rt, const int8_t *a, const int8
                     nma_desc_set_events(pair+2*slot+1,event,0,event);
                 }
             }
-            if(getenv("NMA_R4_FUSE") && (rt->dev->caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ)){
+            if(nma_r4_fuse_enabled() && !(rt->dev->caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ) && !fuse_fb_logged){
+                printf("[R4_FUSE_FALLBACK] requested=1 cap=0 reason=hw_cap_absent\n");
+                fuse_fb_logged = 1;
+            }
+            if(nma_r4_fuse_enabled() && (rt->dev->caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ)){
                 nma_desc_t fused[2];
                 for(slot=0;slot<group;slot++){
                     uint32_t index=ti+slot;
@@ -402,8 +411,12 @@ static nma_status_t gemm_optimized(nma_rt_ctx_t *rt, const int8_t *a, const int8
                 uint32_t qslot=sp_q+(multi?slot*TILE_BYTES:0u);
                 nma_desc_t d;
                 nma_desc_t pair[2];
-                int fused=gelu&&getenv("NMA_R4_FUSE")&&
+                int fused=gelu&&nma_r4_fuse_enabled()&&
                     (rt->dev->caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ)&&((tm*tn)%4u==0);
+                if(gelu&&nma_r4_fuse_enabled()&&!(rt->dev->caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ)&&!fuse_fb_logged){
+                    printf("[R4_FUSE_FALLBACK] requested=1 cap=0 reason=hw_cap_absent\n");
+                    fuse_fb_logged = 1;
+                }
                 if(fused){
                     nma_desc_init_compute(&d,NMA_OP_EXPERIMENT_GELU_RQ,0,cc,0,0,qslot,
                         1,1,(uint16_t)(tm*tn),NMA_DESC_F_PACK_I8|NMA_DESC_F_SFU_LUT_OR_RND,

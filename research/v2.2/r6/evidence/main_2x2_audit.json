@@ -1,0 +1,88 @@
+{
+  "gpt": {
+    "h1_old": {
+      "saved": 38304,
+      "drop_pct": 5.601449497896385,
+      "speedup": 1.0593382998796317,
+      "pass5": true,
+      "max_cycles_5pct": 649631,
+      "min_freq_ratio_5pct": 0.9936689526537222
+    },
+    "h1_new": {
+      "saved": 38304,
+      "drop_pct": 6.614984224133018,
+      "speedup": 1.0708356064318671,
+      "pass5": true,
+      "max_cycles_5pct": 550096,
+      "min_freq_ratio_5pct": 0.9830001660617577
+    },
+    "data_old": {
+      "saved": 104774,
+      "drop_pct": 15.321801109351396,
+      "speedup": 1.1809415092677822,
+      "pass5": true,
+      "max_cycles_5pct": 649631,
+      "min_freq_ratio_5pct": 0.8913494620068274
+    },
+    "data_fused": {
+      "saved": 104774,
+      "drop_pct": 16.230970738274163,
+      "speedup": 1.1937586108054627,
+      "pass5": true,
+      "max_cycles_5pct": 613243,
+      "min_freq_ratio_5pct": 0.8817792553865877
+    },
+    "total": {
+      "saved": 143078,
+      "drop_pct": 20.92325060724778,
+      "speedup": 1.26459421723733,
+      "pass5": true,
+      "max_cycles_5pct": 649631,
+      "min_freq_ratio_5pct": 0.8323868357131813
+    },
+    "interaction": 0
+  },
+  "vit": {
+    "h1_old": {
+      "saved": 38304,
+      "drop_pct": 5.668318150338288,
+      "speedup": 1.0600892302479246,
+      "pass5": true,
+      "max_cycles_5pct": 641968,
+      "min_freq_ratio_5pct": 0.9929650721017023
+    },
+    "h1_new": {
+      "saved": 38304,
+      "drop_pct": 6.708442647929357,
+      "speedup": 1.0719083573941481,
+      "pass5": true,
+      "max_cycles_5pct": 542432,
+      "min_freq_ratio_5pct": 0.982016393179691
+    },
+    "data_old": {
+      "saved": 104774,
+      "drop_pct": 15.50470880021783,
+      "speedup": 1.1834979036116726,
+      "pass5": true,
+      "max_cycles_5pct": 641968,
+      "min_freq_ratio_5pct": 0.8894241178924439
+    },
+    "data_fused": {
+      "saved": 104774,
+      "drop_pct": 16.43637481724114,
+      "speedup": 1.1966929364456576,
+      "pass5": true,
+      "max_cycles_5pct": 605579,
+      "min_freq_ratio_5pct": 0.8796171071869353
+    },
+    "total": {
+      "saved": 143078,
+      "drop_pct": 21.173026950556117,
+      "speedup": 1.2686012938398057,
+      "pass5": true,
+      "max_cycles_5pct": 641968,
+      "min_freq_ratio_5pct": 0.8297576110467777
+    },
+    "interaction": 0
+  }
+}

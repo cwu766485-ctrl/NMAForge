@@ -1,0 +1,96 @@
+{
+  "round": "V2.2-R6-RC1",
+  "date": "2026-12-22",
+  "pin": "b6b5ec8276981c627ea4b1c92346a111a5e0d245",
+  "out": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2",
+  "worktree": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/worktree",
+  "route": "Row 1 (R5 recoverable and credible)",
+  "r5_input": {
+    "zip_path": "/home/ray/nmaforge-v2.0/runs/v22_r5_3DpMrWWZ/NMAForge_V2.2_R5_Feedback.zip",
+    "zip_bytes": 608410740,
+    "zip_sha256": "9fc4f97636795bfc4beb6f85cd7a63d47a8d58f85506733b023a183185daa6f6",
+    "members": 4699,
+    "manifest_verified": 4698,
+    "nested_r4_sha256": "3a3ff0c361451a29855be40d2a8fc62de0a7113f49b5536c3a332f2d556ec284",
+    "r5_source_sha256_verified": "39/39"
+  },
+  "patches": [
+    {"name": "01_v22_default_compat_and_selectors.patch", "bytes": 3671, "sha256": "f055f4a4c3768936facabbe34a24a3415710ae27d4068e9905975503fdb82839"},
+    {"name": "02_v22_dataflow_sw.patch", "bytes": 62178, "sha256": "3277da8bc4515f742b1e658827bc2da08b543415405e963dad5f30811d371304"},
+    {"name": "03_v22_h1_fusion_rtl_default_off.patch", "bytes": 15328, "sha256": "1a0639566f49440e4bf398a3d3976415e3cff9b43698d26914cf03e22a1e6217"},
+    {"name": "04_v22_dv_uvm_validation.patch", "bytes": 72543, "sha256": "9018c6004d8a0aabf751163ae3dfea450c038ce9d6a7f91cbfa6ace3d5fec9b6"},
+    {"name": "05_v22_build_entry.patch", "bytes": 2343, "sha256": "d4116e602280c990978187ad1a45ed72ab43f6bef3b76a924a5a25d1df59b0f1"}
+  ],
+  "rtl_identity": {
+    "rtl_v_sv_svh_files_byte_identical_vs_r5": 65,
+    "rtl_identity_proof_all_count": 66,
+    "r6_rtl_edits": 0
+  },
+  "default_switches": {
+    "AI_ENABLE_SFU_GELU_RQ": "OFF",
+    "NMA_R2": 0,
+    "NMA_R3": 0,
+    "NMA_R3_REUSE": 0,
+    "NMA_R3_EXT": 0,
+    "NMA_R4": 0,
+    "NMA_R4_FUSE": 0,
+    "NMA_R5": 0,
+    "sw_getenv_calls_remaining": 0
+  },
+  "targeted_rebuild_note": "Only dv/system/sw_validation/tests/c/sw_val_phase6_models.c (appended r6_exec_vdot_sanity used solely by r6_budget_boundary and r6_neg_stale_x) changed between try01 and try02; hw_h1_clean was rebuilt and the 10 affected tests plus main_T11_clean_{gpt,vit} (0-cycle delta) passed in try02. Full clean-tree build+smoke+main is re-verified in independent_rebuild.",
+  "counts": {
+    "total_attempts": 188,
+    "unique_keys": 176,
+    "pass": 174,
+    "expected_fail": 2,
+    "profile_mismatch_initial_fail": 2,
+    "superseded_initial_fail": 10,
+    "final_fail": 0,
+    "blocked": 0,
+    "mac_checks_passed": 84,
+    "paired_groups": 16
+  },
+  "main_2x2": {
+    "TinyGPT2": {"T00": 683823, "T01": 645519, "T10": 579049, "T11": 540745, "h1_new_saved": 38304, "h1_new_pct": 6.615, "data_fused_saved": 104774, "data_fused_pct": 16.231, "interaction": 0},
+    "TinyViT": {"T00": 675756, "T01": 637452, "T10": 570982, "T11": 532678, "h1_new_saved": 38304, "h1_new_pct": 6.7084, "data_fused_saved": 104774, "data_fused_pct": 16.4364, "interaction": 0}
+  },
+  "extra_checks": {
+    "tb_fusion": "FUSION_PASS cases=1792",
+    "legacy_sfu": "SFU_ACT_MODES_PASS cases=108",
+    "top_smoke_default_smoke": "TEST PASS",
+    "top_smoke_default_seeded_20": "TEST PASS",
+    "top_smoke_h1_on": "ONLY_ERROR_CAP2_EXACT_EQUALITY (expected=0x0fff actual=0x1fff, line 181)",
+    "host_c_valgrind": "PASS (0 errors, 0 leaks across 4 binaries)",
+    "coverage_h1_on_13_cases": {"SCORE": 50.01, "LINE": 63.23, "COND": 53.24, "TOGGLE": 53.89, "FSM": 15.34, "BRANCH": 52.23, "ai_tensor_sfu_stream_line": 96.1}
+  },
+  "eda_origins": {
+    "spyglass_ooc_top_lint": "R6_fresh_SpyGlass_V-2023.12-SP1",
+    "ooc_4ns_2p5ns": "R6_fresh_DC_and_PT",
+    "full_top_5corner_sta": "R6_fresh_PT_on_verified_identical_RTL_R5_DC_netlist"
+  },
+  "lint_warnings": {
+    "top_mode0": {"fatal": 0, "error": 0, "waived": 42, "unwaived_warnings": 5, "items": ["FlopEConst ai_tensor_sfu_stream.v:579", "STARC05-2.2.3.3 x3 ai_tensor_sfu_stream.v:591,592,626", "W486 ai_dma_burst_planner.v:24"]},
+    "top_mode1": {"fatal": 0, "error": 0, "waived": 42, "unwaived_warnings": 4, "items": ["STARC05-2.2.3.3 x3 ai_tensor_sfu_stream.v:591,592,626", "W486 ai_dma_burst_planner.v:24"]}
+  },
+  "top_sta_ssm40_finding": {
+    "mode0_setup_wns_ns": -0.634,
+    "mode0_setup_viol": 20124,
+    "mode1_setup_wns_ns": -0.63,
+    "mode1_setup_viol": 19808,
+    "cause": "DC compiled at SS125 only; 28nm cold temperature inversion slows SSM40"
+  },
+  "signoff_status": "PENDING",
+  "full_model_energy": "UNKNOWN",
+  "independent_rebuild": {
+    "verdict": "PASS",
+    "stage_bundle_sha256": "375e0d2a0e80e639f0107019a56a889ab061b7acb2130099ea69ca1c6aec3fc1",
+    "source_sha256_ok": "32/32",
+    "builds_passed": 3,
+    "smoke_runs_passed": 26,
+    "main_runs_passed": 16,
+    "clean_probe_delta_cycles": 0,
+    "main_vs_primary_delta_cycles": 0,
+    "interaction": {"gpt": 0, "vit": 0}
+  },
+  "disk_final": {"out_gib": 8.4, "linux_root_avail_gib": 529, "win_c_avail_gib": 102, "win_e_avail_gib": 71}
+}

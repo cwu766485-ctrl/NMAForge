@@ -105,6 +105,36 @@ static int run_cnm_disabled_check(nma_dev_t *dev)
 }
 
 extern int sw_val_run_r3(nma_dev_t *,uint32_t,uint32_t);
+extern void sw_val_set_r3_ext(int enable);
+
+static int parse_env_bool(const char *name, int *out)
+{
+    const char *s = getenv(name);
+    if (!s || strcmp(s, "0") == 0) {
+        *out = 0;
+        return 0;
+    }
+    if (strcmp(s, "1") == 0) {
+        *out = 1;
+        return 0;
+    }
+    fprintf(stderr, "FAIL: invalid boolean %s=%s (expected 0 or 1)\n", name, s);
+    return -1;
+}
+
+static int parse_env_uint_range(const char *name, unsigned max_val, unsigned *out)
+{
+    const char *s = getenv(name);
+    if (!s) {
+        return 0;
+    }
+    if (s[0] < '0' || s[0] > '9' || s[1] != '\0' || (unsigned)(s[0] - '0') > max_val) {
+        fprintf(stderr, "FAIL: invalid selector %s=%s (expected 0..%u)\n", name, s, max_val);
+        return -1;
+    }
+    *out = (unsigned)(s[0] - '0');
+    return 1;
+}
 
 void nma_sw_test_entry(const char *test_name, unsigned int seed,
                        unsigned int case_id, int *rc)
@@ -121,26 +151,61 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
         return;
     }
 
-    const char *policy = getenv("NMA_R2");
-    if (!policy) policy = "0";
-    if (policy[0] < '0' || policy[0] > '5' || policy[1]) { *rc=98; return; }
-    nma_r2_select((unsigned)(policy[0]-'0'));
-    printf("[R2_POLICY] variant=%s\n",policy);
-    const char *r3 = getenv("NMA_R3");
-    if(!r3)r3="0";
-    if(r3[0]<'0'||r3[0]>'9'||r3[1]){*rc=98;return;}
-    nma_r3_select((unsigned)(r3[0]-'0'));
-    printf("[R3_POLICY] variant=%s\n",r3);
-    const char *r4=getenv("NMA_R4");
-    if(!r4)r4="0";
-    if(r4[0]<'0'||r4[0]>'9'||r4[1]){*rc=98;return;}
-    nma_r4_select((unsigned)(r4[0]-'0'));
-    printf("[R4_POLICY] variant=%s\n",r4);
-    const char *r5=getenv("NMA_R5");
-    if(!r5)r5="0";
-    if(r5[0]<'0'||r5[0]>'6'||r5[1]){*rc=98;return;}
-    nma_r5_select((unsigned)(r5[0]-'0'));
-    if (strcmp(test_name, "r5_wide") == 0) {
+    unsigned r2_val = 0u, r3_val = 0u, r4_val = 0u, r5_val = 0u;
+    int r3_reuse = 0, r3_ext = 0, r4_fuse = 0;
+    const char *rc_prof = getenv("NMA_V22_RC");
+    nma_v22_rc_select(0u, 0);
+    sw_val_set_r3_ext(0);
+    if (rc_prof) {
+        if (strcmp(rc_prof, "0") == 0 || strcmp(rc_prof, "off") == 0) {
+            nma_v22_rc_select(0u, 0);
+        } else if (strcmp(rc_prof, "1") == 0 || strcmp(rc_prof, "sw") == 0) {
+            nma_v22_rc_select(1u, 0);
+            r2_val = 4u; r3_val = 7u; r3_reuse = 1; r3_ext = 1; r4_val = 6u; r4_fuse = 0; r5_val = 6u;
+        } else if (strcmp(rc_prof, "2") == 0 || strcmp(rc_prof, "fused") == 0) {
+            nma_v22_rc_select(1u, 1);
+            r2_val = 4u; r3_val = 7u; r3_reuse = 1; r3_ext = 1; r4_val = 6u; r4_fuse = 1; r5_val = 6u;
+        } else if (strcmp(rc_prof, "3") == 0 || strcmp(rc_prof, "ext_sw") == 0) {
+            nma_v22_rc_select(2u, 0);
+            r2_val = 4u; r3_val = 9u; r3_reuse = 0; r3_ext = 0; r4_val = 6u; r4_fuse = 0; r5_val = 6u;
+        } else if (strcmp(rc_prof, "4") == 0 || strcmp(rc_prof, "ext_fused") == 0) {
+            nma_v22_rc_select(2u, 1);
+            r2_val = 4u; r3_val = 9u; r3_reuse = 0; r3_ext = 0; r4_val = 6u; r4_fuse = 1; r5_val = 6u;
+        } else {
+            fprintf(stderr, "FAIL: invalid NMA_V22_RC=%s\n", rc_prof);
+            *rc = 98;
+            return;
+        }
+    }
+    int pr;
+    pr = parse_env_uint_range("NMA_R2", 5u, &r2_val); if (pr < 0) { *rc = 98; return; }
+    pr = parse_env_uint_range("NMA_R3", 9u, &r3_val); if (pr < 0) { *rc = 98; return; }
+    pr = parse_env_uint_range("NMA_R4", 9u, &r4_val); if (pr < 0) { *rc = 98; return; }
+    pr = parse_env_uint_range("NMA_R5", 6u, &r5_val); if (pr < 0) { *rc = 98; return; }
+    if (getenv("NMA_R3_REUSE") && parse_env_bool("NMA_R3_REUSE", &r3_reuse) < 0) { *rc = 98; return; }
+    if (getenv("NMA_R3_EXT") && parse_env_bool("NMA_R3_EXT", &r3_ext) < 0) { *rc = 98; return; }
+    if (getenv("NMA_R4_FUSE") && parse_env_bool("NMA_R4_FUSE", &r4_fuse) < 0) { *rc = 98; return; }
+
+    nma_r2_select(r2_val);
+    nma_r3_select(r3_val);
+    nma_r3_reuse_select(r3_reuse);
+    sw_val_set_r3_ext(r3_ext);
+    nma_r4_select(r4_val);
+    nma_r4_fuse_select(r4_fuse);
+    nma_r5_select(r5_val);
+    printf("[R2_POLICY] variant=%u\n", r2_val);
+    printf("[R3_POLICY] variant=%u\n", r3_val);
+    printf("[R4_POLICY] variant=%u\n", r4_val);
+    printf("[V22_RC_POLICY] r2=%u r3=%u r3_reuse=%d r3_ext=%d r4=%u r4_fuse=%d r5=%u cap_h1=%u\n",
+           r2_val, r3_val, r3_reuse, r3_ext, r4_val, r4_fuse, r5_val,
+           (dev.caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ) ? 1u : 0u);
+    if (strcmp(test_name, "r6_budget_boundary") == 0) {
+        extern int sw_val_run_r6_budget_boundary(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r6_budget_boundary(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r6_neg_stale_x") == 0) {
+        extern int sw_val_run_r6_neg_stale_x(nma_dev_t *,uint32_t,uint32_t);
+        status=sw_val_run_r6_neg_stale_x(&dev,seed,case_id);
+    } else if (strcmp(test_name, "r5_wide") == 0) {
         extern int sw_val_run_r5_wide(nma_dev_t *,uint32_t,uint32_t);
         status=sw_val_run_r5_wide(&dev,seed,case_id);
     } else if (strcmp(test_name, "r5_fault") == 0) {

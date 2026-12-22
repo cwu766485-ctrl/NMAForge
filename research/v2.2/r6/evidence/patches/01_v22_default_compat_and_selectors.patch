@@ -1,0 +1,76 @@
+diff --git a/sw/include/nma_operators.h b/sw/include/nma_operators.h
+index a04c38b8..e5121068 100644
+--- a/sw/include/nma_operators.h
++++ b/sw/include/nma_operators.h
+@@ -66,6 +66,10 @@ nma_status_t nma_op_sfu_rmsnorm(
+     nma_rt_ctx_t *rt, const int32_t *x, const int32_t *gamma_q15,
+     int32_t *out, uint32_t len, int32_t eps);
+ 
++/* Research-only thread-local selector. Zero preserves the original API path. */
++void nma_r2_select(unsigned variant);
++nma_status_t nma_ln_rows(nma_rt_ctx_t *, const int32_t *, const int32_t *,
++                         const int32_t *, int32_t *, uint32_t, uint32_t, int32_t);
+ nma_status_t nma_op_sfu_layernorm(
+     nma_rt_ctx_t *rt, const int32_t *x, const int32_t *gamma_q15,
+     const int32_t *beta, int32_t *out, uint32_t len, int32_t eps);
+@@ -113,6 +117,40 @@ nma_status_t nma_op_ffn(
+     uint8_t up_shift, uint8_t req_shift, uint8_t down_shift,
+     int use_silu, int32_t *out_i32);
+ 
++void nma_r3_select(unsigned strategy);
++unsigned nma_r3_strategy(void);
++void nma_r3_reuse_select(int enable);
++int nma_r3_reuse_enabled(void);
++nma_status_t nma_r3_softmax(nma_rt_ctx_t *,const int32_t *,int32_t *,int8_t *,uint32_t,uint32_t,int);
++nma_status_t nma_r3_head(nma_rt_ctx_t *,const int8_t *,const int8_t *,const int8_t *,
++                       int32_t *,int32_t *,int8_t *,int8_t *,uint32_t,uint32_t,uint8_t,int);
++
++/* R5 opt-in resident state. An outer forward owns allocations until end. */
++typedef struct {
++    unsigned mode, valid, active, transient;
++    uint32_t mark, end, generation, x[2];
++    unsigned requested, wide_hits, direct_res_hits, resident_ln_hits, fallback_count;
++} nma_r5_state_t;
++void nma_r5_select(unsigned mode);
++unsigned nma_r5_strategy(void);
++nma_status_t nma_r5_begin(nma_rt_ctx_t *, nma_r5_state_t *, const int32_t *,
++                          uint32_t rows, uint32_t dim, uint32_t ff, uint32_t head);
++nma_status_t nma_r5_end(nma_rt_ctx_t *, nma_r5_state_t *, nma_status_t);
++nma_status_t nma_r5_ln(nma_rt_ctx_t *, nma_r5_state_t *,const int32_t *,
++                       const int32_t *,const int32_t *,int32_t *,int8_t *,uint32_t,uint32_t,int32_t);
++nma_status_t nma_r5_projection(nma_rt_ctx_t *,nma_r5_state_t *,const int8_t *,
++                       const int8_t *,int32_t *,int32_t *,uint32_t,uint32_t,uint32_t,uint8_t,int);
++nma_status_t nma_r5_wide(nma_rt_ctx_t *, const int8_t *,const int8_t *,uint32_t,uint32_t);
++nma_status_t nma_r5_residual_spad(nma_rt_ctx_t *,uint32_t,uint32_t,uint32_t,uint8_t);
++void nma_r4_select(unsigned v);
++unsigned nma_r4_strategy(void);
++int nma_r4_ln_enabled(void);
++int nma_r4_batch_enabled(void);
++void nma_r4_fuse_select(int enable);
++int nma_r4_fuse_enabled(void);
++void nma_v22_rc_select(unsigned profile, int fuse);
++nma_status_t nma_ln_rows_requant_i8(nma_rt_ctx_t *,const int32_t *,const int32_t *,const int32_t *,int32_t *,int8_t *,uint32_t,uint32_t,int32_t);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/sw/include/nma_regs.h b/sw/include/nma_regs.h
+index 843feaa3..46b46882 100644
+--- a/sw/include/nma_regs.h
++++ b/sw/include/nma_regs.h
+@@ -179,6 +179,7 @@ extern "C" {
+ #define NMA_CAP2_GEMM_ACC          (1u << 9)
+ #define NMA_CAP2_DMA_EXPAND_I4     (1u << 10)
+ #define NMA_CAP2_BANKED_CNM        (1u << 11)
++#define NMA_CAP2_EXPERIMENT_GELU_RQ (1u << 12)
+ 
+ /* Opcodes */
+ #define NMA_OP_VDOT_INT8         0x10u
+@@ -203,6 +204,7 @@ extern "C" {
+ #define NMA_OP_CAUSAL_SOFTMAX_Q15 0x39u
+ #define NMA_OP_QKV_PROJ          0x40u
+ #define NMA_OP_MHA               0x41u
++#define NMA_OP_EXPERIMENT_GELU_RQ 0x3cu
+ #define NMA_OP_FFN               0x42u
+ #define NMA_OP_KV_WRITE          0x43u
+ #define NMA_OP_KV_READ           0x44u

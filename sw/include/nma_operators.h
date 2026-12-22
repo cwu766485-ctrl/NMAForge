@@ -119,6 +119,8 @@ nma_status_t nma_op_ffn(
 
 void nma_r3_select(unsigned strategy);
 unsigned nma_r3_strategy(void);
+void nma_r3_reuse_select(int enable);
+int nma_r3_reuse_enabled(void);
 nma_status_t nma_r3_softmax(nma_rt_ctx_t *,const int32_t *,int32_t *,int8_t *,uint32_t,uint32_t,int);
 nma_status_t nma_r3_head(nma_rt_ctx_t *,const int8_t *,const int8_t *,const int8_t *,
                        int32_t *,int32_t *,int8_t *,int8_t *,uint32_t,uint32_t,uint8_t,int);
@@ -127,8 +129,10 @@ nma_status_t nma_r3_head(nma_rt_ctx_t *,const int8_t *,const int8_t *,const int8
 typedef struct {
     unsigned mode, valid, active, transient;
     uint32_t mark, end, generation, x[2];
+    unsigned requested, wide_hits, direct_res_hits, resident_ln_hits, fallback_count;
 } nma_r5_state_t;
 void nma_r5_select(unsigned mode);
+unsigned nma_r5_strategy(void);
 nma_status_t nma_r5_begin(nma_rt_ctx_t *, nma_r5_state_t *, const int32_t *,
                           uint32_t rows, uint32_t dim, uint32_t ff, uint32_t head);
 nma_status_t nma_r5_end(nma_rt_ctx_t *, nma_r5_state_t *, nma_status_t);
@@ -142,6 +146,9 @@ void nma_r4_select(unsigned v);
 unsigned nma_r4_strategy(void);
 int nma_r4_ln_enabled(void);
 int nma_r4_batch_enabled(void);
+void nma_r4_fuse_select(int enable);
+int nma_r4_fuse_enabled(void);
+void nma_v22_rc_select(unsigned profile, int fuse);
 nma_status_t nma_ln_rows_requant_i8(nma_rt_ctx_t *,const int32_t *,const int32_t *,const int32_t *,int32_t *,int8_t *,uint32_t,uint32_t,int32_t);
 
 #ifdef __cplusplus

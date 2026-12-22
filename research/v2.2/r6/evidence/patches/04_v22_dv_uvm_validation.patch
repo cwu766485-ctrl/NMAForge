@@ -1,0 +1,1430 @@
+diff --git a/dv/system/sw_validation/dpi/nma_sw_dpi_bridge.c b/dv/system/sw_validation/dpi/nma_sw_dpi_bridge.c
+index d6a95309..a1c0c6a6 100644
+--- a/dv/system/sw_validation/dpi/nma_sw_dpi_bridge.c
++++ b/dv/system/sw_validation/dpi/nma_sw_dpi_bridge.c
+@@ -1,3 +1,6 @@
++#include <stdlib.h>
++#include "nma_operators.h"
++extern int sw_val_run_r2(nma_dev_t *,uint32_t,uint32_t);
+ #include <stdio.h>
+ #include <string.h>
+ #include "svdpi.h"
+@@ -101,6 +104,38 @@ static int run_cnm_disabled_check(nma_dev_t *dev)
+     return 0;
+ }
+ 
++extern int sw_val_run_r3(nma_dev_t *,uint32_t,uint32_t);
++extern void sw_val_set_r3_ext(int enable);
++
++static int parse_env_bool(const char *name, int *out)
++{
++    const char *s = getenv(name);
++    if (!s || strcmp(s, "0") == 0) {
++        *out = 0;
++        return 0;
++    }
++    if (strcmp(s, "1") == 0) {
++        *out = 1;
++        return 0;
++    }
++    fprintf(stderr, "FAIL: invalid boolean %s=%s (expected 0 or 1)\n", name, s);
++    return -1;
++}
++
++static int parse_env_uint_range(const char *name, unsigned max_val, unsigned *out)
++{
++    const char *s = getenv(name);
++    if (!s) {
++        return 0;
++    }
++    if (s[0] < '0' || s[0] > '9' || s[1] != '\0' || (unsigned)(s[0] - '0') > max_val) {
++        fprintf(stderr, "FAIL: invalid selector %s=%s (expected 0..%u)\n", name, s, max_val);
++        return -1;
++    }
++    *out = (unsigned)(s[0] - '0');
++    return 1;
++}
++
+ void nma_sw_test_entry(const char *test_name, unsigned int seed,
+                        unsigned int case_id, int *rc)
+ {
+@@ -116,7 +151,98 @@ void nma_sw_test_entry(const char *test_name, unsigned int seed,
+         return;
+     }
+ 
+-    if (strcmp(test_name, "smoke") == 0) {
++    unsigned r2_val = 0u, r3_val = 0u, r4_val = 0u, r5_val = 0u;
++    int r3_reuse = 0, r3_ext = 0, r4_fuse = 0;
++    const char *rc_prof = getenv("NMA_V22_RC");
++    nma_v22_rc_select(0u, 0);
++    sw_val_set_r3_ext(0);
++    if (rc_prof) {
++        if (strcmp(rc_prof, "0") == 0 || strcmp(rc_prof, "off") == 0) {
++            nma_v22_rc_select(0u, 0);
++        } else if (strcmp(rc_prof, "1") == 0 || strcmp(rc_prof, "sw") == 0) {
++            nma_v22_rc_select(1u, 0);
++            r2_val = 4u; r3_val = 7u; r3_reuse = 1; r3_ext = 1; r4_val = 6u; r4_fuse = 0; r5_val = 6u;
++        } else if (strcmp(rc_prof, "2") == 0 || strcmp(rc_prof, "fused") == 0) {
++            nma_v22_rc_select(1u, 1);
++            r2_val = 4u; r3_val = 7u; r3_reuse = 1; r3_ext = 1; r4_val = 6u; r4_fuse = 1; r5_val = 6u;
++        } else if (strcmp(rc_prof, "3") == 0 || strcmp(rc_prof, "ext_sw") == 0) {
++            nma_v22_rc_select(2u, 0);
++            r2_val = 4u; r3_val = 9u; r3_reuse = 0; r3_ext = 0; r4_val = 6u; r4_fuse = 0; r5_val = 6u;
++        } else if (strcmp(rc_prof, "4") == 0 || strcmp(rc_prof, "ext_fused") == 0) {
++            nma_v22_rc_select(2u, 1);
++            r2_val = 4u; r3_val = 9u; r3_reuse = 0; r3_ext = 0; r4_val = 6u; r4_fuse = 1; r5_val = 6u;
++        } else {
++            fprintf(stderr, "FAIL: invalid NMA_V22_RC=%s\n", rc_prof);
++            *rc = 98;
++            return;
++        }
++    }
++    int pr;
++    pr = parse_env_uint_range("NMA_R2", 5u, &r2_val); if (pr < 0) { *rc = 98; return; }
++    pr = parse_env_uint_range("NMA_R3", 9u, &r3_val); if (pr < 0) { *rc = 98; return; }
++    pr = parse_env_uint_range("NMA_R4", 9u, &r4_val); if (pr < 0) { *rc = 98; return; }
++    pr = parse_env_uint_range("NMA_R5", 6u, &r5_val); if (pr < 0) { *rc = 98; return; }
++    if (getenv("NMA_R3_REUSE") && parse_env_bool("NMA_R3_REUSE", &r3_reuse) < 0) { *rc = 98; return; }
++    if (getenv("NMA_R3_EXT") && parse_env_bool("NMA_R3_EXT", &r3_ext) < 0) { *rc = 98; return; }
++    if (getenv("NMA_R4_FUSE") && parse_env_bool("NMA_R4_FUSE", &r4_fuse) < 0) { *rc = 98; return; }
++
++    nma_r2_select(r2_val);
++    nma_r3_select(r3_val);
++    nma_r3_reuse_select(r3_reuse);
++    sw_val_set_r3_ext(r3_ext);
++    nma_r4_select(r4_val);
++    nma_r4_fuse_select(r4_fuse);
++    nma_r5_select(r5_val);
++    printf("[R2_POLICY] variant=%u\n", r2_val);
++    printf("[R3_POLICY] variant=%u\n", r3_val);
++    printf("[R4_POLICY] variant=%u\n", r4_val);
++    printf("[V22_RC_POLICY] r2=%u r3=%u r3_reuse=%d r3_ext=%d r4=%u r4_fuse=%d r5=%u cap_h1=%u\n",
++           r2_val, r3_val, r3_reuse, r3_ext, r4_val, r4_fuse, r5_val,
++           (dev.caps.cap2 & NMA_CAP2_EXPERIMENT_GELU_RQ) ? 1u : 0u);
++    if (strcmp(test_name, "r6_budget_boundary") == 0) {
++        extern int sw_val_run_r6_budget_boundary(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r6_budget_boundary(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r6_neg_stale_x") == 0) {
++        extern int sw_val_run_r6_neg_stale_x(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r6_neg_stale_x(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r5_wide") == 0) {
++        extern int sw_val_run_r5_wide(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r5_wide(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r5_fault") == 0) {
++        extern int sw_val_run_r5_fault(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r5_fault(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r5_weight_model") == 0) {
++        extern int sw_val_run_r5_weight_model(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r5_weight_model(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_cache_life") == 0) {
++        extern int sw_val_run_r4_cache_life(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_cache_life(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_cpl_full") == 0) {
++        extern int sw_val_run_r4_cpl_full(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_cpl_full(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_chain_fault") == 0) {
++        extern int sw_val_run_r4_chain_fault(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_chain_fault(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_weight_model") == 0) {
++        extern int sw_val_run_r4_weight_model(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_weight_model(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_weight_life") == 0) {
++        extern int sw_val_run_r4_weight_life(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_weight_life(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_fusion") == 0) {
++        extern int sw_val_run_r4_fusion(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_fusion(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_ln") == 0) {
++        extern int sw_val_run_r4_ln(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_ln(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r4_weight") == 0) {
++        extern int sw_val_run_r4_weight(nma_dev_t *,uint32_t,uint32_t);
++        status=sw_val_run_r4_weight(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r3_sm") == 0) {
++        status=sw_val_run_r3(&dev,seed,case_id);
++    } else if (strcmp(test_name, "r2_ln") == 0) {
++        status = sw_val_run_r2(&dev,seed,case_id);
++    } else if (strcmp(test_name, "smoke") == 0) {
+         status = run_smoke(&dev);
+     } else if (strcmp(test_name, "cnm_disabled") == 0) {
+         status = run_cnm_disabled_check(&dev);
+diff --git a/dv/system/sw_validation/dpi/nma_sw_dpi_pkg.sv b/dv/system/sw_validation/dpi/nma_sw_dpi_pkg.sv
+index b6d4c012..6b020a0d 100644
+--- a/dv/system/sw_validation/dpi/nma_sw_dpi_pkg.sv
++++ b/dv/system/sw_validation/dpi/nma_sw_dpi_pkg.sv
+@@ -25,6 +25,7 @@ package nma_sw_dpi_pkg;
+     export "DPI-C" task nma_dpi_sv_ddr_write32;
+     export "DPI-C" task nma_dpi_sv_ddr_read32;
+     export "DPI-C" task nma_dpi_sv_wait_cycles;
++    export "DPI-C" task nma_dpi_sv_r5_wait_phase;
+     export "DPI-C" task nma_dpi_sv_hw_reset;
+     export "DPI-C" task nma_dpi_sv_get_irq;
+     export "DPI-C" task nma_dpi_sv_get_cycles;
+@@ -102,6 +103,19 @@ package nma_sw_dpi_pkg;
+         val = g_vsqr.sys_vif.ddr_rdata;
+     endtask
+ 
++    task automatic nma_dpi_sv_r5_wait_phase(input int unsigned kind, output int unsigned hit);
++        hit=0;
++        if (g_vsqr == null || g_vsqr.sys_vif == null || kind>2) return;
++        for (int i=0;i<20000;i++) begin
++            @(posedge g_vsqr.sys_vif.aclk);
++            if (g_vsqr.sys_vif.r5_phase[kind]) begin
++                hit=1;
++                $display("[R5_FAULT_PHASE] kind=%0d tick=%0d accepted=1",kind,$time/10);
++                return;
++            end
++        end
++    endtask
++
+     task automatic nma_dpi_sv_wait_cycles(input int unsigned cycles);
+         if (g_vsqr == null || g_vsqr.sys_vif == null) return;
+         g_vsqr.sys_vif.wait_cycles(cycles == 0 ? 1 : cycles);
+diff --git a/dv/system/sw_validation/env/tb_nma_sw_validation.sv b/dv/system/sw_validation/env/tb_nma_sw_validation.sv
+index db1b6244..16cabb76 100644
+--- a/dv/system/sw_validation/env/tb_nma_sw_validation.sv
++++ b/dv/system/sw_validation/env/tb_nma_sw_validation.sv
+@@ -217,4 +217,29 @@ module tb_ai_accel_uvm;
+         uvm_config_db#(int unsigned)::set(null, "*", "dma_max_burst_beats", `AI_DMA_MAX_BURST_BEATS);
+         run_test();
+     end
++    assign sys_ctrl.r5_phase[0]=dut.matrix_busy &&
++        dut.compute_cluster_u.tensor_matrix_u.col_tile_r==3 &&
++        dut.compute_cluster_u.tensor_matrix_u.output_write_accepted;
++    assign sys_ctrl.r5_phase[1]=dut.sfu_busy &&
++        dut.compute_cluster_u.tensor_sfu_u.stream_u.is_residual &&
++        dut.compute_cluster_u.tensor_sfu_u.stream_u.wr_fire;
++    assign sys_ctrl.r5_phase[2]=dut.sfu_busy &&
++        dut.compute_cluster_u.tensor_sfu_u.stream_u.is_ln &&
++        dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_valid &&
++        !dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_write &&
++        dut.compute_cluster_u.tensor_sfu_u.stream_u.spad_ready;
++    // R5 passive extension. Original checker and assertions stay intact.
++    bit r5_trace_enabled;
++    initial r5_trace_enabled=$test$plusargs("R5_TRACE");
++    always @(posedge aclk) if (aresetn && r5_trace_enabled) begin
++        if (dut.launch_valid)
++            $display("[R5_DUT_LAUNCH] tick=%0d op=%0d id=%0d shift=%0d act=%0d",
++                $time/10,dut.launch_op,dut.parallel_compute_dispatcher_u.launch_task_id,
++                dut.launch_shift,dut.launch_activation);
++        if (dut.core_abort)
++            $display("[R5_DUT_ABORT] tick=%0d matrix=%0d col=%0d sfu=%0d ew=%0d op=%0d",
++                $time/10,dut.matrix_busy,dut.compute_cluster_u.tensor_matrix_u.col_tile_r,
++                dut.sfu_busy,dut.compute_cluster_u.tensor_sfu_u.stream_u.ew_elem_r,
++                dut.compute_cluster_u.tensor_sfu_u.stream_u.op_r);
++    end
+ endmodule
+diff --git a/dv/system/sw_validation/tests/c/sw_val_phase6_models.c b/dv/system/sw_validation/tests/c/sw_val_phase6_models.c
+index bab3c314..aaac0f2c 100644
+--- a/dv/system/sw_validation/tests/c/sw_val_phase6_models.c
++++ b/dv/system/sw_validation/tests/c/sw_val_phase6_models.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "sw_val_common.h"
+ #include "nma_runtime.h"
+ #include "nma_operators.h"
+@@ -50,6 +51,17 @@ int sw_val_run_phase6_models(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
+     return 0;
+ }
+ 
++static uint32_t r6_fnv1a_bytes(const void *data, size_t nbytes)
++{
++    const uint8_t *p = (const uint8_t *)data;
++    uint32_t h = 2166136261u;
++    for (size_t i = 0; i < nbytes; ++i) {
++        h ^= (uint32_t)p[i];
++        h *= 16777619u;
++    }
++    return h;
++}
++
+ /* Full-size configurations; layer outputs compared element by element. */
+ int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
+ {
+@@ -81,6 +93,7 @@ int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
+         uint32_t tokens[16];
+         SW_CHECK(nma_gpt2_weights_init(&w, &cfg, seed) == 0);
+         for (i = 0; i < 16; ++i) tokens[i] = sw_prng(&rng) % cfg.vocab_size;
++        printf("[R6_INPUT_DIGEST] model=0 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(tokens, sizeof(tokens)));
+         nma_model_tiny_gpt2_cpu_ref_layers(&w, tokens, ref, &ref_layers[0][0]);
+         SW_CHECK_OK(nma_model_tiny_gpt2_forward_layers(&rt, &w, tokens, hw, &report, &hw_layers[0][0]));
+         nma_gpt2_weights_free(&w);
+@@ -91,6 +104,7 @@ int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
+         int8_t img[1024];
+         SW_CHECK(nma_vit_weights_init(&w, &cfg, seed) == 0);
+         for (i = 0; i < sizeof(img); ++i) img[i] = (int8_t)sw_rand_range(&rng, -16, 15);
++        printf("[R6_INPUT_DIGEST] model=1 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(img, sizeof(img)));
+         nma_model_tiny_vit_cpu_ref_layers(&w, img, ref, &ref_layers[0][0]);
+         SW_CHECK_OK(nma_model_tiny_vit_forward_layers(&rt, &w, img, hw, &report, &hw_layers[0][0]));
+         nma_vit_weights_free(&w);
+@@ -133,6 +147,9 @@ static void trace_map(void *ctx, const char *role, uint32_t addr, uint32_t bytes
+     printf("[SPAD_MAP] layer=%u role=%s addr=%u bytes=%u\n", rt->layer_index, role, addr, bytes);
+ }
+ 
++static _Thread_local int r3_ext_requested;
++void sw_val_set_r3_ext(int enable) { r3_ext_requested = enable ? 1 : 0; }
++
+ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
+                          nma_gemm_policy_t policy, uint32_t budget, int expect_range)
+ {
+@@ -158,6 +175,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
+     cfg.cmdq_size = 65;
+     cfg.cplq_size = 65;
+     cfg.event_on_complete = 1;
++    if(nma_r3_strategy()==9||r3_ext_requested){cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;}
+     SW_CHECK_OK(nma_init(dev, dev->hal, &cfg));
+     nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
+     nma_dpi_sv_set_test_ctrl(0, 0, 1);
+@@ -188,6 +206,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
+         uint32_t tokens[16];
+         SW_CHECK(nma_gpt2_weights_init(&w, &cfg, seed) == 0);
+         for (i = 0; i < 16; ++i) tokens[i] = sw_prng(&rng) % cfg.vocab_size;
++        printf("[R6_INPUT_DIGEST] model=0 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(tokens, sizeof(tokens)));
+         nma_model_tiny_gpt2_cpu_ref_layers(&w, tokens, ref, &ref_layers[0][0]);
+         forward_status = nma_model_tiny_gpt2_forward_layers(&rt, &w, tokens, hw, &report, &hw_layers[0][0]);
+         nma_gpt2_weights_free(&w);
+@@ -198,6 +217,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
+         int8_t img[1024];
+         SW_CHECK(nma_vit_weights_init(&w, &cfg, seed) == 0);
+         for (i = 0; i < sizeof(img); ++i) img[i] = (int8_t)sw_rand_range(&rng, -16, 15);
++        printf("[R6_INPUT_DIGEST] model=1 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(img, sizeof(img)));
+         nma_model_tiny_vit_cpu_ref_layers(&w, img, ref, &ref_layers[0][0]);
+         forward_status = nma_model_tiny_vit_forward_layers(&rt, &w, img, hw, &report, &hw_layers[0][0]);
+         nma_vit_weights_free(&w);
+@@ -575,3 +595,1037 @@ int sw_val_run_phase21_gemm(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
+     }
+     return 1;
+ }
++
++/* Target the second direct transfer (gamma), or a published batch. */
++static nma_rt_ctx_t *r2_context;
++static unsigned r2_mode, r2_loads, r2_hit;
++static void r2_fault(void *ctx,uint32_t off,uint32_t val)
++{
++    if (r2_mode==1 && off==NMA_REG_DMA_CTRL && (val & NMA_DMA_CTRL_START) && ++r2_loads==2) {
++        nma_dpi_sv_cfg_axi_slave(2,2,4,2,1,0,0x4000,-1,-1,2,0);
++        ++r2_hit;
++    }
++    if (r2_mode==2 && off==NMA_REG_DOORBELL && !r2_hit) {
++        r2_context->timeout_ticks=1;
++        ++r2_hit;
++    }
++    phase21_saved_write(ctx,off,val);
++}
++
++int sw_val_run_r2(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    int32_t x[17*64],y[17*64],ref[17*64],g[64],b[64];
++    SW_CHECK(test<=3);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,test==3 ? 5u : 65u,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    nma_dpi_sv_cfg_axi_slave(2,3,3,2,1,1,-1,-1,-1,0,0);
++    for (int j=0;j<17*64;j++) x[j]=sw_rand_range(&seed,-127,127);
++    for (int j=0;j<64;j++) {g[j]=23000+j; b[j]=j-17;}
++    if (test==1 || test==2) {
++        uint32_t old=dev->generation, tmp;
++        nma_rt_ctx_t stale=rt;
++        const nma_hal_t *orig=dev->hal;
++        nma_hal_t proxy=*orig;
++        r2_context=&rt;
++        r2_mode=test;
++        r2_loads=r2_hit=0;
++        phase21_saved_write=proxy.write32;
++        proxy.write32=r2_fault;
++        dev->hal=&proxy;
++        nma_dpi_sv_set_test_ctrl(0,test==1,0);
++        nma_status_t st=nma_ln_rows(&rt,x,g,b,y,16,64,1);
++        dev->hal=orig;
++        printf("[R2_INJECT] test=%u hit=%u status=%d fault=%u count=%u ddr=%u\n",test,r2_hit,st,rt.spad.fault,rt.spad.count,rt.ddr_cursor);
++        SW_CHECK(r2_hit==1 && st==(test==1 ? NMA_ERR_DMA_ERROR : NMA_ERR_TIMEOUT));
++        SW_CHECK(rt.spad.fault && rt.spad.count==4 && (test!=1 || rt.ddr_cursor>0));
++        SW_CHECK(nma_spad_alloc_bytes(&rt.spad,16,16,&tmp)==NMA_ERR_STATE);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++        SW_CHECK_OK(nma_recover(dev,50000));
++        SW_CHECK(dev->generation!=old);
++        SW_CHECK(nma_ln_rows(&stale,x,g,b,y,16,64,1)==NMA_ERR_STATE);
++        SW_CHECK(nma_ln_rows(&rt,x,g,b,y,16,64,1)==NMA_ERR_STATE);
++        SW_CHECK_OK(nma_reset(dev,1));
++        SW_CHECK(nma_ln_rows(&stale,x,g,b,y,16,64,1)==NMA_ERR_STATE);
++        SW_CHECK_OK(nma_rt_init(&rt,dev,NMA_POLICY_HW_ONLY));
++        SW_CHECK_OK(nma_rt_configure(&rt,NMA_RT_M3,256,64,0x10000,0x60000));
++        rt.spad.guards=1;
++        rt.spad.limit-=4;
++        SW_CHECK_OK(nma_spad_write32(dev,rt.spad.limit,0x519aca7eu));
++        nma_dpi_sv_set_test_ctrl(0,0,1);
++        printf("[R2_RECOVER] old=%u new=%u stale_rejected=1\n",old,dev->generation);
++    }
++    const unsigned shapes[]={16,2,17,15,1,16};
++    for (unsigned z=0;z<6;z++) {
++        unsigned n=shapes[z];
++        if (z) {g[2]+=440; b[4]-=80;}
++        const int32_t *beta=z==3 ? NULL : b;
++        for (unsigned j=0;j<n;j++) nma_golden_layernorm_q15(x+j*64,g,beta,ref+j*64,64,1);
++        SW_CHECK_OK(nma_ln_rows(&rt,x,g,beta,y,n,64,1));
++        SW_CHECK(!memcmp(y,ref,n*256u));
++        SW_CHECK(phase21_clean(&rt)==0);
++        printf("[R2_DOT] rows=%u words=%u version=%u beta=%d\n",n,n*64u,z,beta!=NULL);
++    }
++    printf("[R2_DIRECTED_PASS] test=%u\n",test);
++    return 0;
++}
++
++int sw_val_run_r3(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    int32_t x[17*20],p[17*20],ref[17*20];
++    int8_t q[17*20], qr[17*20];
++    SW_CHECK(test<=1);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,test?5:65,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    nma_dpi_sv_cfg_axi_slave(2,3,3,2,1,1,-1,-1,-1,0,0);
++    unsigned shapes[]={1,2,15,16,17,16};
++    for(unsigned z=0;z<6;z++){
++        unsigned rows=shapes[z],cols=20;
++        for(unsigned j=0;j<rows*cols;j++)x[j]=z==0?0:z==1?-127:sw_rand_range(&seed,-10000,10000);
++        for(unsigned r=0;r<rows;r++)nma_golden_causal_softmax_q15(x+r*cols,ref+r*cols,cols,r);
++        nma_golden_requant_i8(ref,qr,rows*cols,9,1);
++        SW_CHECK_OK(nma_r3_softmax(&rt,x,p,q,rows,cols,1));
++        SW_CHECK(!memcmp(q,qr,rows*cols));
++        SW_CHECK(phase21_clean(&rt)==0);
++    }
++    SW_CHECK(nma_r3_softmax(&rt,x,p,q,17,16,1)==NMA_ERR_INVAL);
++    SW_CHECK(nma_r3_softmax(&rt,x,p,q,1,0,0)==NMA_ERR_INVAL);
++    printf("[R3_DIRECTED_PASS] test=%u\n",test);
++    return 0;
++}
++
++#include "nma_golden.h"
++int sw_val_run_r4_weight(nma_dev_t *dev, uint32_t seed, uint32_t test)
++{
++    uint32_t mode=test%3u;
++    unsigned count=test<3u?9u:1u<<((test-3u)/3u);
++    const int session=test>=3u;
++    nma_config_t cfg;
++    nma_rt_ctx_t rt;
++    nma_hw_perf_t perf;
++    int8_t a[1024], b[1024];
++    uint32_t ap[256], bp[256];
++    int32_t c[256], ref[256];
++    uint32_t sa,sb,sc,guard_word;
++    uint64_t ddr=0,start,previous;
++    uint32_t rng=seed;
++    SW_CHECK(test<15u);
++    nma_config_default(&cfg);
++    cfg.cmdq_size=65;cfg.cplq_size=65;cfg.event_on_complete=1;
++    cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;
++    SW_CHECK_OK(nma_init(dev,dev->hal,&cfg));
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    SW_CHECK_OK(nma_rt_init(&rt,dev,NMA_POLICY_HW_ONLY));
++    SW_CHECK_OK(nma_rt_configure(&rt,NMA_RT_M3,256,64,0x10000,0x60000));
++    SW_CHECK_OK(nma_rt_set_gemm_policy(&rt,NMA_GEMM_K256));
++    rt.spad.guards=1;rt.check_alloc_bounds=1;
++    rt.spad.limit-=4;
++    SW_CHECK_OK(nma_spad_write32(dev,rt.spad.limit,0x519aca7eu));
++    nma_bench_perf_reset(dev);
++    start=dev->hal->get_time(dev->hal->ctx);previous=start;
++    uint32_t mark=rt.spad.cursor, generation=dev->generation;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,1024,16,&sb));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,1024,16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,1024,16,&sc));
++    if(mode==1)SW_CHECK_OK(nma_rt_ddr_alloc(&rt,1024,&ddr));
++    for(unsigned i=0;i<1024;i++)b[i]=(int8_t)sw_rand_range(&rng,-16,15);
++    for(unsigned n=1;n<=count;n++){
++        /* Ninth request replaces weights at identical addresses. */
++        if(n==9)for(unsigned i=0;i<1024;i++)b[i]=(int8_t)sw_rand_range(&rng,-16,15);
++        SW_CHECK(dev->generation==generation);
++        SW_CHECK(nma_spad_alloc_contains(&rt.spad,sb,1024));
++        for(unsigned i=0;i<1024;i++)a[i]=(int8_t)sw_rand_range(&rng,-16,15);
++        nma_layout_pack_matrix_a(a,16,64,ap);
++        if(mode==0||n==1||n==9){
++            nma_layout_pack_matrix_b(b,64,16,bp);
++            if(mode==1)SW_CHECK_OK(nma_rt_ddr_write(&rt,ddr,bp,1024));
++            else SW_CHECK_OK(nma_rt_stage_to_spad(&rt,bp,sb,1024));
++        }
++        if(mode==1)SW_CHECK_OK(nma_dma_load(dev,ddr,sb,256,rt.timeout_ticks));
++        SW_CHECK_OK(nma_rt_stage_to_spad(&rt,ap,sa,1024));
++        nma_desc_t d;
++        nma_desc_init_compute(&d,NMA_OP_TENSOR_GEMM,0,sa,sb,0,sc,16,16,16,0,0,0,0,0,0,0,0,0,0,0,0);
++        SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++        SW_CHECK_OK(nma_rt_read_from_spad(&rt,sc,c,1024));
++        nma_golden_gemm_i8(a,b,NULL,ref,16,16,64,0,0,0,NULL);
++        SW_CHECK(memcmp(c,ref,sizeof(c))==0);
++        uint64_t end=dev->hal->get_time(dev->hal->ctx);
++        if(!session){
++        nma_bench_perf_read(dev,&perf);
++        printf("[R4_WEIGHT] mode=%u request=%u version=%u cycles=%llu cumulative=%llu dma_in=%u dma_out=%u highwater=%u ddr_high=%u\n",
++            mode,n,n==9?2u:1u,(unsigned long long)(end-previous),(unsigned long long)(end-start),
++            perf.dma_read_bytes,perf.dma_write_bytes,rt.spad.highwater,rt.ddr_cursor);
++        }
++        previous=end;
++    }
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(rt.spad.cursor==mark&&!rt.spad.fault);
++    SW_CHECK_OK(nma_spad_read32(dev,rt.spad.limit,&guard_word));
++    SW_CHECK(guard_word==0x519aca7eu);
++    if(session){
++        uint64_t end=dev->hal->get_time(dev->hal->ctx);
++        nma_bench_perf_read(dev,&perf);
++        printf("[R4_WEIGHT_SESSION] mode=%u requests=%u total=%llu through_last=%llu cleanup=%llu dma_in=%u dma_out=%u highwater=%u ddr_high=%u\n",
++            mode,count,(unsigned long long)(end-start),(unsigned long long)(previous-start),
++            (unsigned long long)(end-previous),perf.dma_read_bytes,perf.dma_write_bytes,rt.spad.highwater,rt.stats.ddr_highwater);
++    }
++    printf("[R4_DIRECT_PASS] weight mode=%u version_change=%u requests=%u\n",mode,!session,count);
++    return 0;
++}
++
++int sw_val_run_r4_ln(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    int32_t x[17*64],y[17*64],ref[17*64],g[64],b[64];
++    int8_t q[17*64],qr[17*64];
++    SW_CHECK(test<=3);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,test==3?5u:65u,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    nma_dpi_sv_cfg_axi_slave(2,3,3,2,1,1,-1,-1,-1,0,0);
++    for(unsigned j=0;j<17*64;j++)x[j]=sw_rand_range(&seed,-127,127);
++    for(unsigned j=0;j<64;j++){g[j]=23000+(int32_t)j;b[j]=(int32_t)j-17;}
++    if(test==1||test==2){
++        uint32_t old=dev->generation;
++        const nma_hal_t *orig=dev->hal;
++        nma_hal_t proxy=*orig;
++        r2_context=&rt;r2_mode=test;r2_loads=r2_hit=0;
++        phase21_saved_write=proxy.write32;proxy.write32=r2_fault;dev->hal=&proxy;
++        nma_dpi_sv_set_test_ctrl(0,test==1,0);
++        nma_status_t st=nma_ln_rows_requant_i8(&rt,x,g,b,y,q,16,64,1);
++        dev->hal=orig;
++        printf("[R4_LN_FAULT] test=%u hit=%u status=%d fault=%u count=%u\n",test,r2_hit,st,rt.spad.fault,rt.spad.count);
++        SW_CHECK(r2_hit==1&&st==(test==1?NMA_ERR_DMA_ERROR:NMA_ERR_TIMEOUT)&&rt.spad.fault);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++        SW_CHECK_OK(nma_recover(dev,50000));SW_CHECK(dev->generation!=old);
++        SW_CHECK(nma_ln_rows_requant_i8(&rt,x,g,b,y,q,16,64,1)==NMA_ERR_STATE);
++        SW_CHECK_OK(nma_reset(dev,1));
++        SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++        nma_dpi_sv_set_test_ctrl(0,0,1);
++    }
++    const unsigned shapes[]={1,2,15,16,17,16};
++    for(unsigned z=0;z<6;z++){
++        unsigned n=shapes[z];
++        g[2]+=441;b[4]-=71;
++        const int32_t *beta=z==3?NULL:b;
++        for(unsigned j=0;j<n;j++)nma_golden_layernorm_q15(x+j*64,g,beta,ref+j*64,64,1);
++        nma_golden_requant_i8(ref,qr,n*64u,1,1);
++        SW_CHECK_OK(nma_ln_rows_requant_i8(&rt,x,g,beta,y,q,n,64,1));
++        SW_CHECK(!memcmp(q,qr,n*64u));
++        SW_CHECK(phase21_clean(&rt)==0);
++        printf("[R4_LN_DIRECT] rows=%u beta=%u version=%u\n",n,beta!=NULL,z);
++    }
++    printf("[R4_DIRECT_PASS] ln test=%u\n",test);
++    return 0;
++}
++
++int sw_val_run_r4_fusion(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    nma_desc_t d;
++    nma_completion_t cpl;
++    uint16_t tid;
++    uint32_t xaddr,yaddr,mark,val,event;
++    int32_t x[256],g[256];
++    int8_t out[256],ref[256];
++    SW_CHECK(test<=8);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    nma_dpi_sv_cfg_axi_slave(2,3,3,2,1,1,-1,-1,-1,0,0);
++    mark=rt.spad.cursor;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,1024,16,&xaddr));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,256,16,&yaddr));
++    SW_CHECK_OK(nma_spad_write32(dev,yaddr,0xd0c0b0a0u));
++    int supported=(dev->caps.cap2&NMA_CAP2_EXPERIMENT_GELU_RQ)!=0;
++    if(test||!supported){
++        uint32_t src=xaddr,dst=yaddr;uint16_t len=256;uint8_t flags=0x90;
++        for(unsigned i=0;i<256;i++)x[i]=(int32_t)i*13-1000;
++        SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,xaddr,sizeof(x)));
++        if(test==1)len=255;
++        if(test==2)flags=0x10;
++        if(test==3)dst=xaddr;
++        if(test==4)src=0xfffffffcu;
++        if(test==5)len=0;
++        nma_desc_init_compute(&d,NMA_OP_EXPERIMENT_GELU_RQ,0,src,0,0,dst,1,1,len,flags,2,0,0,
++            0,0,0,0,0,0,0x8000,0);
++        if(test==6)d.word[8]=1;
++        if(test==7)d.word[13]=1;
++        nma_dpi_sv_set_test_ctrl(0,0,0);
++        if(test==8&&supported)SW_CHECK_OK(nma_reg_write(dev,NMA_REG_WATCHDOG,30));
++        SW_CHECK_OK(nma_submit_raw(dev,&d,&tid));
++        SW_CHECK(nma_wait(dev,tid,&cpl,50000)==NMA_ERR_HW_ERROR);
++        SW_CHECK(cpl.status==NMA_CPL_STATUS_ERROR);
++        SW_CHECK(cpl.error_code==(test==8&&supported?NMA_HW_ERR_WATCHDOG:NMA_HW_ERR_DESC));
++        SW_CHECK_OK(nma_reg_read(dev,NMA_REG_EVENT_STATUS,&event));
++        SW_CHECK(!(event&0x8000u));
++        if(test!=8||!supported){SW_CHECK_OK(nma_spad_read32(dev,yaddr,&val));SW_CHECK(val==0xd0c0b0a0u);}
++        printf("[R4_FUSION_FAULT] test=%u cap=%d error=%u event=%u\n",test,supported,cpl.error_code,event);
++        SW_CHECK_OK(nma_recover(dev,50000));
++        SW_CHECK_OK(nma_reg_write(dev,NMA_REG_WATCHDOG,0));
++        SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++        mark=rt.spad.cursor;
++        SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,1024,16,&xaddr));
++        SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,256,16,&yaddr));
++        nma_dpi_sv_set_test_ctrl(0,0,1);
++    }
++    for(unsigned j=0;j<13;j++){
++        for(unsigned i=0;i<256;i++)x[i]=sw_rand_range(&seed,-64000,64000);
++        nma_golden_gelu_q8_8(x,g,256);
++        nma_golden_requant_i8(g,ref,256,2,1);
++        SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,xaddr,sizeof(x)));
++        if(supported){
++            nma_desc_init_compute(&d,NMA_OP_EXPERIMENT_GELU_RQ,0,xaddr,0,0,yaddr,1,1,256,0x90,2,0,0,
++                0,0,0,0,0,0,0,0);
++            SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++        }else{
++            nma_desc_init_compute(&d,NMA_OP_GELU_Q8_8,0,xaddr,0,0,xaddr,1,1,256,0,0,0,0,
++                0,0,0,0,0,0,0,0);
++            SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++            nma_desc_init_compute(&d,NMA_OP_REQUANT_I8,0,xaddr,0,0,yaddr,1,1,256,0x90,2,0,0,
++                0,0,0,0,0,0,0,0);
++            SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++        }
++        SW_CHECK_OK(nma_rt_read_from_spad(&rt,yaddr,out,sizeof(out)));
++        SW_CHECK(!memcmp(out,ref,sizeof(out)));
++    }
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] fusion test=%u cap=%d wrap=13\n",test,supported);
++    return 0;
++}
++
++int sw_val_run_r4_weight_life(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    int8_t a[1024],b[1024];
++    uint32_t ap[256],bp[256],sa,sb,sc,old,unused;
++    int32_t out[256],ref[256];
++    SW_CHECK(test<=1);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    old=dev->generation;
++    uint32_t mark=rt.spad.cursor;
++    uint32_t impossible=rt.spad.limit-rt.spad.base;
++    SW_CHECK(nma_spad_alloc_preflight(&rt.spad,&impossible,1,16)==NMA_ERR_RANGE);
++    SW_CHECK(rt.spad.cursor==mark);
++    for(unsigned i=0;i<1024;i++){
++        a[i]=(int8_t)sw_rand_range(&seed,-16,15);
++        b[i]=(int8_t)sw_rand_range(&seed,-16,15);
++    }
++    nma_layout_pack_matrix_a(a,16,64,ap);
++    nma_layout_pack_matrix_b(b,64,16,bp);
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(bp),16,&sb));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(ap),16,&sa));
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,bp,sb,sizeof(bp)));
++    if(test){
++        nma_dpi_sv_set_test_ctrl(0,1,0);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,0x4000,-1,-1,2,0);
++        SW_CHECK(nma_rt_stage_to_spad(&rt,ap,sa,sizeof(ap))==NMA_ERR_DMA_ERROR);
++        SW_CHECK(rt.spad.fault);
++        SW_CHECK(nma_spad_alloc_bytes(&rt.spad,16,16,&unused)==NMA_ERR_STATE);
++        SW_CHECK(nma_rt_stage_to_spad(&rt,bp,sb,sizeof(bp))==NMA_ERR_RANGE);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++        SW_CHECK_OK(nma_recover(dev,50000));
++    }else SW_CHECK_OK(nma_reset(dev,1));
++    SW_CHECK(dev->generation!=old);
++    uint32_t recovered_generation=dev->generation;
++    SW_CHECK(nma_spad_alloc_bytes(&rt.spad,16,16,&unused)==NMA_ERR_STATE);
++    SW_CHECK(nma_rt_stage_to_spad(&rt,bp,sb,sizeof(bp))==NMA_ERR_RANGE);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    mark=rt.spad.cursor;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(bp),16,&sb));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(ap),16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(out),16,&sc));
++    for(unsigned i=0;i<1024;i++)b[i]=(int8_t)sw_rand_range(&seed,-16,15);
++    nma_layout_pack_matrix_b(b,64,16,bp);
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,bp,sb,sizeof(bp)));
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,ap,sa,sizeof(ap)));
++    nma_desc_t d;
++    nma_desc_init_compute(&d,NMA_OP_TENSOR_GEMM,0,sa,sb,0,sc,16,16,16,0,0,0,0,0,0,0,0,0,0,0,0);
++    SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++    SW_CHECK_OK(nma_rt_read_from_spad(&rt,sc,out,sizeof(out)));
++    nma_golden_gemm_i8(a,b,NULL,ref,16,16,64,0,0,0,NULL);
++    SW_CHECK(memcmp(out,ref,sizeof(out))==0);
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] weight_lifecycle fault=%u generation_old=%u new=%u\n",test,old,recovered_generation);
++    return 0;
++}
++
++extern nma_status_t nma_r4_weight_begin(nma_rt_ctx_t *,unsigned,uint32_t);
++extern nma_status_t nma_r4_weight_register(const int8_t *,uint32_t,uint32_t);
++extern nma_status_t nma_r4_weight_end(nma_rt_ctx_t *);
++static int r4_register_layer(const int8_t *q,const int8_t *k,const int8_t *v,const int8_t *o,
++                            const int8_t *up,const int8_t *down,uint32_t dm,uint32_t dff)
++{
++    SW_CHECK_OK(nma_r4_weight_register(q,dm,dm));SW_CHECK_OK(nma_r4_weight_register(k,dm,dm));
++    SW_CHECK_OK(nma_r4_weight_register(v,dm,dm));SW_CHECK_OK(nma_r4_weight_register(o,dm,dm));
++    SW_CHECK_OK(nma_r4_weight_register(up,dff,dm));SW_CHECK_OK(nma_r4_weight_register(down,dm,dff));
++    return 0;
++}
++int sw_val_run_r4_weight_model(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    unsigned mode=test%3u,model=test/3u;
++    nma_rt_ctx_t rt;
++    nma_config_t cfg;
++    nma_model_report_t report;
++    nma_hw_perf_t perf;
++    nma_gpt2_cfg_t gc=nma_gpt2_default_cfg();
++    nma_vit_cfg_t vc=nma_vit_default_cfg();
++    nma_gpt2_weights_t gw;
++    nma_vit_weights_t vw;
++    int32_t hw[4096],ref[4096],hl[4][1024],rl[4][1024];
++    uint32_t rng=seed,initial,valid,ddr,guard;
++    uint64_t start,last;
++    SW_CHECK(model<2);
++    nma_config_default(&cfg);cfg.cmdq_size=65;cfg.cplq_size=65;cfg.event_on_complete=1;
++    cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;
++    SW_CHECK_OK(nma_init(dev,dev->hal,&cfg));
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    SW_CHECK_OK(nma_rt_init(&rt,dev,NMA_POLICY_HW_ONLY));
++    SW_CHECK_OK(nma_rt_configure(&rt,NMA_RT_M3,256,64,0x10000,0x60000));
++    SW_CHECK_OK(nma_rt_set_gemm_policy(&rt,NMA_GEMM_K256));
++    rt.spad.guards=1;rt.spad.limit-=4;
++    SW_CHECK_OK(nma_spad_write32(dev,rt.spad.limit,0x519aca7eu));
++    initial=rt.spad.cursor;
++    nma_bench_perf_reset(dev);
++    start=dev->hal->get_time(dev->hal->ctx);last=start;
++    if(model==0){
++        SW_CHECK(nma_gpt2_weights_init(&gw,&gc,seed)==0);
++        uint32_t dm=gc.d_model,dff=gc.d_ff;
++        SW_CHECK_OK(nma_r4_weight_begin(&rt,mode,gc.n_layers*(4u*dm*dm+2u*dm*dff)+dm*gc.vocab_size));
++        for(unsigned l=0;l<gc.n_layers;l++)
++            SW_CHECK(r4_register_layer(gw.layers.wq+l*dm*dm,gw.layers.wk+l*dm*dm,gw.layers.wv+l*dm*dm,gw.layers.wo+l*dm*dm,
++                gw.layers.w_up+l*dm*dff,gw.layers.w_down+l*dm*dff,dm,dff)==0);
++        SW_CHECK_OK(nma_r4_weight_register(gw.lm_head,gc.vocab_size,dm));
++    }else{
++        SW_CHECK(nma_vit_weights_init(&vw,&vc,seed)==0);
++        uint32_t dm=vc.d_model,dff=vc.d_ff,pd=vc.patch_size*vc.patch_size*vc.in_channels;
++        SW_CHECK_OK(nma_r4_weight_begin(&rt,mode,vc.n_layers*(4u*dm*dm+2u*dm*dff)+dm*(pd+vc.num_classes)));
++        SW_CHECK_OK(nma_r4_weight_register(vw.patch_proj,dm,pd));
++        for(unsigned l=0;l<vc.n_layers;l++)
++            SW_CHECK(r4_register_layer(vw.wq+l*dm*dm,vw.wk+l*dm*dm,vw.wv+l*dm*dm,vw.wo+l*dm*dm,
++                vw.w_up+l*dm*dff,vw.w_down+l*dm*dff,dm,dff)==0);
++        SW_CHECK_OK(nma_r4_weight_register(vw.cls_head,vc.num_classes,dm));
++    }
++    valid=rt.spad.cursor;ddr=rt.ddr_cursor;
++    for(unsigned n=1;n<=(mode?9u:8u);n++){
++        if(n==9){
++            int8_t *changed=model?vw.wq:gw.layers.wq;
++            uint32_t dm=model?vc.d_model:gc.d_model;
++            unsigned layers=model?vc.n_layers:gc.n_layers;
++            for(unsigned layer=0;layer<layers;layer++)
++                changed[layer*dm*dm]=(int8_t)(changed[layer*dm*dm]^0x5a);
++        }
++        if(model==0){
++            uint32_t tokens[16];for(unsigned i=0;i<16;i++)tokens[i]=sw_prng(&rng)%gc.vocab_size;
++            nma_model_tiny_gpt2_cpu_ref_layers(&gw,tokens,ref,&rl[0][0]);
++            SW_CHECK_OK(nma_model_tiny_gpt2_forward_layers(&rt,&gw,tokens,hw,&report,&hl[0][0]));
++            SW_CHECK(memcmp(hw,ref,4096*sizeof(int32_t))==0);
++        }else{
++            int8_t img[1024];for(unsigned i=0;i<sizeof(img);i++)img[i]=(int8_t)sw_rand_range(&rng,-16,15);
++            nma_model_tiny_vit_cpu_ref_layers(&vw,img,ref,&rl[0][0]);
++            SW_CHECK_OK(nma_model_tiny_vit_forward_layers(&rt,&vw,img,hw,&report,&hl[0][0]));
++            SW_CHECK(memcmp(hw,ref,16*sizeof(int32_t))==0);
++        }
++        SW_CHECK(memcmp(hl,rl,sizeof(hl))==0);
++        SW_CHECK(report.cpu_macs==0&&!rt.stats.cpu_fallback_ops);
++        SW_CHECK(rt.spad.cursor==valid&&rt.ddr_cursor==ddr&&!rt.spad.fault);
++        uint64_t end=dev->hal->get_time(dev->hal->ctx);
++        printf("[R4_WEIGHT_MODEL] model=%u mode=%u request=%u cycles=%llu cumulative=%llu highwater=%u ddr_high=%u elements=%u\n",
++            model,mode,n,(unsigned long long)(end-last),(unsigned long long)(end-start),rt.spad.highwater,
++            rt.stats.ddr_highwater,model?16u:4096u);
++        last=end;
++        if(n==8){
++            nma_bench_perf_read(dev,&perf);
++            printf("[R4_WEIGHT_MODEL_PREFIX] model=%u mode=%u count=8 cycles=%llu dma_in=%u dma_out=%u host_ddr_in=%llu host_ddr_out=%llu\n",
++                model,mode,(unsigned long long)(end-start),perf.dma_read_bytes,perf.dma_write_bytes,
++                (unsigned long long)rt.stats.ddr_host_bytes_in,(unsigned long long)rt.stats.ddr_host_bytes_out);
++        }
++    }
++    SW_CHECK_OK(nma_r4_weight_end(&rt));
++    if(model==0)nma_gpt2_weights_free(&gw);else nma_vit_weights_free(&vw);
++    SW_CHECK(rt.spad.cursor==initial&&!rt.spad.fault&&rt.ddr_cursor==0);
++    SW_CHECK_OK(nma_spad_read32(dev,rt.spad.limit,&guard));SW_CHECK(guard==0x519aca7eu);
++    uint64_t end=dev->hal->get_time(dev->hal->ctx);
++    nma_bench_perf_read(dev,&perf);
++    printf("[R4_WEIGHT_MODEL_END] model=%u mode=%u total=%llu cleanup=%llu dma_in=%u dma_out=%u host_ddr_in=%llu host_ddr_out=%llu\n",
++        model,mode,(unsigned long long)(end-start),(unsigned long long)(end-last),perf.dma_read_bytes,perf.dma_write_bytes,
++        (unsigned long long)rt.stats.ddr_host_bytes_in,(unsigned long long)rt.stats.ddr_host_bytes_out);
++    printf("[R4_DIRECT_PASS] weight_model model=%u mode=%u requests=8 version_recheck=%u\n",model,mode,mode!=0u);
++    return 0;
++}
++
++int sw_val_run_r4_chain_fault(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    nma_desc_t ds[2];
++    uint32_t sa,sy,sq,mark,event,val,old,status;
++    int32_t x[1024],gelu[1024];
++    int8_t q[1024],ref[1024];
++    uint16_t ids[2];
++    nma_error_info_t info;
++    SW_CHECK(test<=1);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,0);
++    mark=rt.spad.cursor;old=dev->generation;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(x),16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(x),16,&sy));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(q),16,&sq));
++    for(unsigned i=0;i<1024;i++)x[i]=sw_rand_range(&seed,-64000,64000);
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,sa,sizeof(x)));
++    SW_CHECK_OK(nma_spad_write32(dev,sq,0xdeadbeefu));
++    if(test==0){
++        /* Illegal producer must not signal success to a dependent RQ. */
++        nma_desc_init_compute(ds,NMA_OP_GELU_Q8_8,0,sa,0,0,sy,1,1,256,NMA_DESC_F_PACK_I8,0,0,0,
++            0,0,0,0,0,0,0x8000,0);
++        nma_desc_init_compute(ds+1,NMA_OP_REQUANT_I8,0,sy,0,0,sq,1,1,256,0x90,2,0,0,
++            0,0,0,0,0,0x8000,0,0x8000);
++        SW_CHECK_OK(nma_submit_batch(dev,ds,2,ids));
++        nma_dpi_sv_wait_cycles(300);
++        SW_CHECK_OK(nma_get_error(dev,&info));
++        SW_CHECK(info.error_code==NMA_HW_ERR_DESC);
++        SW_CHECK_OK(nma_reg_read(dev,NMA_REG_EVENT_STATUS,&event));
++        SW_CHECK(!(event&0x8000u));
++        SW_CHECK_OK(nma_spad_read32(dev,sq,&val));
++        SW_CHECK(val==0xdeadbeefu);
++        printf("[R4_CHAIN_FAULT] producer_error=%u blocked_consumer=1 event=%u\n",info.error_code,event);
++    }else{
++        SW_CHECK(dev->caps.cap2&NMA_CAP2_EXPERIMENT_GELU_RQ);
++        nma_desc_init_compute(ds,NMA_OP_EXPERIMENT_GELU_RQ,0,sa,0,0,sq,1,1,1024,0x90,2,0,0,
++            0,0,0,0,0,0,0x8000,0);
++        SW_CHECK_OK(nma_submit(dev,ds,ids));
++        nma_dpi_sv_wait_cycles(100);
++        SW_CHECK_OK(nma_reg_read(dev,NMA_REG_STATUS,&status));
++        SW_CHECK(status&NMA_STATUS_BUSY);
++        printf("[R4_CHAIN_ABORT] busy=%u task=%u\n",status,ids[0]);
++    }
++    SW_CHECK_OK(nma_recover(dev,50000));
++    SW_CHECK(dev->generation!=old);
++    SW_CHECK_OK(nma_reg_read(dev,NMA_REG_EVENT_STATUS,&event));
++    SW_CHECK(!(event&0x8000u));
++    SW_CHECK(nma_spad_alloc_bytes(&rt.spad,16,16,&val)==NMA_ERR_STATE);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    mark=rt.spad.cursor;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(x),16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(q),16,&sq));
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,sa,sizeof(x)));
++    nma_desc_init_compute(ds,NMA_OP_EXPERIMENT_GELU_RQ,0,sa,0,0,sq,1,1,1024,0x90,2,0,0,
++        0,0,0,0,0,0,0,0);
++    SW_CHECK_OK(nma_rt_submit_wait(&rt,ds,1));
++    SW_CHECK_OK(nma_rt_read_from_spad(&rt,sq,q,sizeof(q)));
++    nma_golden_gelu_q8_8(x,gelu,1024);nma_golden_requant_i8(gelu,ref,1024,2,1);
++    SW_CHECK(!memcmp(q,ref,sizeof(q)));
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] chain_fault test=%u old=%u new=%u\n",test,old,dev->generation);
++    return 0;
++}
++
++int sw_val_run_r4_cpl_full(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_config_t cfg;
++    nma_rt_ctx_t rt;
++    nma_desc_t d;
++    nma_completion_t cpl;
++    uint16_t tid;
++    uint32_t sa,sq,qs,old,mark;
++    int32_t x[256],g[256];int8_t q[256],ref[256];
++    (void)test;
++    nma_config_default(&cfg);cfg.cmdq_size=5;cfg.cplq_size=2;cfg.event_on_complete=1;
++    SW_CHECK_OK(nma_init(dev,dev->hal,&cfg));
++    SW_CHECK_OK(nma_rt_init(&rt,dev,NMA_POLICY_HW_ONLY));
++    SW_CHECK_OK(nma_rt_configure(&rt,NMA_RT_M3,256,4,0x10000,0x60000));
++    SW_CHECK(dev->caps.cap2&NMA_CAP2_EXPERIMENT_GELU_RQ);
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(x),16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(q),16,&sq));
++    for(unsigned i=0;i<256;i++)x[i]=sw_rand_range(&seed,-4096,4096);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,sa,sizeof(x)));
++    nma_desc_init_compute(&d,NMA_OP_EXPERIMENT_GELU_RQ,0,sa,0,0,sq,1,1,256,0x90,2,0,0,
++        0,0,0,0,0,0,0,0);
++    SW_CHECK_OK(nma_submit(dev,&d,&tid));SW_CHECK_OK(nma_wait(dev,tid,&cpl,50000));
++    /* One available entry, deliberately do not consume. */
++    SW_CHECK_OK(nma_submit(dev,&d,&tid));
++    nma_dpi_sv_wait_cycles(600);
++    SW_CHECK_OK(nma_reg_read(dev,NMA_REG_QUEUE_STATUS,&qs));
++    SW_CHECK(qs&NMA_QUEUE_STATUS_CPL_FULL);
++    nma_dpi_sv_set_test_ctrl(0,0,0);
++    SW_CHECK_OK(nma_submit(dev,&d,&tid));
++    nma_dpi_sv_wait_cycles(600);
++    SW_CHECK_OK(nma_reg_read(dev,NMA_REG_QUEUE_STATUS,&qs));
++    SW_CHECK(qs&NMA_QUEUE_STATUS_CPL_FULL);
++    nma_error_info_t info;SW_CHECK_OK(nma_get_error(dev,&info));
++    printf("[R4_CPL_FULL] actual=1 error=%u queue_status=%u\n",info.error_code,qs);
++    old=dev->generation;
++    SW_CHECK_OK(nma_recover(dev,50000));SW_CHECK(dev->generation!=old);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    mark=rt.spad.cursor;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(x),16,&sa));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,sizeof(q),16,&sq));
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,sa,sizeof(x)));
++    nma_desc_init_compute(&d,NMA_OP_EXPERIMENT_GELU_RQ,0,sa,0,0,sq,1,1,256,0x90,2,0,0,
++        0,0,0,0,0,0,0,0);
++    SW_CHECK_OK(nma_rt_submit_wait(&rt,&d,1));
++    SW_CHECK_OK(nma_rt_read_from_spad(&rt,sq,q,sizeof(q)));
++    nma_golden_gelu_q8_8(x,g,256);nma_golden_requant_i8(g,ref,256,2,1);
++    SW_CHECK(!memcmp(q,ref,sizeof(q)));
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] cpl_full recovered=1\n");
++    return 0;
++}
++
++static int r4_cache_check(nma_rt_ctx_t *rt,int8_t *a,int8_t *b)
++{
++    int32_t hw[256],ref[256];
++    nma_golden_gemm_i8(a,b,NULL,ref,16,16,64,0,0,0,NULL);
++    SW_CHECK_OK(nma_op_int8_gemm(rt,a,b,NULL,hw,16,16,64,0,0,0));
++    SW_CHECK(memcmp(hw,ref,sizeof(hw))==0);
++    return 0;
++}
++int sw_val_run_r4_cache_life(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;int8_t a[1024],b[1024],other[1024];uint32_t mark,old;
++    SW_CHECK(test<=1);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    for(unsigned i=0;i<1024;i++){
++        a[i]=(int8_t)sw_rand_range(&seed,-16,15);b[i]=(int8_t)sw_rand_range(&seed,-16,15);
++        other[i]=(int8_t)sw_rand_range(&seed,-16,15);
++    }
++    mark=rt.spad.cursor;
++    SW_CHECK(nma_r4_weight_begin(&rt,2,rt.spad.limit-rt.spad.base)==NMA_ERR_RANGE);
++    SW_CHECK(rt.spad.cursor==mark);
++    SW_CHECK(r4_cache_check(&rt,a,b)==0);
++    SW_CHECK_OK(nma_r4_weight_begin(&rt,2,1024));
++    SW_CHECK_OK(nma_r4_weight_register(b,16,64));
++    SW_CHECK(r4_cache_check(&rt,a,b)==0);
++    a[0]^=7;SW_CHECK(r4_cache_check(&rt,a,b)==0);
++    b[0]^=15;SW_CHECK(r4_cache_check(&rt,a,b)==0);
++    SW_CHECK_OK(nma_r4_weight_end(&rt));SW_CHECK(rt.spad.cursor==mark);
++    /* Another model's weight object may lease exactly the same arena address. */
++    SW_CHECK_OK(nma_r4_weight_begin(&rt,2,1024));
++    SW_CHECK_OK(nma_r4_weight_register(other,16,64));
++    SW_CHECK(r4_cache_check(&rt,a,other)==0);
++    SW_CHECK_OK(nma_r4_weight_end(&rt));SW_CHECK(phase21_clean(&rt)==0);
++    old=dev->generation;
++    SW_CHECK_OK(nma_r4_weight_begin(&rt,test?1u:2u,1024));
++    SW_CHECK_OK(nma_r4_weight_register(b,16,64));
++    if(test){
++        int32_t hw[256];
++        nma_dpi_sv_set_test_ctrl(0,1,0);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,0x4000,-1,-1,2,0);
++        SW_CHECK(nma_op_int8_gemm(&rt,a,b,NULL,hw,16,16,64,0,0,0)==NMA_ERR_DMA_ERROR);
++        SW_CHECK(rt.spad.fault&&dev->recovery_required);
++        nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++        SW_CHECK(nma_r4_weight_end(&rt)==NMA_ERR_STATE);
++        SW_CHECK_OK(nma_recover(dev,50000));
++    }else{
++        SW_CHECK(r4_cache_check(&rt,a,b)==0);
++        SW_CHECK_OK(nma_reset(dev,1));
++        SW_CHECK(nma_r4_weight_end(&rt)==NMA_ERR_STATE);
++    }
++    SW_CHECK(dev->generation!=old);
++    uint32_t recovered_generation=dev->generation;
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    SW_CHECK_OK(nma_r4_weight_begin(&rt,2,1024));
++    SW_CHECK_OK(nma_r4_weight_register(other,16,64));
++    SW_CHECK(r4_cache_check(&rt,a,other)==0);
++    SW_CHECK_OK(nma_r4_weight_end(&rt));
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] cache_life test=%u switch=1 capacity_fallback=1 version=1 old=%u new=%u\n",test,old,recovered_generation);
++    return 0;
++}
++
++/* Three independent comparisons: host Golden, old tiled runtime and wide
++ * descriptor, then direct 0x34 and row LN from the actual row-major bytes. */
++int sw_val_run_r5_wide(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    unsigned mutation=test/8u;
++    test%=8u;
++    uint32_t k=test&1u?256:64, pattern=test/2u;
++    int8_t a[16*256],b[256*64],q[1024],qr[1024];
++    int32_t c[1024],old[1024],ref[1024],x[1024],r[1024],rr[1024],ln[1024],lr[1024],g[64],bias[64];
++    uint32_t sc,sx,sy,mark;
++    SW_CHECK(mutation<=2);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,5,1)==0);
++    nma_dpi_sv_cfg_axi_slave(2,3,3,2,1,1,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    for(uint32_t i=0;i<16*k;i++){
++        if(pattern==0)a[i]=(int8_t)((i/k+1)*(int)(i%k%3)-14);
++        else if(pattern==1)a[i]=(i%k==k-1)?(int8_t)(i/k+1):0;
++        else if(pattern==2)a[i]=(i&1)?-128:127;
++        else a[i]=(int8_t)sw_rand_range(&seed,-128,127);
++    }
++    for(uint32_t i=0;i<k*64;i++){
++        if(pattern<2)b[i]=(int8_t)((int)(i%64)-32);
++        else if(pattern==2)b[i]=(i/64&1)?127:-128;
++        else b[i]=(int8_t)sw_rand_range(&seed,-128,127);
++    }
++    for(unsigned i=0;i<1024;i++)x[i]=sw_rand_range(&seed,-100000,100000);
++    for(unsigned i=0;i<64;i++){g[i]=32768+i;bias[i]=(int32_t)i-32;}
++    nma_golden_gemm_i8(a,b,NULL,ref,16,64,k,0,NMA_ACT_NONE,0,NULL);
++    SW_CHECK_OK(nma_op_int8_gemm(&rt,a,b,NULL,old,16,64,k,0,NMA_ACT_NONE,0));
++    SW_CHECK(!memcmp(old,ref,sizeof(ref)));
++    mark=rt.spad.cursor;
++    /* Padding deliberately starts output close to a 4 KiB boundary. */
++    uint32_t pad;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,3072,16,&pad));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,4096,16,&sc));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,4096,16,&sx));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,4096,16,&sy));
++    if(mutation==1){
++        /* Legal, intentionally incorrect input column. Original reference
++         * and old tiled result remain unchanged; real compare must reject. */
++        for(uint32_t i=0;i<k;i++){int8_t t=b[i*64+15];b[i*64+15]=b[i*64+16];b[i*64+16]=t;}
++        printf("[R5_NEGATIVE_ARM] wrong_column=15_16\n");
++    }
++    SW_CHECK_OK(nma_r5_wide(&rt,a,b,k,sc));
++    SW_CHECK_OK(nma_rt_read_from_spad(&rt,sc,c,sizeof(c)));
++    for(unsigned i=0;i<1024;i++){
++        if(c[i]!=ref[i])printf("[R5_WIDE_MISMATCH] index=%u got=%d ref=%d\n",i,c[i],ref[i]);
++        SW_CHECK(c[i]==ref[i]);
++    }
++    SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,sx,sizeof(x)));
++    if(mutation==2)printf("[R5_NEGATIVE_ARM] wrong_shift=4 expected=3\n");
++    SW_CHECK_OK(nma_r5_residual_spad(&rt,sx,sc,sy,mutation==2?4:3));
++    SW_CHECK_OK(nma_rt_read_from_spad(&rt,sy,r,sizeof(r)));
++    nma_golden_residual_i32(x,ref,rr,1024,3);
++    SW_CHECK(!memcmp(r,rr,sizeof(r)));
++    nma_r5_state_t rs={.mode=4,.valid=1,.generation=dev->generation,.x={sy,0}};
++    SW_CHECK_OK(nma_r5_ln(&rt,&rs,r,g,bias,ln,NULL,16,64,1));
++    for(unsigned i=0;i<16;i++)nma_golden_layernorm_q15(rr+i*64,g,bias,lr+i*64,64,1);
++    SW_CHECK(!memcmp(ln,lr,sizeof(ln)));
++    /* Exercise R5 resident LN again, with R4 quantization when the queue permits. */
++    if(dev->cfg.cmdq_size>17){
++        SW_CHECK_OK(nma_r5_ln(&rt,&rs,r,g,bias,ln,q,16,64,1));
++        nma_golden_requant_i8(lr,qr,1024,1,1);
++        SW_CHECK(!memcmp(q,qr,sizeof(q)));
++    }
++    nma_spad_alloc_release(&rt.spad,mark);
++    SW_CHECK(phase21_clean(&rt)==0);
++    printf("[R4_DIRECT_PASS] R5_WIDE k=%u pattern=%u matrix=1024 residual=1024 ln=1024\n",k,pattern);
++    return 0;
++}
++
++int sw_val_run_r5_weight_model(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    unsigned observe=test>=18u;
++    unsigned version=test>=12u&&!observe;
++    unsigned count=(version||observe)?2u:(test>=6u?1u:8u);
++    test%=6u;
++    unsigned mode=test%3u,model=test/3u;
++    nma_rt_ctx_t rt;
++    nma_config_t cfg;
++    nma_model_report_t report;
++    nma_hw_perf_t perf;
++    nma_gpt2_cfg_t gc=nma_gpt2_default_cfg();
++    nma_vit_cfg_t vc=nma_vit_default_cfg();
++    nma_gpt2_weights_t gw;
++    nma_vit_weights_t vw;
++    int32_t hw[4096],ref[4096],hl[4][1024],rl[4][1024];
++    uint32_t rng=seed,initial,valid,ddr,guard;
++    uint64_t start,last;
++    SW_CHECK(model<2);
++    nma_config_default(&cfg);cfg.cmdq_size=65;cfg.cplq_size=65;cfg.event_on_complete=1;
++    cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;
++    SW_CHECK_OK(nma_init(dev,dev->hal,&cfg));
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    SW_CHECK_OK(nma_rt_init(&rt,dev,NMA_POLICY_HW_ONLY));
++    SW_CHECK_OK(nma_rt_configure(&rt,NMA_RT_M3,256,64,0x10000,0x60000));
++    SW_CHECK_OK(nma_rt_set_gemm_policy(&rt,NMA_GEMM_K256));
++    rt.spad.guards=1;rt.spad.limit-=4;
++    SW_CHECK_OK(nma_spad_write32(dev,rt.spad.limit,0x519aca7eu));
++    initial=rt.spad.cursor;
++    nma_bench_perf_reset(dev);
++    start=dev->hal->get_time(dev->hal->ctx);last=start;
++    if(model==0){
++        SW_CHECK(nma_gpt2_weights_init(&gw,&gc,seed)==0);
++        uint32_t dm=gc.d_model,dff=gc.d_ff;
++        SW_CHECK_OK(nma_r4_weight_begin(&rt,mode,gc.n_layers*(4u*dm*dm+2u*dm*dff)+dm*gc.vocab_size));
++        for(unsigned l=0;l<gc.n_layers;l++)
++            SW_CHECK(r4_register_layer(gw.layers.wq+l*dm*dm,gw.layers.wk+l*dm*dm,gw.layers.wv+l*dm*dm,gw.layers.wo+l*dm*dm,
++                gw.layers.w_up+l*dm*dff,gw.layers.w_down+l*dm*dff,dm,dff)==0);
++        SW_CHECK_OK(nma_r4_weight_register(gw.lm_head,gc.vocab_size,dm));
++    }else{
++        SW_CHECK(nma_vit_weights_init(&vw,&vc,seed)==0);
++        uint32_t dm=vc.d_model,dff=vc.d_ff,pd=vc.patch_size*vc.patch_size*vc.in_channels;
++        SW_CHECK_OK(nma_r4_weight_begin(&rt,mode,vc.n_layers*(4u*dm*dm+2u*dm*dff)+dm*(pd+vc.num_classes)));
++        SW_CHECK_OK(nma_r4_weight_register(vw.patch_proj,dm,pd));
++        for(unsigned l=0;l<vc.n_layers;l++)
++            SW_CHECK(r4_register_layer(vw.wq+l*dm*dm,vw.wk+l*dm*dm,vw.wv+l*dm*dm,vw.wo+l*dm*dm,
++                vw.w_up+l*dm*dff,vw.w_down+l*dm*dff,dm,dff)==0);
++        SW_CHECK_OK(nma_r4_weight_register(vw.cls_head,vc.num_classes,dm));
++    }
++    valid=rt.spad.cursor;ddr=rt.ddr_cursor;
++    for(unsigned n=1;n<=count;n++){
++        if(version&&mode&&n==2){
++            int8_t *changed=model?vw.wq:gw.layers.wq;
++            uint32_t dm=model?vc.d_model:gc.d_model;
++            unsigned layers=model?vc.n_layers:gc.n_layers;
++            for(unsigned layer=0;layer<layers;layer++)
++                changed[layer*dm*dm]=(int8_t)(changed[layer*dm*dm]^0x5a);
++        }
++        if(model==0){
++            uint32_t tokens[16];for(unsigned i=0;i<16;i++)tokens[i]=sw_prng(&rng)%gc.vocab_size;
++            nma_model_tiny_gpt2_cpu_ref_layers(&gw,tokens,ref,&rl[0][0]);
++            if(observe)nma_dpi_sv_obs_start();
++            SW_CHECK_OK(nma_model_tiny_gpt2_forward_layers(&rt,&gw,tokens,hw,&report,&hl[0][0]));
++            if(observe){uint64_t ov,mov;nma_dpi_sv_obs_stop(&ov,&mov);}
++            SW_CHECK(memcmp(hw,ref,4096*sizeof(int32_t))==0);
++        }else{
++            int8_t img[1024];for(unsigned i=0;i<sizeof(img);i++)img[i]=(int8_t)sw_rand_range(&rng,-16,15);
++            nma_model_tiny_vit_cpu_ref_layers(&vw,img,ref,&rl[0][0]);
++            if(observe)nma_dpi_sv_obs_start();
++            SW_CHECK_OK(nma_model_tiny_vit_forward_layers(&rt,&vw,img,hw,&report,&hl[0][0]));
++            if(observe){uint64_t ov,mov;nma_dpi_sv_obs_stop(&ov,&mov);}
++            SW_CHECK(memcmp(hw,ref,16*sizeof(int32_t))==0);
++        }
++        SW_CHECK(memcmp(hl,rl,sizeof(hl))==0);
++        if(observe)for(unsigned l=0;l<4;l++)
++            printf("[R5_WARM_LAYER] request=%u layer=%u cycles=%llu validation=%llu ddr_host_ticks=%llu highwater=%u\n",
++                 n,l+1,(unsigned long long)rt.layer_ticks[l],(unsigned long long)rt.layer_validation_ticks[l],
++                 (unsigned long long)rt.layer_ddr_ticks[l],rt.layer_spad_highwater[l]);
++        SW_CHECK(report.cpu_macs==0&&!rt.stats.cpu_fallback_ops);
++        SW_CHECK(rt.spad.cursor==valid&&rt.ddr_cursor==ddr&&!rt.spad.fault);
++        uint64_t end=dev->hal->get_time(dev->hal->ctx);
++        printf("[R4_WEIGHT_MODEL] model=%u mode=%u request=%u cycles=%llu cumulative=%llu highwater=%u ddr_high=%u elements=%u\n",
++            model,mode,n,(unsigned long long)(end-last),(unsigned long long)(end-start),rt.spad.highwater,
++            rt.stats.ddr_highwater,model?16u:4096u);
++        last=end;
++        if(n==count){
++            nma_bench_perf_read(dev,&perf);
++            printf("[R4_WEIGHT_MODEL_PREFIX] model=%u mode=%u count=%u cycles=%llu dma_in=%u dma_out=%u host_ddr_in=%llu host_ddr_out=%llu\n",
++                model,mode,count,(unsigned long long)(end-start),perf.dma_read_bytes,perf.dma_write_bytes,
++                (unsigned long long)rt.stats.ddr_host_bytes_in,(unsigned long long)rt.stats.ddr_host_bytes_out);
++        }
++    }
++    SW_CHECK_OK(nma_r4_weight_end(&rt));
++    if(model==0)nma_gpt2_weights_free(&gw);else nma_vit_weights_free(&vw);
++    SW_CHECK(rt.spad.cursor==initial&&!rt.spad.fault&&rt.ddr_cursor==0);
++    SW_CHECK_OK(nma_spad_read32(dev,rt.spad.limit,&guard));SW_CHECK(guard==0x519aca7eu);
++    uint64_t end=dev->hal->get_time(dev->hal->ctx);
++    nma_bench_perf_read(dev,&perf);
++    printf("[R4_WEIGHT_MODEL_END] model=%u mode=%u total=%llu cleanup=%llu dma_in=%u dma_out=%u host_ddr_in=%llu host_ddr_out=%llu\n",
++        model,mode,(unsigned long long)(end-start),(unsigned long long)(end-last),perf.dma_read_bytes,perf.dma_write_bytes,
++        (unsigned long long)rt.stats.ddr_host_bytes_in,(unsigned long long)rt.stats.ddr_host_bytes_out);
++    printf("[R4_DIRECT_PASS] weight_model model=%u mode=%u requests=%u version_recheck=%u\n",model,mode,count,version&&mode!=0u);
++    return 0;
++}
++
++extern void nma_dpi_sv_r5_wait_phase(uint32_t kind,uint32_t *hit);
++static unsigned r5_fault_doorbells;
++static void r5_fault_write(void *ctx,uint32_t offset,uint32_t val)
++{
++    if(offset==NMA_REG_DOORBELL&&++r5_fault_doorbells==2)
++        phase21_fault_rt->timeout_ticks=1;
++    phase21_saved_write(ctx,offset,val);
++}
++/* The SV hook observes only accepted work. Abort/reset is issued through the
++ * same driver interface as production; old generation is then rejected. */
++int sw_val_run_r5_fault(nma_dev_t *dev,uint32_t seed,uint32_t test)
++{
++    nma_rt_ctx_t rt;
++    nma_r5_state_t rs={0};
++    uint32_t p0,p1,p2,hit=0,old,v;
++    int32_t x[1024],y[1024],g[64],bias[64];
++    int8_t a[16*256],b[256*64],q[1024];
++    uint32_t ap[16*256/4],bp[256*64/4];
++    nma_desc_t d;
++    uint16_t tid;
++    nma_status_t st;
++    SW_CHECK(test<6);
++    SW_CHECK(phase21_init(dev,&rt,NMA_RT_M3,NMA_GEMM_K256,65,1)==0);
++    nma_dpi_sv_cfg_axi_slave(0,0,1,0,0,0,-1,-1,-1,0,0);
++    nma_dpi_sv_set_test_ctrl(0,0,0);
++    old=dev->generation;
++    for(unsigned i=0;i<1024;i++)x[i]=sw_rand_range(&seed,-32768,32767);
++    for(unsigned i=0;i<64;i++){g[i]=32768;bias[i]=0;}
++    for(unsigned i=0;i<sizeof(a);i++)a[i]=(int8_t)sw_rand_range(&seed,-128,127);
++    for(unsigned i=0;i<sizeof(b);i++)b[i]=(int8_t)sw_rand_range(&seed,-128,127);
++    if(test<3){
++        SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,4096,16,&p0));
++        SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,16384,16,&p1));
++        SW_CHECK_OK(nma_spad_alloc_bytes(&rt.spad,4096,16,&p2));
++        if(test==0){
++            nma_layout_pack_matrix_a(a,16,256,ap);nma_layout_pack_matrix_b(b,256,64,bp);
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,ap,p0,sizeof(ap)));
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,bp,p1,sizeof(bp)));
++            nma_desc_init_compute(&d,NMA_OP_TENSOR_GEMM,0,p0,p1,0,p2,16,64,64,0,0,0,0,0,0,0,0,0,0,0,0);
++        }else if(test==1){
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,p0,sizeof(x)));
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,p1,sizeof(x)));
++            nma_desc_init_compute(&d,NMA_OP_RESIDUAL_I32,0,p0,p1,0,p2,1,1,1024,0,3,0,0,0,0,0,0,0,0,0,0);
++        }else{
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,x,p0,sizeof(x)));
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,g,p1,sizeof(g)));
++            SW_CHECK_OK(nma_rt_stage_to_spad(&rt,bias,p1+256,sizeof(bias)));
++            nma_desc_init_compute(&d,NMA_OP_LAYERNORM_Q15,0,p0,p1,p1+256,p2,1,1,64,NMA_DESC_F_BIAS,0,0,1,0,0,0,0,0,0,0,0);
++        }
++        SW_CHECK_OK(nma_submit(dev,&d,&tid));
++        nma_dpi_sv_r5_wait_phase(test,&hit);
++        SW_CHECK(hit==1);
++    }else{
++        nma_r5_select(6);
++        SW_CHECK_OK(nma_r5_begin(&rt,&rs,x,16,64,256,64));
++        SW_CHECK(rs.mode==6&&rs.valid&&rs.active==0);
++        if(test==3){
++            nma_hal_t fault_hal=*dev->hal;
++            const nma_hal_t *orig=dev->hal;
++            phase21_fault_rt=&rt;phase21_saved_write=fault_hal.write32;
++            r5_fault_doorbells=0;fault_hal.write32=r5_fault_write;dev->hal=&fault_hal;
++            st=nma_r5_projection(&rt,&rs,a,b,y,x,16,64,256,3,0);
++            dev->hal=orig;
++            SW_CHECK(st!=NMA_OK&&r5_fault_doorbells>=2&&rs.active==0&&!rs.valid);
++            SW_CHECK(rt.spad.fault&&dev->recovery_required);
++        }else{
++            SW_CHECK_OK(nma_r5_projection(&rt,&rs,a,b,y,x,16,64,256,3,0));
++            SW_CHECK(rs.active==1&&rs.valid);
++        }
++    }
++    if(test==5)SW_CHECK_OK(nma_reset(dev,1));
++    else SW_CHECK_OK(nma_recover(dev,50000));
++    SW_CHECK(dev->generation!=old);
++    SW_CHECK(nma_spad_alloc_bytes(&rt.spad,16,16,&v)==NMA_ERR_STATE);
++    if(test>=4)SW_CHECK(nma_r5_ln(&rt,&rs,x,g,bias,y,q,16,64,1)==NMA_ERR_STATE);
++    printf("[R5_FAULT_RECOVERY] test=%u phase_hit=%u old_generation=%u new_generation=%u active=%u valid=%u\n",
++           test,hit,old,dev->generation,rs.active,rs.valid);
++    nma_dpi_sv_set_test_ctrl(0,0,1);
++    nma_r5_select(6);
++    SW_CHECK(sw_val_run_phase10(dev,seed,506)==0);
++    printf("[R4_DIRECT_PASS] R5_FAULT test=%u recovered_full_model=1\n",test);
++    return 0;
++}
++
++static uint32_t r6_alloc_chain_end(uint32_t cursor, const uint32_t *sizes, uint32_t count, uint32_t guard)
++{
++    uint64_t cur = cursor;
++    for (uint32_t i = 0; i < count; ++i) {
++        uint64_t aligned = (cur + guard + 15u) & ~UINT64_C(15);
++        cur = aligned + (((uint64_t)sizes[i] + 3u) & ~UINT64_C(3)) + guard;
++    }
++    return (uint32_t)cur;
++}
++
++static int r6_exec_vdot_sanity(nma_rt_ctx_t *rt)
++{
++    uint32_t mark = rt->spad.cursor;
++    uint32_t a = 0u, b = 0u, c = 0u, val = 0u;
++    nma_desc_t d;
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &a));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &b));
++    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &c));
++    SW_CHECK_OK(nma_spad_write32(rt->dev, a, 0x04030201u));
++    SW_CHECK_OK(nma_spad_write32(rt->dev, b, 0x08070605u));
++    nma_desc_init_compute(&d, NMA_OP_VDOT_INT8, 0u, a, b, 0u, c,
++                          1u, 1u, 1u, 0u, 0u, NMA_ACT_NONE, 0u,
++                          0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
++    SW_CHECK_OK(nma_rt_submit_wait(rt, &d, 1u));
++    SW_CHECK_OK(nma_spad_read32(rt->dev, c, &val));
++    SW_CHECK(val == 70u);
++    nma_spad_alloc_release(&rt->spad, mark);
++    return 0;
++}
++
++/* Verify exact capacity boundary vs minus-one-alignment-unit (16 B) fallback
++ * for both full R5_X (effective 6 -> 4) and transient_L (effective 4 -> 0). */
++int sw_val_run_r6_budget_boundary(nma_dev_t *dev, uint32_t seed, uint32_t test)
++{
++    (void)seed;
++    nma_rt_ctx_t rt;
++    nma_r5_state_t rs;
++    int32_t x[1024];
++    uint32_t is_vit = test & 1u;
++    uint32_t is_transient = (test >> 1) & 1u;
++    uint32_t minus_one_unit = (test >> 2) & 1u;
++    uint32_t ff = is_vit ? 256u : 256u;
++    uint32_t head = is_vit ? 16u : 64u;
++    uint32_t maxn = ff > head ? ff : head;
++    uint32_t maxk = ff > 64u ? ff : 64u;
++    uint32_t scratch = 16u * maxk + maxn * maxk + 64u * maxn + 4096u;
++    uint32_t sizes[5] = {4096u, 4096u, 4096u, 4096u, scratch};
++    SW_CHECK(test < 8u);
++    for (unsigned i = 0; i < 1024u; ++i) x[i] = (int32_t)(i * 3u) - 512;
++    SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
++    nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
++    nma_dpi_sv_set_test_ctrl(0, 0, 1);
++    uint32_t need_full = r6_alloc_chain_end(rt.spad.cursor, sizes, 5u, 4u);
++    uint32_t need_trans = r6_alloc_chain_end(rt.spad.cursor, sizes, 3u, 4u);
++    uint32_t target = is_transient ? need_trans : need_full;
++    uint32_t budget = minus_one_unit ? (target - 16u) : target;
++    SW_CHECK(budget + 4u <= dev->caps.spad_bytes);
++    rt.spad.limit = budget;
++    SW_CHECK_OK(nma_spad_write32(dev, rt.spad.limit, 0x519aca7eu));
++    nma_v22_rc_select(1u, 1);
++    SW_CHECK_OK(nma_r5_begin(&rt, &rs, x, 16u, 64u, ff, head));
++    unsigned expected_mode = is_transient ? (minus_one_unit ? 0u : 4u) : (minus_one_unit ? 4u : 6u);
++    unsigned expected_trans = expected_mode == 4u ? 1u : 0u;
++    SW_CHECK(rs.mode == expected_mode && rs.transient == expected_trans);
++    printf("[R6_BUDGET_BOUNDARY] test=%u model=%u kind=%s delta=%d budget=%u free=%u need_full=%u need_trans=%u effective=%u transient=%u highwater=%u\n",
++           test, is_vit, is_transient ? "transient_L" : "full_X", minus_one_unit ? -16 : 0,
++           budget, budget - rt.spad.base, need_full - rt.spad.base, need_trans - rt.spad.base,
++           rs.mode, rs.transient, rt.spad.highwater);
++    SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
++    SW_CHECK(phase21_clean(&rt) == 0);
++    SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
++    SW_CHECK(phase21_clean(&rt) == 0);
++    printf("[R4_DIRECT_PASS] r6_budget_boundary test=%u effective=%u\n", test, expected_mode);
++    return 0;
++}
++
++/* Isolated negative tests proving resident X lifetime checks reject stale
++ * generations (test=0) and uncontained/corrupted SPAD addresses (test=1). */
++int sw_val_run_r6_neg_stale_x(nma_dev_t *dev, uint32_t seed, uint32_t test)
++{
++    (void)seed;
++    nma_rt_ctx_t rt;
++    nma_r5_state_t rs;
++    int32_t x[1024], y[1024], g[64], b[64];
++    int8_t q[1024];
++    SW_CHECK(test < 2u);
++    for (unsigned i = 0; i < 1024u; ++i) x[i] = (int32_t)i - 512;
++    for (unsigned i = 0; i < 64u; ++i) { g[i] = 32768; b[i] = 0; }
++    SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
++    nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
++    nma_dpi_sv_set_test_ctrl(0, 0, 1);
++    nma_v22_rc_select(1u, 1);
++    SW_CHECK_OK(nma_r5_begin(&rt, &rs, x, 16u, 64u, 256u, 64u));
++    SW_CHECK(rs.mode == 6u && rs.valid == 1u);
++    if (test == 0u) {
++        nma_r5_state_t stale = rs;
++        SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
++        dev->generation++;
++        rt.spad.generation = dev->generation;
++        printf("[R6_NEGATIVE_ARM] stale_x_generation old=%u new=%u\n", stale.generation, dev->generation);
++        nma_status_t st = nma_r5_ln(&rt, &stale, x, g, b, y, q, 16u, 64u, 1);
++        SW_CHECK(st == NMA_ERR_STATE);
++        printf("[R6_NEG_REJECTED] test=0 status=%s\n", nma_status_str(st));
++        SW_CHECK_OK(nma_reset(dev, 1));
++        SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
++        nma_dpi_sv_set_test_ctrl(0, 0, 1);
++        SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
++        SW_CHECK(phase21_clean(&rt) == 0);
++    } else {
++        rs.x[rs.active] += 4096u;
++        printf("[R6_NEGATIVE_ARM] stale_x_uncontained addr=%u\n", rs.x[rs.active]);
++        nma_status_t st = nma_r5_ln(&rt, &rs, x, g, b, y, q, 16u, 64u, 1);
++        SW_CHECK(st == NMA_ERR_STATE);
++        printf("[R6_NEG_REJECTED] test=1 status=%s\n", nma_status_str(st));
++        rs.x[rs.active] -= 4096u;
++        SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
++        SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
++        SW_CHECK(phase21_clean(&rt) == 0);
++    }
++    return 0;
++}
+diff --git a/dv/uvm/agent/interfaces/ai_sys_ctrl_if.sv b/dv/uvm/agent/interfaces/ai_sys_ctrl_if.sv
+index 1d62de5f..b77d8877 100644
+--- a/dv/uvm/agent/interfaces/ai_sys_ctrl_if.sv
++++ b/dv/uvm/agent/interfaces/ai_sys_ctrl_if.sv
+@@ -82,4 +82,6 @@ interface ai_sys_ctrl_if(
+             end
+         end
+     endtask
++    // R5 read-only phase indicators, driven only by the research TB.
++    wire [2:0] r5_phase;
+ endinterface
+diff --git a/dv/uvm/env/model/ai_descriptor_predictor.svh b/dv/uvm/env/model/ai_descriptor_predictor.svh
+index 2ea23806..b9e43409 100644
+--- a/dv/uvm/env/model/ai_descriptor_predictor.svh
++++ b/dv/uvm/env/model/ai_descriptor_predictor.svh
+@@ -80,6 +80,9 @@ class ai_descriptor_predictor extends uvm_component;
+             8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h16, 8'h17,
+             8'h20, 8'h21,
+             8'h30, 8'h31, 8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39,
++            `ifdef AI_ENABLE_SFU_GELU_RQ
++            8'h3c,
++`endif
+             8'h40, 8'h41, 8'h42, 8'h43, 8'h44,
+             8'h50, 8'h51, 8'h52, 8'h53,
+             8'h60
+@@ -135,6 +138,21 @@ class ai_descriptor_predictor extends uvm_component;
+             exp.expected_error_code = 4'd7; // ERR_DESC zero length
+             exp.illegal_reason      = "ZERO_K_OR_LEN";
+         end
++        if (exp.legal && exp.opcode == 8'h3c &&
++            (exp.version != 7 || exp.flags != 8'h90 || exp.src1 != 0 ||
++             exp.bias_base != 0 || exp.m_size != 1 || exp.n_size != 1 ||
++             exp.k_or_len < 4 || exp.k_or_len > 1024 || exp.k_or_len % 4 != 0 ||
++             exp.activation != 0 || exp.aux0 != 0 || exp.src0_stride != 0 ||
++             exp.src1_stride != 0 || exp.dst_stride != 0 || exp.batch_count != 0 ||
++             exp.head_count != 0 ||
++             longint'(exp.src0)+4*longint'(exp.k_or_len)>524288 ||
++             longint'(exp.dst)+longint'(exp.k_or_len)>524288 ||
++             !(longint'(exp.src0)+4*longint'(exp.k_or_len)<=longint'(exp.dst) ||
++               longint'(exp.dst)+longint'(exp.k_or_len)<=longint'(exp.src0)))) begin
++            exp.legal=0;
++            exp.expected_error_code=7;
++            exp.illegal_reason="FUSION_FIELDS";
++        end
+         return exp;
+     endfunction
+ 
+diff --git a/dv/uvm/env/model/ai_golden_model_registry.svh b/dv/uvm/env/model/ai_golden_model_registry.svh
+index 3a797c10..1dd3bf24 100644
+--- a/dv/uvm/env/model/ai_golden_model_registry.svh
++++ b/dv/uvm/env/model/ai_golden_model_registry.svh
+@@ -897,7 +897,8 @@ class ai_golden_model_registry extends uvm_object;
+             8'h20, 8'h21:                             return "CNM";
+             8'h30, 8'h31, 8'h52, 8'h53:               return "MATRIX";
+             8'h32, 8'h33, 8'h34, 8'h35,
+-            8'h36, 8'h37, 8'h38, 8'h39:               return "SFU";
++            8'h36, 8'h37, 8'h38, 8'h39,
++            8'h3c:               return "SFU";
+             8'h40, 8'h41, 8'h42:                      return "MACRO";
+             8'h43, 8'h44:                             return "KV";
+             8'h50, 8'h51:                             return "FP16_BF16";
+@@ -988,6 +989,24 @@ class ai_golden_model_registry extends uvm_object;
+                 return predict_sfu_activation(
+                     mem, task_id, (op == 8'h37), src0, dst, length, flags);
+             end
++            8'h3c: begin
++                bit [7:0] local_mem[longint unsigned];
++                ai_expected_result gelu;
++                longint unsigned pos;
++                for (int i = 0; i < 4*int'(length); i++) begin
++                    pos = longint'(src0)+i;
++                    if(mem.exists(pos)) local_mem[pos]=mem[pos];
++                end
++                gelu=predict_sfu_activation(local_mem,task_id,0,src0,src0,length,0);
++                if(!gelu.supported) return gelu;
++                foreach(gelu.expected_writes[i]) begin
++                    for(int j=0;j<4;j++)
++                        local_mem[longint'(gelu.expected_writes[i].addr)+j] =
++                            gelu.expected_writes[i].data[j*8+:8];
++                end
++                return predict_sfu_byte_mode(local_mem,task_id,8'h36,src0,0,dst,
++                    length,m_size,n_size,shift,flags);
++            end
+             8'h36: begin
+                 return predict_sfu_byte_mode(
+                     mem, task_id, op, src0, src1, dst, length, m_size, n_size, shift, flags);
+diff --git a/dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh b/dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh
+index a91c99bc..5fa8d1ba 100644
+--- a/dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh
++++ b/dv/uvm/env/scoreboard/ai_compute_cluster_scoreboard.svh
+@@ -155,7 +155,7 @@ class ai_compute_cluster_scoreboard extends uvm_component;
+             8'h20, 8'h21:                             return 2; // cnm
+             8'h30, 8'h31, 8'h52, 8'h53:               return 3; // matrix
+             8'h32, 8'h33, 8'h34, 8'h35,
+-            8'h36, 8'h37, 8'h38, 8'h39:               return 4; // sfu
++            8'h36, 8'h37, 8'h38, 8'h39, 8'h3c:               return 4; // sfu
+             8'h16, 8'h17:                             return 5; // cnn
+             8'h43, 8'h44:                             return 6; // kv
+             default:                                  return -1;

@@ -51,6 +51,17 @@ int sw_val_run_phase6_models(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
     return 0;
 }
 
+static uint32_t r6_fnv1a_bytes(const void *data, size_t nbytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < nbytes; ++i) {
+        h ^= (uint32_t)p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
 /* Full-size configurations; layer outputs compared element by element. */
 int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
 {
@@ -82,6 +93,7 @@ int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         uint32_t tokens[16];
         SW_CHECK(nma_gpt2_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < 16; ++i) tokens[i] = sw_prng(&rng) % cfg.vocab_size;
+        printf("[R6_INPUT_DIGEST] model=0 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(tokens, sizeof(tokens)));
         nma_model_tiny_gpt2_cpu_ref_layers(&w, tokens, ref, &ref_layers[0][0]);
         SW_CHECK_OK(nma_model_tiny_gpt2_forward_layers(&rt, &w, tokens, hw, &report, &hw_layers[0][0]));
         nma_gpt2_weights_free(&w);
@@ -92,6 +104,7 @@ int sw_val_run_phase9(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         int8_t img[1024];
         SW_CHECK(nma_vit_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < sizeof(img); ++i) img[i] = (int8_t)sw_rand_range(&rng, -16, 15);
+        printf("[R6_INPUT_DIGEST] model=1 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(img, sizeof(img)));
         nma_model_tiny_vit_cpu_ref_layers(&w, img, ref, &ref_layers[0][0]);
         SW_CHECK_OK(nma_model_tiny_vit_forward_layers(&rt, &w, img, hw, &report, &hw_layers[0][0]));
         nma_vit_weights_free(&w);
@@ -134,6 +147,9 @@ static void trace_map(void *ctx, const char *role, uint32_t addr, uint32_t bytes
     printf("[SPAD_MAP] layer=%u role=%s addr=%u bytes=%u\n", rt->layer_index, role, addr, bytes);
 }
 
+static _Thread_local int r3_ext_requested;
+void sw_val_set_r3_ext(int enable) { r3_ext_requested = enable ? 1 : 0; }
+
 static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
                          nma_gemm_policy_t policy, uint32_t budget, int expect_range)
 {
@@ -159,7 +175,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
     cfg.cmdq_size = 65;
     cfg.cplq_size = 65;
     cfg.event_on_complete = 1;
-    if(nma_r3_strategy()==9||getenv("NMA_R3_EXT")){cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;}
+    if(nma_r3_strategy()==9||r3_ext_requested){cfg.cmdq_external=1;cfg.cmdq_base=0x8000u;}
     SW_CHECK_OK(nma_init(dev, dev->hal, &cfg));
     nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
     nma_dpi_sv_set_test_ctrl(0, 0, 1);
@@ -190,6 +206,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
         uint32_t tokens[16];
         SW_CHECK(nma_gpt2_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < 16; ++i) tokens[i] = sw_prng(&rng) % cfg.vocab_size;
+        printf("[R6_INPUT_DIGEST] model=0 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(tokens, sizeof(tokens)));
         nma_model_tiny_gpt2_cpu_ref_layers(&w, tokens, ref, &ref_layers[0][0]);
         forward_status = nma_model_tiny_gpt2_forward_layers(&rt, &w, tokens, hw, &report, &hw_layers[0][0]);
         nma_gpt2_weights_free(&w);
@@ -200,6 +217,7 @@ static int phase10_model(nma_dev_t *dev, uint32_t seed, uint32_t case_id,
         int8_t img[1024];
         SW_CHECK(nma_vit_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < sizeof(img); ++i) img[i] = (int8_t)sw_rand_range(&rng, -16, 15);
+        printf("[R6_INPUT_DIGEST] model=1 seed=%u digest=0x%08x\n", seed, r6_fnv1a_bytes(img, sizeof(img)));
         nma_model_tiny_vit_cpu_ref_layers(&w, img, ref, &ref_layers[0][0]);
         forward_status = nma_model_tiny_vit_forward_layers(&rt, &w, img, hw, &report, &hw_layers[0][0]);
         nma_vit_weights_free(&w);
@@ -1487,5 +1505,127 @@ int sw_val_run_r5_fault(nma_dev_t *dev,uint32_t seed,uint32_t test)
     nma_r5_select(6);
     SW_CHECK(sw_val_run_phase10(dev,seed,506)==0);
     printf("[R4_DIRECT_PASS] R5_FAULT test=%u recovered_full_model=1\n",test);
+    return 0;
+}
+
+static uint32_t r6_alloc_chain_end(uint32_t cursor, const uint32_t *sizes, uint32_t count, uint32_t guard)
+{
+    uint64_t cur = cursor;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t aligned = (cur + guard + 15u) & ~UINT64_C(15);
+        cur = aligned + (((uint64_t)sizes[i] + 3u) & ~UINT64_C(3)) + guard;
+    }
+    return (uint32_t)cur;
+}
+
+static int r6_exec_vdot_sanity(nma_rt_ctx_t *rt)
+{
+    uint32_t mark = rt->spad.cursor;
+    uint32_t a = 0u, b = 0u, c = 0u, val = 0u;
+    nma_desc_t d;
+    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &a));
+    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &b));
+    SW_CHECK_OK(nma_spad_alloc_bytes(&rt->spad, 4u, 16u, &c));
+    SW_CHECK_OK(nma_spad_write32(rt->dev, a, 0x04030201u));
+    SW_CHECK_OK(nma_spad_write32(rt->dev, b, 0x08070605u));
+    nma_desc_init_compute(&d, NMA_OP_VDOT_INT8, 0u, a, b, 0u, c,
+                          1u, 1u, 1u, 0u, 0u, NMA_ACT_NONE, 0u,
+                          0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    SW_CHECK_OK(nma_rt_submit_wait(rt, &d, 1u));
+    SW_CHECK_OK(nma_spad_read32(rt->dev, c, &val));
+    SW_CHECK(val == 70u);
+    nma_spad_alloc_release(&rt->spad, mark);
+    return 0;
+}
+
+/* Verify exact capacity boundary vs minus-one-alignment-unit (16 B) fallback
+ * for both full R5_X (effective 6 -> 4) and transient_L (effective 4 -> 0). */
+int sw_val_run_r6_budget_boundary(nma_dev_t *dev, uint32_t seed, uint32_t test)
+{
+    (void)seed;
+    nma_rt_ctx_t rt;
+    nma_r5_state_t rs;
+    int32_t x[1024];
+    uint32_t is_vit = test & 1u;
+    uint32_t is_transient = (test >> 1) & 1u;
+    uint32_t minus_one_unit = (test >> 2) & 1u;
+    uint32_t ff = is_vit ? 256u : 256u;
+    uint32_t head = is_vit ? 16u : 64u;
+    uint32_t maxn = ff > head ? ff : head;
+    uint32_t maxk = ff > 64u ? ff : 64u;
+    uint32_t scratch = 16u * maxk + maxn * maxk + 64u * maxn + 4096u;
+    uint32_t sizes[5] = {4096u, 4096u, 4096u, 4096u, scratch};
+    SW_CHECK(test < 8u);
+    for (unsigned i = 0; i < 1024u; ++i) x[i] = (int32_t)(i * 3u) - 512;
+    SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
+    nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
+    nma_dpi_sv_set_test_ctrl(0, 0, 1);
+    uint32_t need_full = r6_alloc_chain_end(rt.spad.cursor, sizes, 5u, 4u);
+    uint32_t need_trans = r6_alloc_chain_end(rt.spad.cursor, sizes, 3u, 4u);
+    uint32_t target = is_transient ? need_trans : need_full;
+    uint32_t budget = minus_one_unit ? (target - 16u) : target;
+    SW_CHECK(budget + 4u <= dev->caps.spad_bytes);
+    rt.spad.limit = budget;
+    SW_CHECK_OK(nma_spad_write32(dev, rt.spad.limit, 0x519aca7eu));
+    nma_v22_rc_select(1u, 1);
+    SW_CHECK_OK(nma_r5_begin(&rt, &rs, x, 16u, 64u, ff, head));
+    unsigned expected_mode = is_transient ? (minus_one_unit ? 0u : 4u) : (minus_one_unit ? 4u : 6u);
+    unsigned expected_trans = expected_mode == 4u ? 1u : 0u;
+    SW_CHECK(rs.mode == expected_mode && rs.transient == expected_trans);
+    printf("[R6_BUDGET_BOUNDARY] test=%u model=%u kind=%s delta=%d budget=%u free=%u need_full=%u need_trans=%u effective=%u transient=%u highwater=%u\n",
+           test, is_vit, is_transient ? "transient_L" : "full_X", minus_one_unit ? -16 : 0,
+           budget, budget - rt.spad.base, need_full - rt.spad.base, need_trans - rt.spad.base,
+           rs.mode, rs.transient, rt.spad.highwater);
+    SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
+    SW_CHECK(phase21_clean(&rt) == 0);
+    SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
+    SW_CHECK(phase21_clean(&rt) == 0);
+    printf("[R4_DIRECT_PASS] r6_budget_boundary test=%u effective=%u\n", test, expected_mode);
+    return 0;
+}
+
+/* Isolated negative tests proving resident X lifetime checks reject stale
+ * generations (test=0) and uncontained/corrupted SPAD addresses (test=1). */
+int sw_val_run_r6_neg_stale_x(nma_dev_t *dev, uint32_t seed, uint32_t test)
+{
+    (void)seed;
+    nma_rt_ctx_t rt;
+    nma_r5_state_t rs;
+    int32_t x[1024], y[1024], g[64], b[64];
+    int8_t q[1024];
+    SW_CHECK(test < 2u);
+    for (unsigned i = 0; i < 1024u; ++i) x[i] = (int32_t)i - 512;
+    for (unsigned i = 0; i < 64u; ++i) { g[i] = 32768; b[i] = 0; }
+    SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
+    nma_dpi_sv_cfg_axi_slave(0, 0, 1, 0, 0, 0, -1, -1, -1, 0, 0);
+    nma_dpi_sv_set_test_ctrl(0, 0, 1);
+    nma_v22_rc_select(1u, 1);
+    SW_CHECK_OK(nma_r5_begin(&rt, &rs, x, 16u, 64u, 256u, 64u));
+    SW_CHECK(rs.mode == 6u && rs.valid == 1u);
+    if (test == 0u) {
+        nma_r5_state_t stale = rs;
+        SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
+        dev->generation++;
+        rt.spad.generation = dev->generation;
+        printf("[R6_NEGATIVE_ARM] stale_x_generation old=%u new=%u\n", stale.generation, dev->generation);
+        nma_status_t st = nma_r5_ln(&rt, &stale, x, g, b, y, q, 16u, 64u, 1);
+        SW_CHECK(st == NMA_ERR_STATE);
+        printf("[R6_NEG_REJECTED] test=0 status=%s\n", nma_status_str(st));
+        SW_CHECK_OK(nma_reset(dev, 1));
+        SW_CHECK(phase21_init(dev, &rt, NMA_RT_M3, NMA_GEMM_K256, 65u, 1) == 0);
+        nma_dpi_sv_set_test_ctrl(0, 0, 1);
+        SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
+        SW_CHECK(phase21_clean(&rt) == 0);
+    } else {
+        rs.x[rs.active] += 4096u;
+        printf("[R6_NEGATIVE_ARM] stale_x_uncontained addr=%u\n", rs.x[rs.active]);
+        nma_status_t st = nma_r5_ln(&rt, &rs, x, g, b, y, q, 16u, 64u, 1);
+        SW_CHECK(st == NMA_ERR_STATE);
+        printf("[R6_NEG_REJECTED] test=1 status=%s\n", nma_status_str(st));
+        rs.x[rs.active] -= 4096u;
+        SW_CHECK_OK(nma_r5_end(&rt, &rs, NMA_OK));
+        SW_CHECK(r6_exec_vdot_sanity(&rt) == 0);
+        SW_CHECK(phase21_clean(&rt) == 0);
+    }
     return 0;
 }

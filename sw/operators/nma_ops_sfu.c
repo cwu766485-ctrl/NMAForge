@@ -372,6 +372,7 @@ nma_status_t nma_ln_rows_requant_i8(nma_rt_ctx_t *rt,const int32_t *x,const int3
 /* R5 state is local to the forward call; no address survives a generation. */
 static _Thread_local unsigned r5_requested;
 void nma_r5_select(unsigned mode){r5_requested=mode;}
+unsigned nma_r5_strategy(void){return r5_requested;}
 static int r5_healthy(nma_rt_ctx_t *rt,const nma_r5_state_t *s)
 {
     return rt->dev->generation==s->generation&&!rt->spad.fault&&
@@ -382,6 +383,7 @@ nma_status_t nma_r5_begin(nma_rt_ctx_t *rt,nma_r5_state_t *s,const int32_t *x,
 {
     memset(s,0,sizeof(*s));
     s->mark=s->end=rt->spad.cursor;s->generation=rt->dev->generation;
+    s->requested=r5_requested;
     if(!r5_requested)return NMA_OK;
     /* Full-K path only. Budget fallback happens before allocation or submission.
      * Reserve the maximum existing GEMM workspace plus resident and residual
@@ -390,6 +392,7 @@ nma_status_t nma_r5_begin(nma_rt_ctx_t *rt,nma_r5_state_t *s,const int32_t *x,
        rt->mode<NMA_RT_M3||
        rt->policy!=NMA_POLICY_HW_ONLY||ln_variant!=4||!nma_r4_ln_enabled()||
        !rt->dev->caps.has_tensor_sfu||!rt->dev->caps.has_tensor_matrix||!r5_healthy(rt,s)){
+        s->fallback_count++;
         printf("[R5_POLICY] requested=%u effective=0 reason=shape_mode_policy\n",r5_requested);
         return NMA_OK;
     }
@@ -404,11 +407,12 @@ nma_status_t nma_r5_begin(nma_rt_ctx_t *rt,nma_r5_state_t *s,const int32_t *x,
         /* L can keep the residual only between producer and next LN, then
          * release it before any Matrix workspace. No added live GEMM bytes. */
         if(r5_requested>=4&&nma_spad_alloc_preflight(&rt->spad,sizes,3,16)==NMA_OK){
-            s->mode=4;s->transient=1;
+            s->mode=4;s->transient=1;s->fallback_count++;
             printf("[R5_POLICY] requested=%u effective=4 reason=transient_L free=%u generation=%u\n",
                    r5_requested,nma_spad_alloc_free_bytes(&rt->spad),s->generation);
             return NMA_OK;
         }
+        s->fallback_count++;
         printf("[R5_POLICY] requested=%u effective=0 reason=workspace free=%u need_upper=%u\n",
               r5_requested,nma_spad_alloc_free_bytes(&rt->spad),scratch+16384u);
         return NMA_OK;
@@ -434,6 +438,12 @@ fault:
 }
 nma_status_t nma_r5_end(nma_rt_ctx_t *rt,nma_r5_state_t *s,nma_status_t st)
 {
+    if(s->requested){
+        printf("[R5_SUMMARY] requested=%u effective=%u transient=%u wide_hits=%u direct_res_hits=%u resident_ln_hits=%u fallbacks=%u highwater=%u\n",
+               s->requested,s->mode,s->transient,s->wide_hits,s->direct_res_hits,
+               s->resident_ln_hits,s->fallback_count,rt->spad.highwater);
+        s->requested=0u;
+    }
     if(!s->mode)return st;
     if(st!=NMA_OK||!r5_healthy(rt,s)||rt->spad.cursor!=s->end){
         rt->spad.fault=1;rt->dev->recovery_required=1;s->valid=0;
@@ -452,10 +462,13 @@ nma_status_t nma_r5_ln(nma_rt_ctx_t *rt,nma_r5_state_t *s,const int32_t *x,
     if(!r5_healthy(rt,s))return NMA_ERR_STATE;
     printf("[R5_LN_INPUT] layer=%u src=%u generation=%u\n",rt->layer_index,s->x[s->active],s->generation);
     nma_status_t st=ln_rows_impl(rt,NULL,g,b,q?NULL:y,rows,len,eps,q,&s->x[s->active]);
-    if(st==NMA_OK&&s->transient){
-        nma_spad_alloc_release(&rt->spad,s->mark);
-        if(rt->spad.fault)return NMA_ERR_HW_ERROR;
-        s->valid=0;s->end=s->mark;
+    if(st==NMA_OK){
+        s->resident_ln_hits++;
+        if(s->transient){
+            nma_spad_alloc_release(&rt->spad,s->mark);
+            if(rt->spad.fault)return NMA_ERR_HW_ERROR;
+            s->valid=0;s->end=s->mark;
+        }
     }
     return st;
 }
@@ -529,6 +542,8 @@ nma_status_t nma_r5_projection(nma_rt_ctx_t *rt,nma_r5_state_t *s,const int8_t *
     st=nma_r5_residual_spad(rt,sx,sc,sy,shift);
     if(st==NMA_OK&&(s->mode!=6||readback))st=nma_rt_read_from_spad(rt,sy,x,4096);
     if(st==NMA_OK){
+        if(wide)s->wide_hits++;
+        if(direct)s->direct_res_hits++;
         if(s->mode==6)s->active^=1u;
         s->valid=(unsigned)resident;
         printf("[R5_RESIDUAL] layer=%u k=%u x=%u c=%u dst=%u shift=%u readback=%u generation=%u\n",
@@ -542,8 +557,36 @@ done:
 
 /* Research selector, default retains the original single-row APIs. */
 static _Thread_local unsigned r3_strategy;
+static _Thread_local int r3_reuse_requested;
 void nma_r3_select(unsigned strategy) { r3_strategy = strategy; }
 unsigned nma_r3_strategy(void) { return r3_strategy; }
+void nma_r3_reuse_select(int enable) { r3_reuse_requested = enable ? 1 : 0; }
+int nma_r3_reuse_enabled(void) { return r3_reuse_requested; }
+void nma_v22_rc_select(unsigned profile, int fuse)
+{
+    if (profile == 0u) {
+        nma_r2_select(0u);
+        nma_r3_select(0u);
+        nma_r3_reuse_select(0);
+        nma_r4_select(0u);
+        nma_r4_fuse_select(0);
+        nma_r5_select(0u);
+    } else if (profile == 1u) {
+        nma_r2_select(4u);
+        nma_r3_select(7u);
+        nma_r3_reuse_select(1);
+        nma_r4_select(6u);
+        nma_r4_fuse_select(fuse != 0);
+        nma_r5_select(6u);
+    } else if (profile == 2u) {
+        nma_r2_select(4u);
+        nma_r3_select(9u);
+        nma_r3_reuse_select(0);
+        nma_r4_select(6u);
+        nma_r4_fuse_select(fuse != 0);
+        nma_r5_select(6u);
+    }
+}
 
 static nma_status_t r3_submit(nma_rt_ctx_t *rt, nma_desc_t *d, unsigned count, int batch)
 {
@@ -578,7 +621,7 @@ nma_status_t nma_r3_list_begin(nma_rt_ctx_t *rt)
         r3_list.owner=NULL;r3_list.valid=0;
     }
     if(r3_list.owner)return NMA_ERR_STATE;
-    if(!getenv("NMA_R3_REUSE")||r3_strategy!=7||rt->mode!=NMA_RT_M3||
+    if(!nma_r3_reuse_enabled()||r3_strategy!=7||rt->mode!=NMA_RT_M3||
        rt->gemm_policy==NMA_GEMM_AUTO)return NMA_OK;
     uint32_t size=1024;
     nma_status_t st=nma_spad_alloc_preflight(&rt->spad,&size,1,64);

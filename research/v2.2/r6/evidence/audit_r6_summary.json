@@ -1,0 +1,127 @@
+{
+  "total_attempts": 188,
+  "unique_keys": 176,
+  "pass": 174,
+  "expected_fail": 2,
+  "profile_mismatch_initial_fail": 2,
+  "superseded_initial_fail": 10,
+  "final_fail": 0,
+  "initial_fails": [
+    {
+      "key": "nontrans_h1_gate1",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "profile_mismatch_initial_fail",
+      "reason": "asic_product sets ENABLE_CNM=0 (cap2=0x7ff H1-OFF / 0x17ff H1-ON); sw_val_gate1_csr.c:17 hardcodes feature_full cap2=0xfff",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/nontrans_h1_gate1/try01/stdout.log"
+    },
+    {
+      "key": "nontrans_no_h1_gate1",
+      "attempt": "try01",
+      "build": "hw_no_h1_clean",
+      "status": "profile_mismatch_initial_fail",
+      "reason": "asic_product sets ENABLE_CNM=0 (cap2=0x7ff H1-OFF / 0x17ff H1-ON); sw_val_gate1_csr.c:17 hardcodes feature_full cap2=0xfff",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/nontrans_no_h1_gate1/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c0",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c0/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c1",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c1/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c2",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c2/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c3",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c3/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c4",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c4/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c5",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c5/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c6",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c6/try01/stdout.log"
+    },
+    {
+      "key": "r6_boundary_c7",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_boundary_c7/try01/stdout.log"
+    },
+    {
+      "key": "r6_neg_stale_x_c0",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_neg_stale_x_c0/try01/stdout.log"
+    },
+    {
+      "key": "r6_neg_stale_x_c1",
+      "attempt": "try01",
+      "build": "hw_h1_clean",
+      "status": "superseded_initial_fail",
+      "reason": "CLUSTER_MEMORY_EMPTY in try01 (no compute op launched); fixed in sw_val_phase6_models.c via r6_exec_vdot_sanity, PASS in try02 with UVM_ERROR=0",
+      "log_path": "/home/ray/nmaforge-v2.0/runs/v22_r6_2iTB8GQ2/runs_r6/r6_neg_stale_x_c1/try01/stdout.log"
+    }
+  ],
+  "mac_checks_passed": 84,
+  "paired_groups": 16,
+  "h1_decomp_pairs": [
+    "gpt_T00_minus_T01",
+    "gpt_T10_minus_T11",
+    "vit_T00_minus_T01",
+    "vit_T10_minus_T11"
+  ],
+  "seed_digests": {
+    "TinyGPT2": {
+      "20261218": "0x6597a2a2",
+      "20261219": "0x76fb16ec",
+      "20261220": "0x8d0e8a96"
+    },
+    "TinyViT": {
+      "20261218": "0xa54d271d",
+      "20261219": "0xcf414e3b",
+      "20261220": "0x1b378949"
+    }
+  }
+}

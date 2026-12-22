@@ -1,0 +1,42 @@
+diff --git a/dv/system/sw_validation/scripts/run_sw_regress.py b/dv/system/sw_validation/scripts/run_sw_regress.py
+index 55c9305c..8ef2065b 100644
+--- a/dv/system/sw_validation/scripts/run_sw_regress.py
++++ b/dv/system/sw_validation/scripts/run_sw_regress.py
+@@ -31,7 +31,8 @@ GATES = [
+ ]
+ 
+ 
+-def compile_sim(out_dir: Path, cov: bool, profile: str = "feature_full", long_task: bool = False) -> Path:
++def compile_sim(out_dir: Path, cov: bool, profile: str = "feature_full", long_task: bool = False,
++                enable_sfu_gelu_rq: bool = False) -> Path:
+     out_dir.mkdir(parents=True, exist_ok=True)
+     simv = out_dir / "simv_sw_val"
+     csrc = out_dir / "csrc"
+@@ -90,6 +91,8 @@ def compile_sim(out_dir: Path, cov: bool, profile: str = "feature_full", long_ta
+     ]
+     if long_task:
+         cmd.append("+define+AI_REPRESENTATIVE_LONG_TASK")
++    if enable_sfu_gelu_rq:
++        cmd.append("+define+AI_ENABLE_SFU_GELU_RQ")
+     if cov:
+         cmd.extend([
+             "-cm", "line+cond+branch+fsm+tgl",
+@@ -159,6 +162,7 @@ def main() -> int:
+     profiles=json.loads((SW_ROOT.parent / "config" / "nma_build_config.json").read_text())["profiles"]
+     ap.add_argument("--profile", choices=sorted(profiles), default="feature_full")
+     ap.add_argument("--long-task", action="store_true", help="Use existing 200000-cycle representative-task assertion bound")
++    ap.add_argument("--enable-sfu-gelu-rq", action="store_true", help="Opt-in compile of experimental SFU GELU+Requant fusion (+define+AI_ENABLE_SFU_GELU_RQ); default OFF")
+     ap.add_argument("--phase8", action="store_true", help="100 directed and 900 seeded randomized Phase 8 cases")
+     ap.add_argument("--cases", nargs="+", help="Explicit test:case:seed triples")
+     ap.add_argument("--jobs", type=int, default=8)
+@@ -172,8 +176,8 @@ def main() -> int:
+         ap.error(f"Output path already exists: {out_dir}")
+ 
+     t0 = time.time()
+-    print(f"[SW_REGRESS] Compiling simv_sw_val (cov={args.cov}) -> {out_dir}")
+-    simv = compile_sim(out_dir, args.cov, args.profile, args.long_task)
++    print(f"[SW_REGRESS] Compiling simv_sw_val (cov={args.cov}, h1={args.enable_sfu_gelu_rq}) -> {out_dir}")
++    simv = compile_sim(out_dir, args.cov, args.profile, args.long_task, args.enable_sfu_gelu_rq)
+ 
+     jobs = []
+     for gate, count, base_seed in GATES:
