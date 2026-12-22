@@ -27,7 +27,7 @@ flows:
   lint: {tool: spyglass, canonical: tools/hw lint}
   cdc: {tool: spyglass, canonical: tools/hw cdc}
   rdc: {tool: spyglass, canonical: tools/hw rdc}
-  synth: {tool: dc, canonical: bash syn/run_ai_accel_28nm_dc.sh 4.0}
+  synth: {tool: dc, canonical: NMA_PERIOD_NS=4.0 asic/run.sh compile}
 
 dft:
   enabled: false

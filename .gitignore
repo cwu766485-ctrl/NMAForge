@@ -49,6 +49,9 @@ alib-*/
 cksum_dir/
 default.svf
 lc_output.txt
+asic/out
+asic/private
+# Pre-2026-12 location of the same run results and private bindings.
 syn/out/
 syn/private/
 tmp/

@@ -1,5 +1,10 @@
 # NMAForge 性能、带宽、流水与 PPA 基线报告
 
+> **2026-12-09：** 400 MHz（V1.7.2）与 250 MHz 的整模型对比（DeiT、GPT-2 batch 1/4，含 compiler
+> static reorder）见 [update log](../project_update_log.md) 2026-12-09 “Compiler static reorder; 250 vs
+> 400 MHz model performance”；400 MHz pre-layout 综合结果见
+> [综合报告](../verification/TSMC28_SYNTHESIS_REPORT.md)。下文是更早的算子级基线，数字对应各自测量时的 RTL。
+
 > **V1.7 说明（2026-12-04）：** 本文是 2026-10-21 的**历史基线**，测量数据保持原样，
 > 不代表 V1.7 产品 RTL。当前产品配置（512 KiB SPAD、16×16 INT8 阵列）见
 > [产品基线](../PRODUCT_BASELINE.md)。文中 “A3.1 4×4 GEMM tile” 是 16×16 阵列接入前的数据；

@@ -17,6 +17,15 @@ activation for `GELU_Q8_8` (0x35; LUT at `src1`, `code = sat8((x + 2^(s-1)) >>
 s)`, output `LUT[code+128]`, REQUANT output layouts). Configurations the
 streaming SFU cannot execute return `ERR_CONFIG`; see SPEC_ZH for details.
 
+SPAD request handshake after a fault (clarified 2026-12-07, all compute
+engines): once an engine detects a SPAD fault of its task (protection error at
+acceptance, read parity error or line write error), it may drop any request
+that has not been accepted yet by deasserting `valid`; it may not change such a
+request into a different one. Accepted reads still drain, and the failed task
+starts no new result writes after the fault. The Matrix banked parity rule in
+SPEC_ZH is a special case. Without a fault, ordinary back-pressure still
+requires stable requests.
+
 Round 37 compatible extension (ABI v7.4, `CAP2=0x1ff`): opcode `0x60`
 `DMA_COPY` runs the payload DMA as dispatcher engine 7 inside the parallel
 CMDQ (`{src1,src0}` external address, `dst` SPAD address, `length` words per
@@ -47,6 +56,9 @@ without the bit. The sum matches `RESIDUAL_I32` (shift 0), so "GEMM to PART +
 RESIDUAL" becomes one descriptor with bit-identical results. `dst` (and the
 `0x31` batch `dst_stride`) must be 16-byte aligned; `flags[7]` stays reserved
 on `0x52`/`0x53`. Software keeps `dst` disjoint from A, B and bias.
+The completion `result` word is `R` of the last output word written (the
+value before accumulation), not the stored `C`; software that needs the sum
+reads it from `dst`.
 
 Opcode `0x50` (`BF16_DOT_ACC_FP32`) remains unchanged. A10 adds opcode `0x51`
 (`FP16_DOT_ACC_FP32`); both use the existing command lifecycle, scratchpad

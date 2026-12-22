@@ -151,6 +151,9 @@ module ai_tensor_sfu_core #(
     localparam [5:0] ST_RP_REQ             = 6'd41;
     localparam [5:0] ST_RP_WAIT            = 6'd42;
     localparam [5:0] ST_RP_WRITE           = 6'd43;
+    // One cycle between the command snapshot and the first repack request,
+    // so the registered repack geometry below is valid when it is used.
+    localparam [5:0] ST_RP_SETUP           = 6'd44;
     localparam [15:0] LN_SMALL_FAST_MAX    = 16'd16;
 
     reg [5:0] state_r;
@@ -178,6 +181,10 @@ module ai_tensor_sfu_core #(
     reg [31:0] rp_words [0:3];
 
     reg div_start_r, sqrt_start_r;
+    // Legacy divide/sqrt in flight. The shared units ignore start while busy
+    // and have no abort, so a terminated command must wait for them before it
+    // completes; otherwise the next command consumes the stale result.
+    reg l_div_busy_r, l_sqrt_busy_r;
     reg l_busy, l_done, l_error;
     reg [3:0] l_error_code;
     reg [31:0] l_result, l_cycle_count, l_element_count;
@@ -259,10 +266,16 @@ module ai_tensor_sfu_core #(
     // control in the command snapshot just like other SFU auxiliary modes.
     wire [1:0] rp_mode = epsilon_r[1:0];
     wire [1:0] rp_head = epsilon_r[3:2];
-    wire [15:0] rp_head_dim = n_size_r / 16'd3;
+    // Repack geometry depends only on the command snapshot. It is registered
+    // so the n_size/3 division and the head offset product stay off the SPAD
+    // address path; ST_RP_SETUP gives it the cycle it needs after the snapshot.
+    reg  [15:0] rp_head_dim_r;
+    reg  [15:0] rp_head_col_base_r;
+    reg  [31:0] rp_v_panel_stride_r;
+    wire [15:0] rp_head_dim = rp_head_dim_r;
     wire [15:0] rp_source_row = (rp_mode == 2'd0) ? rp_row_r :
                                 (rp_row_r + {14'd0,rp_lane_r});
-    wire [15:0] rp_source_col = (rp_head * rp_head_dim) + rp_feature_r;
+    wire [15:0] rp_source_col = rp_head_col_base_r + rp_feature_r;
     wire [31:0] rp_tile_index =
         ({16'd0,rp_source_row[15:4]} * ({16'd0,n_size_r} >> 4)) +
         {28'd0,rp_source_col[15:4]};
@@ -281,8 +294,20 @@ module ai_tensor_sfu_core #(
     wire [31:0] rp_k_dst_addr = dst_r +
         (({16'd0,rp_row_r} >> 4) * rp_k_tile_stride) +
         ({16'd0,rp_k_feature} << 4) + {28'd0,rp_row_r[3:0]};
-    wire [31:0] rp_v_panel_stride =
-        (({16'd0,m_size_r} << 4) + 32'd4095) & 32'hffff_f000;
+    wire [31:0] rp_v_panel_stride = rp_v_panel_stride_r;
+    wire [15:0] rp_head_dim_next = n_size_r / 16'd3;
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            rp_head_dim_r <= 16'd0;
+            rp_head_col_base_r <= 16'd0;
+            rp_v_panel_stride_r <= 32'd0;
+        end else begin
+            rp_head_dim_r <= rp_head_dim_next;
+            rp_head_col_base_r <= rp_head * rp_head_dim_next;
+            rp_v_panel_stride_r <=
+                (({16'd0,m_size_r} << 4) + 32'd4095) & 32'hffff_f000;
+        end
+    end
     wire [15:0] rp_v_col = rp_feature_r + rp_write_lane_r;
     wire [15:0] rp_v_col_in_panel = rp_v_col[3:0];
     wire [15:0] rp_v_col_group = {rp_v_col_in_panel[3:2],2'b00};
@@ -429,9 +454,15 @@ module ai_tensor_sfu_core #(
     wire [31:0] requant_spad;
     wire [31:0] residual_output;
     wire [31:0] gamma_scaled_output;
-    wire [31:0] normalization_output;
     wire [31:0] gelu_output;
-    wire [31:0] silu_output;
+    // SiLU: x * (x + 768) / 1536 is used only for -768 < x < 768, where the
+    // product fits in 22 bits. Computing it from a 12-bit x keeps the
+    // constant divider at 24 bits instead of 64 (400 MHz); for every x the
+    // result equals clamp_i32(vector_product_r / 1536) of the math block.
+    wire signed [11:0] silu_x = x_r[11:0];
+    wire signed [23:0] silu_num = silu_x * (silu_x + 12'sd768);
+    wire signed [23:0] silu_div = silu_num / 24'sd1536;
+    wire [31:0] silu_output = {{8{silu_div[23]}}, silu_div};
     wire [31:0] gelu_piecewise_output =
         (x_r <= -32'sd512) ? 32'd0 :
         (x_r >= 32'sd512) ? x_r : gelu_output;
@@ -453,15 +484,53 @@ module ai_tensor_sfu_core #(
                     spad_signed : gamma_r),
         .residual_shift((op_r == OP_RESIDUAL_REQUANT_I8) ? 5'd0 :
                         scale_shift_r),
-        .gamma_x(x_r), .gamma(gamma_r), .norm_x(x_r),
-        .norm_inv_rms(inv_rms_r), .norm_beta(beta_r),
-        .norm_add_beta(is_layernorm), .gelu_product(vector_product_r),
-        .silu_product(vector_product_r), .softmax_exp_q15(softmax_exp_q15),
+        .gamma_x(x_r), .gamma(gamma_r), .norm_x(32'sd0),
+        .norm_inv_rms(32'd0), .norm_beta(32'sd0),
+        .norm_add_beta(1'b0), .gelu_product(vector_product_r),
+        .silu_product(64'sd0), .softmax_exp_q15(softmax_exp_q15),
         .requant_i8_value(requant_spad), .residual_value(residual_output),
         .gamma_scaled_value(gamma_scaled_output),
-        .normalization_value(normalization_output),
-        .gelu_q8_8_value(gelu_output), .silu_q8_8_value(silu_output)
+        .normalization_value(),  // pipelined below
+        .gelu_q8_8_value(gelu_output), .silu_q8_8_value()
     );
+
+    // GELU/SiLU (64-bit product, divide by a constant) and the normalization
+    // multiply are registered before output_word_r (400 MHz). ST_VEC_POST
+    // spends one settle cycle per GELU/SiLU word and two per normalization
+    // word: x * inv_rms is registered first, then shift, beta and saturation.
+    // The arithmetic is the same as ai_tensor_sfu_math normalization_value.
+    reg [31:0] gelu_post_r, silu_post_r, norm_post_r;
+    reg signed [63:0] norm_product_r;
+    reg [1:0] post_count_r;
+    wire post_needs_wait = !(is_normalization && !rms_normalize_phase_r);
+    wire [1:0] post_cycles = is_normalization ? 2'd2 : 2'd1;
+    wire post_done = (post_count_r == post_cycles);
+    wire signed [63:0] norm_product = x_r * $signed(inv_rms_r);
+    wire signed [63:0] norm_scaled = norm_product_r >>> 30;
+    wire signed [63:0] norm_biased = is_layernorm ? (norm_scaled + beta_r) : norm_scaled;
+    wire [31:0] norm_clamped =
+        (norm_biased > 64'sh0000_0000_7fff_ffff) ? 32'h7fff_ffff :
+        (norm_biased < -64'sd2147483648) ? 32'h8000_0000 : norm_biased[31:0];
+    always @(posedge clk or negedge resetn) begin
+        if (!resetn) begin
+            gelu_post_r <= 32'd0; silu_post_r <= 32'd0; norm_post_r <= 32'd0;
+            norm_product_r <= 64'sd0; post_count_r <= 2'd0;
+        end else begin
+            gelu_post_r <= gelu_piecewise_output;
+            silu_post_r <= silu_piecewise_output;
+            norm_product_r <= norm_product;
+            norm_post_r <= norm_clamped;
+            post_count_r <= ((state_r == ST_VEC_POST) && post_needs_wait && !post_done) ?
+                            post_count_r + 2'd1 : 2'd0;
+        end
+    end
+
+    // Legacy FSM: one read can be in flight. A failed command retires only
+    // after it returned (SPEC: accepted reads drain before a failed task
+    // completes). Only reads the legacy FSM issued are counted.
+    reg  l_rd_pending_r;
+    wire l_rd_accept  = !s_busy && spad_valid && !spad_write && spad_ready;
+    wire l_rd_drained = !l_rd_accept && (!l_rd_pending_r || spad_rsp_valid);
 
     always @(*) begin
         spad_valid=1'b0; spad_write=1'b0; spad_addr=0; spad_wdata=output_word_r;
@@ -515,9 +584,15 @@ module ai_tensor_sfu_core #(
             rp_words[0]<=0; rp_words[1]<=0; rp_words[2]<=0; rp_words[3]<=0;
             div_start_r<=0; sqrt_start_r<=0; div_dividend_r<=0; div_divisor_r<=0;
             l_busy<=0; l_done<=0; l_error<=0; l_error_code<=0; l_result<=0;
+            l_rd_pending_r<=1'b0;
+            l_div_busy_r<=1'b0; l_sqrt_busy_r<=1'b0;
             l_cycle_count<=0; l_element_count<=0;
         end else begin
             l_done<=0; div_start_r<=0; sqrt_start_r<=0;
+            if (div_start_r) l_div_busy_r<=1'b1; else if (div_done) l_div_busy_r<=1'b0;
+            if (sqrt_start_r) l_sqrt_busy_r<=1'b1; else if (sqrt_done) l_sqrt_busy_r<=1'b0;
+            if (l_rd_accept) l_rd_pending_r<=1'b1;
+            else if (spad_rsp_valid) l_rd_pending_r<=1'b0;
             if (state_r==ST_IDLE && start) l_cycle_count<=0;
             else if (l_busy) l_cycle_count<=l_cycle_count+1'b1;
 
@@ -569,7 +644,7 @@ module ai_tensor_sfu_core #(
                             OP_RESIDUAL_I32,OP_RESIDUAL_REQUANT_I8,
                             OP_GELU_Q8_8,OP_REQUANT_I8,OP_SILU_Q8_8:
                                 state_r<=ST_VEC_A_REQ;
-                            OP_TENSOR_REPACK: state_r<=ST_RP_REQ;
+                            OP_TENSOR_REPACK: state_r<=ST_RP_SETUP;
                             default: begin l_error_code<=ERR_OP; state_r<=ST_ERROR; end
                         endcase
                     end
@@ -825,7 +900,7 @@ module ai_tensor_sfu_core #(
                         (x_r*(x_r+32'sd768));
                     state_r<=ST_VEC_POST;
                 end
-                ST_VEC_POST: begin
+                ST_VEC_POST: if (!post_needs_wait || post_done) begin
                     if (is_normalization) begin
                         if (!rms_normalize_phase_r) begin
                             sum_sq_r<=sum_sq_r+vector_product_r;
@@ -837,13 +912,12 @@ module ai_tensor_sfu_core #(
                                         ST_LN_VAR_REQ : ST_RMS_SUM_REQ;
                             end
                         end else begin
-                            output_word_r <= normalization_output;
+                            output_word_r <= norm_post_r;
                             state_r<=ST_VEC_WRITE;
                         end
                     end else begin
                         output_word_r <= (op_r == OP_GELU_Q8_8) ?
-                                         gelu_piecewise_output :
-                                         silu_piecewise_output;
+                                         gelu_post_r : silu_post_r;
                         state_r<=ST_VEC_WRITE;
                     end
                 end
@@ -987,6 +1061,7 @@ module ai_tensor_sfu_core #(
                 // SPAD port as all other SFU operations. K/V repacking gathers
                 // a 4x4 INT8 block, then emits four words with token lanes
                 // packed in little-endian byte order.
+                ST_RP_SETUP: state_r <= ST_RP_REQ;
                 ST_RP_REQ: begin
                     if (rp_source_row >= length_r) begin
                         rp_words[rp_lane_r] <= 32'd0;
@@ -1046,7 +1121,7 @@ module ai_tensor_sfu_core #(
                 end
 
                 ST_DONE: begin l_busy<=0; l_done<=1; l_error<=0; state_r<=ST_IDLE; end
-                ST_ERROR: begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
+                ST_ERROR: if (l_rd_drained && !l_div_busy_r && !l_sqrt_busy_r) begin l_busy<=0; l_done<=1; l_error<=1; state_r<=ST_IDLE; end
                 default: state_r<=ST_IDLE;
             endcase
         end

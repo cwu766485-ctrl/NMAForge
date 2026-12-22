@@ -852,10 +852,19 @@ module tb_ai_cnn_kv_random_latency;
       if(!kve || kvec!==4'd3 || write_count!=writes_before ||
          kv.state_r!==4'd5)
         $fatal(1,"KV QK accepted-read abort wrote data or returned wrong cause");
+      // SPEC: an accepted read must drain before the engine retires. While
+      // the response is held the engine must stay busy and must not report
+      // done; once the response returns it must retire without writing.
       timeout_local=0;
       while(!kvdone && timeout_local<20) begin @(negedge clk);timeout_local=timeout_local+1;end
-      if(!kvdone || kvb) $fatal(1,"KV QK accepted-read abort did not retire");
-      kv_abort=0; kv_probe_rsp_hold=0; drain_spad_response();
+      if(kvdone || !kvb || !rsp_pending)
+        $fatal(1,"KV QK accepted-read abort retired before its read drained");
+      kv_abort=0; kv_probe_rsp_hold=0;
+      timeout_local=0;
+      while(!kvdone && timeout_local<20) begin @(negedge clk);timeout_local=timeout_local+1;end
+      if(!kvdone || kvb || write_count!=writes_before)
+        $fatal(1,"KV QK accepted-read abort did not retire after its read drained");
+      drain_spad_response();
 
       // Abort after the first packed destination word commits; the remaining
       // three words in this token's physical group must remain untouched.

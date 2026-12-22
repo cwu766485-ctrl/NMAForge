@@ -111,10 +111,11 @@ Scalar   = core_start && 上述五个 Engine Select 都为 0
 | launch_aux0 | 32 | SFU epsilon/causal token、KV token/head 等 |
 | launch_src0_stride / launch_src1_stride / launch_dst_stride | 32 各 | Batch、KV 等地址步长，单位 byte |
 | launch_instance_count | 32 | Matrix Batch 实例数；集成顶层从 Batch × Head 产生 |
-| watchdog_limit | 32 | 超时阈值，按 Engine 实际逻辑解释 |
+| watchdog_limit | 32 | 超时阈值，0 表示关闭；含义见 REQ-CL-029 |
 
 **[REQ-CL-004]** 各 Engine 只使用其 Opcode 定义的有效字段；无关字段变化不能改变正在执行的任务。\
 **[REQ-CL-005]** 任务接受后，必需的地址/尺寸/格式等参数在该 Engine 内部正确锁存；运行中上游参数变化不得污染在途任务。\
+**[REQ-CL-029]** `watchdog_limit=W`（W≠0）时，Engine 在 busy 且 `cycle_count >= W` 的周期判 watchdog：任务最多有 W 个 busy 周期，在 `cycle_count == W` 那个周期完成的任务仍正常完成。最后写回阶段不检查 watchdog，已进入该阶段的任务正常完成：FP（`0x50/0x51`）的 `ST_WRITE` 为 3 个周期（等最后一个寄存后的乘积进入累加器，再写回），SFU stream 路径的 `P_FINISH` 为 1 个周期，所以这两类任务的正常完成最多可到 W+3、W+1 个 busy 周期；其他 Engine 没有这段尾部。\
 **[OPEN-CL-002]** 每个 Opcode 的合法 dimension/stride/对齐/零长度、输入输出地址别名和地址溢出须分别对照 Descriptor Validator 与引擎实现建立完整参数表，不能预设所有 Engine 使用同一限制。
 
 ### 2.3 普通 Compute → SPAD 接口
@@ -309,9 +310,11 @@ R52 在固定测试 SHA 上仅使用已分配的 Activation 0/1/2，对 VDOT/GEM
 | Engine | 同拍运行时优先级（高 → 低） | 证据边界 |
 |---|---|---|
 | Scalar INT8、CNM、SFU | Abort > Watchdog > Protection > Parity | 单故障有码表测试；CNM/SFU 本轮增加 Abort 与已到期 Watchdog 同拍测试；完整 Fault × Phase 未闭环 |
-| Matrix | Abort > Watchdog > Protection > Parity > bank-response context/config | Matrix core 定向回归检查已到期 Watchdog 同拍 Abort 和 Abort 与 bank parity/protection；并发 Phase 矩阵仍部分 |
+| Matrix | Abort > Watchdog > Protection > Parity > bank-response context/config；跨周期先采到的错误保持为最终原因（进入 `ST_ERROR`/`ST_ERROR_DRAIN` 后，在途读的 protection/parity 响应只 drain，不改原因码） | Matrix core 定向回归检查已到期 Watchdog 同拍 Abort 和 Abort 与 bank parity/protection；cluster TP35 逐周期扫描 SPAD 故障 × abort/watchdog，同拍与跨周期均严格检查（2026-12-09） |
 | Conv、KV | Watchdog > Abort > 合并 SPAD error | 本轮逐个检查 Watchdog 已到期时与 Abort/SPAD error 同拍 |
 | Mixed FP | 当前尚无 pending error 时，Parity > Read Protection > Write Protection > Abort > Watchdog；跨周期先采到的错误保持为最终原因 | R176 在 BF16/FP16 检查同拍结果写 Protection+Abort 最终报告 Protection；R178 检查同拍 Parity 响应+Abort 最终报告 Parity；R179 检查 Abort 与已到期 Watchdog 同拍时报告 Abort。读 Protection+Abort 同拍接受请求因 abort 门控尚无合法可达性结论，其余同拍组合和故障阶段仍待测 |
+
+**跨周期原因（2026-12-09，cluster TP35 实测）：** Mixed FP、Matrix、Conv、KV 保持先采到的错误。Scalar INT8、CNM、SFU 目前在 SPAD 错误被引擎确认之前（Scalar：等被拒绝读的响应；CNM：lane 错误经 lane controller 汇总；SFU stream：统一终止锁存），后到的 Abort/Watchdog 会成为最终原因。这三个引擎的跨周期原因暂定为实现相关，软件不得依赖；结果数据与已提交前缀不受影响。
 
 #### 4.2.3 已提交输出前缀
 

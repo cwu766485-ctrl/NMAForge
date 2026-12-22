@@ -1,6 +1,6 @@
-# NMAForge V1.7 product baseline
+# NMAForge V1.7.2 product baseline
 
-Status date: 2026-12-04. This page is the single index for the **current**
+Status date: 2026-12-09. This page is the single index for the **current**
 product configuration and its verification and implementation status. Other
 documents link here instead of repeating these values. Reports dated before this
 baseline are historical: their numbers describe the RTL they were measured on.
@@ -12,14 +12,15 @@ be corrected.
 
 | Item | Value |
 |---|---|
-| Branch | `integration/nmaforge-v1.7` |
-| Source commit | `ac761b9a0caed09228edb990b95c253cb12d8066` (2026-12-04) |
-| Last commit that changed product RTL | The same commit: DMA write-drain fix, [A10-BUG-010](verification/A10_BUG_REGISTER.md) |
+| Branch | `nmaforge-v1.7.2-400mhz` (V1.7.1 on `main` plus the 400 MHz timing work, the compute cluster fixes and the stand-alone compute cluster UVM) |
+| Last commit that changed product RTL | `ab25e730` (2026-12-09): compute cluster fixes CCL-BUG-F1…F7, see the [bug register](verification/A10_BUG_REGISTER.md) |
+| 400 MHz netlist | r11, RTL `8d315f3c` (= `ab25e730` without the cluster fixes); r13 resynthesizes `ab25e730` |
+| V1.7 baseline commit | `ac761b9a0caed09228edb990b95c253cb12d8066` (2026-12-04); rows marked V1.7 or V1.7.1 were recorded there or on `main` and not rerun on V1.7.2 |
 | Version register | `VERSION = 0x1000000a` (A10) |
 | ABI | v7.4, `ABI_INFO = {16, 64, 4, 7}`: 16-byte completions, 64-byte descriptors, minor 4, major 7 |
 | Contract | [SPEC.md](spec/SPEC.md) · [SPEC_ZH.md](spec/SPEC_ZH.md) |
 
-Every result below belongs to this commit unless a row says otherwise.
+Every result below names the RTL it was measured on.
 Uncommitted working-tree changes are not part of the baseline. When product RTL
 changes, update the commit and rerun the evidence before carrying a status
 forward.
@@ -47,7 +48,7 @@ not instantiate. `rtl/research/` is in none of them.
 | [`ai_accel_top`](../rtl/top/ai_accel_top.v) | **Product top.** Single clock. All product claims refer to it. |
 | `ai_accel_dual_clock_command_path`, `ai_accel_dual_clock_shell` | Experimental. Separate control and compute clocks; not part of the product. |
 | `ai_accel_top` with `NMAFORGE_ENABLE_MEMORY_FABRIC` | Experimental alternative SPAD wiring; off by default. |
-| `power/upf/ai_accel_top_experimental.upf` | Experimental power intent; not used by the product build. |
+| `asic/power/upf/ai_accel_top_experimental.upf` | Experimental power intent; not used by the product build. |
 
 ## 3. Product parameters
 
@@ -129,11 +130,24 @@ current parity and protection contract and cannot be reused unchanged.
 | Release | The integrator must release `aresetn` synchronously to `aclk`, or meet recovery/removal timing. The top has no internal reset synchronizer |
 | Traffic | No functional transaction until state has been re-initialized after release |
 | Static-analysis constraints | [`a8_constraints.sgdc`](../dv/spyglass/a8_constraints.sgdc): one clock, one reset |
-| Timing target | 250 MHz (4.0 ns). V1.7.1 meets setup pre-layout at five corners in the ASIC configuration (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`); SDC in [`syn/asic/sdc/`](../syn/asic/sdc/). Not post-layout or sign-off; see section 9 |
+| Timing target | 400 MHz (2.5 ns) on V1.7.2; 250 MHz (4.0 ns) on V1.7.1 (`main`). Both meet setup pre-layout at five corners in the ASIC configuration (`ENABLE_CNM=0`, `ENABLE_MATRIX_B_CACHE=0`); SDC in [`asic/syn/sdc/`](../asic/syn/sdc/). Not post-layout or sign-off; see section 9 |
 
 ## 7. DV status
 
-Tool: VCS V-2023.12-SP1_Full64, 2026-12-04. All results are pre-layout RTL
+V1.7.2 (2026-12-09, VCS V-2023.12-SP1, Makefile-default SPAD size), on the RTL
+of `ab25e730`: `ai_smoke`, `ai_run AI_RANDOM_CASES=20 AI_SEED=12345`,
+`ai_cnm_signoff`; SFU (`random-latency`, `stream-equiv`, `act-modes`), CNN/KV
+and Matrix (`datapath-random`, `core-random`) block regressions; the
+stand-alone compute cluster UVM (row below). On `d6360d59` (same control RTL,
+before the compute fixes): control UVM, descriptor-validator regression and the
+parallel-compute UVM. Not rerun on V1.7.2: top-level UVM
+(`uvm_p2_dut_cov_regress`, `uvm_xprop`), DMA UVM, FP suite.
+
+| Suite | SPAD | Result |
+|---|---|---|
+| Stand-alone compute cluster UVM, `make -C dv/subsystem/compute_cluster/sim regress` (V1.7.2) | BFM | 112/112 runs pass (98 default build, 14 build-option runs); functional covergroups 4/4 at 100%; DUT line/cond/toggle/FSM/branch 90.47/86.29/84.68/87.62/89.69%. [Test plan](../dv/subsystem/compute_cluster/docs/TESTPLAN_ZH.md) |
+
+Tool: VCS V-2023.12-SP1_Full64, 2026-12-04 (V1.7). All results are pre-layout RTL
 simulation. The top-level UVM, 512 KiB smoke, 512 KiB seeded and DMA rows were
 run on a clean export of the source commit.
 
@@ -149,12 +163,12 @@ run on a clean export of the source commit.
 | `ai_cnm_signoff` and SPAD-arbiter test | Block level | Pass. `signoff` is the Makefile target name, not a sign-off claim |
 | Command-processor, Matrix, SFU and CNN/KV block suites | n/a | Pass, recorded in the [update log](project_update_log.md) |
 | FP block suite (`run`, `dot-core-*`, `dot-uvm-regress`) | n/a | Pass on V1.7.1, 2026-12-06; UVM 220/220 bit-exact on each of two seeds |
-| Real compute-cluster UVM, `uvm_compute_cluster_regress` | 512 KiB | **Fails its coverage gate** on V1.7 and V1.7.1: applicable compute coverage 80 %, `matrix_banked_fault_cancel` and `cplq_full` never hit. All functional checks before the gate pass. Open |
+| Real compute-cluster UVM (top-level), `uvm_compute_cluster_regress` | 512 KiB | **Fails its coverage gate** on V1.7 and V1.7.1 (not rerun on V1.7.2): applicable compute coverage 80 %, `matrix_banked_fault_cancel` and `cplq_full` never hit. All functional checks before the gate pass. Open |
 
 V1.7.1 rerun (2026-12-06, VCS V-2023.12-SP1, Makefile-default SPAD size):
 top-level UVM `uvm_p2_dut_cov_regress` and `uvm_xprop`, `ai_smoke`, the seeded
 regression, `ai_precheck`, `ai_cnm_signoff`, `ai_no_cnm_check`, control UVM
-(9/9), DMA UVM (19/19), the FP suite and `syn/asic/tb/run_spad_checks.sh` all
+(9/9), DMA UVM (19/19), the FP suite and `asic/syn/tb/run_spad_checks.sh` all
 pass. The compute-cluster row above is the only failing gate, and it fails on
 the V1.7 baseline as well.
 
@@ -229,26 +243,27 @@ Details: [static-analysis report](verification/STATIC_ANALYSIS_REPORT.md) ·
 
 ## 9. ASIC implementation status
 
-| Step | V1.7.1 status |
-|---|---|
-| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT; closes at 4.0 ns at the ssg 0.81 V −40 °C corner |
-| PrimeTime STA | PT V-2023.12-SP2, five corners; setup WNS ≥ 0 everywhere, slow-corner margin ≈ 0. Hold and reset-removal checks are open with an ideal clock |
-| LEC, DFT, gate-level simulation | Not run |
-| SAIF-based power | Not run |
-| Place and route, sign-off DRC/LVS | Not run |
+| Step | V1.7.2 (400 MHz) | V1.7.1 (250 MHz, `main`) |
+|---|---|---|
+| Logic synthesis | DC V-2023.12-SP1, full top, ASIC configuration, TSMC28 HPC+ 7T SVT+LVT, 32-beat DMA burst; DC at 2.2 ns (over-constrained). Accepted netlist r13 (RTL `ab25e730`, tree 2074ccb6); it predates the Matrix fixes CCL-BUG-F8/F9/F10 | DC at 3.6 ns, SVT |
+| PrimeTime STA | PT V-2023.12-SP2 at 2.5 ns, five corners: setup WNS +0.0002 (ssg −40 °C) to +0.638 ns, so 400 MHz meets setup without derate. With a flat ×1.1 delay derate: ssg −40 °C −0.236 ns, ssg 125 °C −0.094 ns, i.e. about 365 MHz (estimated from slack). Area 1,766,580 µm², vectorless power 110.9 mW | PT at 4.0 ns: setup WNS +0.280 to +1.179 ns |
+| Hold, reset removal | Negative with an ideal clock at every corner (expected before CTS) | Same |
+| LEC, DFT, gate-level simulation | Not run | Not run |
+| SAIF-based power | Not run | Not run |
+| Place and route, sign-off DRC/LVS | Not run | Not run |
 
-Setup WNS per corner, area and commands are in the
-[update log](project_update_log.md) entry "Timing changes toward 250 MHz,
-step 1". The flow is [`syn/asic/`](../syn/asic/); libraries, SRAM macros and the
+Per-run tables (r9–r13, including the rejected r12) are in the
+[synthesis report](verification/TSMC28_SYNTHESIS_REPORT.md); commands are in the
+[update log](project_update_log.md). The flow is [`asic/`](../asic/README.md); libraries, SRAM macros and the
 private environment file stay outside the repository. The ASIC build replaces
 the behavioural scratchpad and SFU operand caches with SRAM wrappers;
-`syn/asic/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
+`asic/syn/tb/run_spad_checks.sh` compares the wrapper with the reference RTL.
 
 Still needed before sign-off: floorplan, clock-tree synthesis and hold fixing,
 a reset tree for `aresetn` removal, post-route STA with parasitics, LEC, DFT and
 SAIF-based power.
 
-Historical data, **not** V1.7 PPA: the earlier
+Historical data, **not** V1.7.x PPA: the earlier
 [TSMC 28 nm study](verification/TSMC28_SYNTHESIS_REPORT.md) (TT only, source
 commit unknown) and the block-level runs in the
 [performance and PPA report](architecture/PERFORMANCE_PPA_REPORT_ZH.md).

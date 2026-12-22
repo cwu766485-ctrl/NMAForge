@@ -5,7 +5,7 @@ were not re-evaluated for V1.7. The product default SPAD is 512 KiB (see the
 [product baseline](../PRODUCT_BASELINE.md)); "default 128 KiB" below refers to
 the November candidate branch.
 
-**Frontend closeout candidate:** See [integration RTM](../verification/frontend_closeout/RTM.csv). Default-128KiB seven-engine replay fails at legacy fixture address 0x7d000. Historical evidence is not promoted to this SHA. Global closure remains HOLD.
+**Frontend closeout candidate:** See [integration RTM](../archive/verification_history/frontend_closeout_2026-11-12/RTM.csv). Default-128KiB seven-engine replay fails at legacy fixture address 0x7d000. Historical evidence is not promoted to this SHA. Global closure remains HOLD.
 
 ## V1.2 integrated research-branch testpoint delta — 2026-11-24
 

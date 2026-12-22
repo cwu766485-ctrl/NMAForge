@@ -8145,22 +8145,28 @@ module tb_ai_accel_smoke;
         end
         clear_done_irq();
 
-        // Multi-burst DMA load with random-ish write back-pressure.
+        // Multi-burst DMA load with random-ish write back-pressure.  The
+        // transfer is 1.25 maximum bursts (80 words at the default 16 beats),
+        // so the first AR carries a full burst and a second AR follows.
         axi_mem_u.ready_gap_cfg = 1;
         begin : multi_burst_load
             integer i;
-            for (i = 0; i < 80; i = i + 1)
+            integer burst_beats;
+            integer mb_words;
+            burst_beats = dut.DMA_MAX_BURST_BEATS;
+            mb_words = 5 * burst_beats;
+            for (i = 0; i < mb_words; i = i + 1)
                 axi_mem_u.mem[11'h200 + i] = 32'ha500_0000 + i;
             fork
                 begin : check_dma64
                     @(posedge aclk);
                     while (!(m_axi_arvalid && m_axi_arready)) @(posedge aclk);
-                    if (m_axi_arlen !== 8'd15) begin
-                        $display("%0t ERROR: expected 16-beat DMA burst, ARLEN=%0d",
-                                 $time, m_axi_arlen);
+                    if (m_axi_arlen !== burst_beats - 1) begin
+                        $display("%0t ERROR: expected %0d-beat DMA burst, ARLEN=%0d",
+                                 $time, burst_beats, m_axi_arlen);
                         errors = errors + 1;
                     end else begin
-                        $display("%0t PASS: DMA issued 16-beat burst", $time);
+                        $display("%0t PASS: DMA issued %0d-beat burst", $time, burst_beats);
                     end
                 end
                 begin : check_dma_read_outstanding
@@ -8181,15 +8187,16 @@ module tb_ai_accel_smoke;
                     end
                 end
                 begin
-                    dma_load(32'h0000_0800, 32'h2400, 16'd80);
+                    dma_load(32'h0000_0800, 32'h2400, mb_words[15:0]);
                 end
             join
-            for (i = 0; i < 80; i = i + 1)
+            for (i = 0; i < mb_words; i = i + 1)
                 expect_read(SPAD_BASE + 32'h2400 + (i * 4), 32'ha500_0000 + i, "dma multi load");
         end
 
-        // Unified read-DMA depth-four saturation.  Four 16-beat bursts must be
-        // accepted before the first response burst completes.  This checks
+        // Unified read-DMA depth-four saturation.  Four maximum-length bursts
+        // (256 words at the default 16 beats) must be accepted before the
+        // first response burst completes.  This checks
         // the actual register-programmed window rather than merely proving
         // that a second AR can coexist with the first response.
         axi_mem_u.ready_gap_cfg = 0;
@@ -8197,14 +8204,18 @@ module tb_ai_accel_smoke;
             integer i;
             integer accepted_ar;
             integer first_rlast_seen;
+            integer d4_beats;
+            integer d4_words;
             accepted_ar = 0;
             first_rlast_seen = 0;
-            for (i = 0; i < 256; i = i + 1)
+            d4_beats = dut.DMA_MAX_BURST_BEATS;
+            d4_words = 16 * d4_beats;
+            for (i = 0; i < d4_words; i = i + 1)
                 axi_mem_u.mem[11'h500 + i] = 32'hd400_0000 + i;
             axi_write(REG_DMA_CFG, 32'h0000_0400);
             axi_write(REG_DMA_EXT_ADDR, 32'h0000_1400);
             axi_write(REG_DMA_SPAD_ADDR, 32'h0000_3600);
-            axi_write(REG_DMA_LENGTH, 16'd256);
+            axi_write(REG_DMA_LENGTH, d4_words);
             fork
                 begin : observe_depth4_window
                     while (!first_rlast_seen) begin
@@ -8231,11 +8242,14 @@ module tb_ai_accel_smoke;
             join
             expect_read(SPAD_BASE + 32'h3600, 32'hd400_0000,
                         "A4 depth4 dma first word");
-            expect_read(SPAD_BASE + 32'h36fc, 32'hd400_003f,
+            expect_read(SPAD_BASE + 32'h3600 + 16 * d4_beats - 4,
+                        32'hd400_0000 + 4 * d4_beats - 1,
                         "A4 depth4 dma burst0 last word");
-            expect_read(SPAD_BASE + 32'h3700, 32'hd400_0040,
+            expect_read(SPAD_BASE + 32'h3600 + 16 * d4_beats,
+                        32'hd400_0000 + 4 * d4_beats,
                         "A4 depth4 dma burst1 first word");
-            expect_read(SPAD_BASE + 32'h39fc, 32'hd400_00ff,
+            expect_read(SPAD_BASE + 32'h3600 + 64 * d4_beats - 4,
+                        32'hd400_0000 + d4_words - 1,
                         "A4 depth4 dma final word");
         end
 

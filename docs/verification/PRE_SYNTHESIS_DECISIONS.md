@@ -17,7 +17,7 @@ Status 2026-11-28. This page records:
 - what each synthesis run must report so the decision can be made.
 
 The DC flow, libraries and SRAM macros are in the private overlay
-(`syn/README.md`). This page names the knobs and criteria, not foundry data.
+(`asic/README.md`). This page names the knobs and criteria, not foundry data.
 
 ## 1. Baseline
 

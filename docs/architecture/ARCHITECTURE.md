@@ -24,7 +24,8 @@ bit-line 或 sense amplifier，不是模拟 CIM/PIM。
 | `rtl/research/` | 研究 RTL，不在产品 filelist 中。 |
 
 `ai_accel_top` 的 128/256 KiB SPAD、`ENABLE_CNM=0` 和 32/64-beat burst 是合法的参数化备选，
-不是默认产品配置；`ARRAY_SIZE=4/8` 只用于 block 级 Matrix 实验，产品层次未向上暴露该参数。
+不是默认产品配置；ASIC 综合配置（`asic/run.sh` 默认参数）使用 `ENABLE_CNM=0`、
+`ENABLE_MATRIX_B_CACHE=0` 和 32-beat burst；`ARRAY_SIZE=4/8` 只用于 block 级 Matrix 实验，产品层次未向上暴露该参数。
 
 ## 2. 模块所有权与命令流
 
@@ -186,11 +187,12 @@ attention 矩阵乘和 FFN；N=1 VDOT/GEMV 仍优先走 A2。
 
 产品默认使用四个逻辑 bank、每 bank 128 KiB、总容量 512 KiB 的 scratchpad（可参数化为 128/256 KiB），提供 host/debug port、一个
 arbiter-owned scheduler port，以及 scalar/banked/128-bit line 操作。VCS 使用 `+define+VCS`
-行为 RAM；Vivado 使用 XPM；历史 28 nm DC 使用私有 overlay 中的 32 个 4K×32 单端口 SRAM macro，
-该 adapter 早于当前 parity/protection 契约，不能直接用于 V1.7（见
-[综合审计](../verification/OLD_VS_NEW_SYNTHESIS_AUDIT.md)）。
+行为 RAM；Vivado 使用 XPM；ASIC 综合（`asic/`）通过 `ai_sram_1rw` wrapper 映射到单端口 SRAM macro
+（全 top 共 38 个，含 SFU operand cache），`asic/syn/tb/run_spad_checks.sh` 对比 wrapper 与参考 RTL；
+结果见 [TSMC28 综合报告](../verification/TSMC28_SYNTHESIS_REPORT.md)。更早的 32-macro 私有 adapter 已退役（见
+[历史审计](../archive/verification_history/OLD_VS_NEW_SYNTHESIS_AUDIT_2026-11-07.md)）。
 
-`ai_axi128_dma` 是唯一活动 DMA 实现：支持 64-bit 地址、1D/2D/gather/tile、最大 16-beat burst、
+`ai_axi128_dma` 是唯一活动 DMA 实现：支持 64-bit 地址、1D/2D/gather/tile、最大 `DMA_MAX_BURST_BEATS`（默认 16，ASIC 配置 32）beat burst、
 4 KiB boundary split、最多四个 tagged read outstanding、ID-aware response 和 abort drain。
 应表述为“带 ID 响应关联的 tagged multi-outstanding DMA”；系统级任意乱序和长期压力仍需 UVM/实板证据。
 
@@ -261,7 +263,7 @@ pre-layout 结果见 [TSMC28_SYNTHESIS_REPORT.md](../verification/TSMC28_SYNTHES
 | completion | `ai_completion_writer` | 是 | 向 CPLQ 连续写 4 个 32-bit word，写完后才能推进 `CPLQ_TAIL`。 |
 | 计数器 | `ai_perf_monitor` | 是 | 统计 DMA 字节数、AR/AW 数、stall、outstanding 高水位、矩阵 MAC 周期等。 |
 | tile 调度 | `ai_tile_pipeline` | 是，作为命令处理器子模块 | 管理 ping-pong tile 的 load / compute / store 重叠流程。 |
-| DMA | `ai_axi128_dma` | 是 | 128-bit AXI4 主机 DMA；支持 1D、2D、gather、最大 16-beat burst、4 KiB 切分、最多 4 笔 tagged read outstanding。 |
+| DMA | `ai_axi128_dma` | 是 | 128-bit AXI4 主机 DMA；支持 1D、2D、gather、最大 16-beat burst（ASIC 配置 32）、4 KiB 切分、最多 4 笔 tagged read outstanding。 |
 | 仲裁 | `ai_spad_arbiter` | 是 | scratchpad 的唯一调度入口；descriptor/completion 高优先级，计算/DMA 数据面轮询。 |
 | SRAM | `ai_scratchpad` | 是 | 默认 512 KiB（4 × 128 KiB）、可选 128/256 KiB 的 4 bank SRAM；支持 32-bit 单字、128-bit line、四 lane banked/CNM 读取。 |
 | 保护 | `ai_spad_protection` | 是，实例化多次 | 检查 host、compute、line、banked、completion 的地址是否越界或权限冲突。 |

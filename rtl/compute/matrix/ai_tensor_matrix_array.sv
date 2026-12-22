@@ -9,6 +9,10 @@
 // by the surrounding matrix controller.
 module ai_tensor_matrix_array #(
     parameter integer ARRAY_SIZE = 8,
+    // 1 registers the products and accumulates them one cycle after
+    // mac_enable (400 MHz). The controller must then let one cycle pass after
+    // its last mac_enable before it reads or clears the accumulators.
+    parameter integer PRODUCT_PIPELINE = 0,
     parameter integer RESULT_INDEX_WIDTH =
         (ARRAY_SIZE*ARRAY_SIZE <= 1) ? 1 : $clog2(ARRAY_SIZE*ARRAY_SIZE)
 )(
@@ -51,7 +55,13 @@ module ai_tensor_matrix_array #(
     localparam integer ACC_WIDTH = 40;
     reg signed [ACC_WIDTH-1:0] accumulator [0:RESULT_COUNT-1];
     wire signed [15:0] product [0:RESULT_COUNT-1];
+    // Accumulate operands: the live products, or with PRODUCT_PIPELINE the
+    // products registered on the previous mac_enable.
+    reg  signed [15:0] product_r [0:RESULT_COUNT-1];
+    reg                product_valid_r;
+    wire               accumulate_now = (PRODUCT_PIPELINE != 0) ? product_valid_r : mac_enable;
     integer index;
+    integer pindex;
 
     genvar row;
     genvar col;
@@ -100,13 +110,38 @@ module ai_tensor_matrix_array #(
             if (clear_accumulators) begin
                 for (index = 0; index < RESULT_COUNT; index = index + 1)
                     accumulator[index] <= {ACC_WIDTH{1'b0}};
-            end else if (mac_enable) begin
+            end else if (accumulate_now) begin
                 for (index = 0; index < RESULT_COUNT; index = index + 1)
                     accumulator[index] <= accumulator[index] +
-                        {{(ACC_WIDTH-16){product[index][15]}}, product[index]};
+                        ((PRODUCT_PIPELINE != 0) ?
+                         {{(ACC_WIDTH-16){product_r[index][15]}}, product_r[index]} :
+                         {{(ACC_WIDTH-16){product[index][15]}}, product[index]});
             end
         end
     end
+
+    generate
+        if (PRODUCT_PIPELINE != 0) begin : g_product_pipeline
+            always @(posedge clk or negedge resetn) begin
+                if (!resetn) begin
+                    product_valid_r <= 1'b0;
+                    for (pindex = 0; pindex < RESULT_COUNT; pindex = pindex + 1)
+                        product_r[pindex] <= 16'sd0;
+                end else begin
+                    product_valid_r <= mac_enable && !clear_accumulators;
+                    if (mac_enable)
+                        for (pindex = 0; pindex < RESULT_COUNT; pindex = pindex + 1)
+                            product_r[pindex] <= product[pindex];
+                end
+            end
+        end else begin : g_no_product_pipeline
+            always @(*) begin
+                product_valid_r = 1'b0;
+                for (pindex = 0; pindex < RESULT_COUNT; pindex = pindex + 1)
+                    product_r[pindex] = 16'sd0;
+            end
+        end
+    endgenerate
 
     reg signed [63:0] biased_value;
     reg signed [63:0] shifted_value;
