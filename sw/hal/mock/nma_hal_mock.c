@@ -218,9 +218,20 @@ static void mock_exec_desc(nma_mock_ctx_t *c, const uint32_t d[16])
     if (op == NMA_OP_TENSOR_GEMM) {
         /* Unpack 4x4 tile-major A [m, 4*k] and B [4*k, n] */
         uint32_t k_elems = (uint32_t)k_or_len * 4u;
-        int8_t a_lin[4096], b_lin[4096];
+        int8_t a_lin[16384], b_lin[16384];
         int32_t bias_buf[256], c_old[4096], c_out[4096];
         uint32_t r, col, k;
+        if (!m || !n || !k_elems ||
+            (uint64_t)m * k_elems > sizeof(a_lin) || (uint64_t)n * k_elems > sizeof(b_lin) ||
+            n > sizeof(bias_buf) / sizeof(*bias_buf) ||
+            (uint32_t)m * n > sizeof(c_out) / sizeof(*c_out) ||
+            (uint64_t)src0 + ((m + 3u) & ~3u) * (uint64_t)k_elems > c->spad_bytes ||
+            (uint64_t)src1 + ((n + 3u) & ~3u) * (uint64_t)k_elems > c->spad_bytes ||
+            (uint64_t)dst + (uint64_t)m * n * 4u > c->spad_bytes ||
+            ((flags & NMA_DESC_F_BIAS) && (uint64_t)bias_base + n * 4u > c->spad_bytes)) {
+            mock_emit_cpl(c, task_id, NMA_CPL_STATUS_ERROR, NMA_HW_ERR_DESC, 0u, 0u);
+            return;
+        }
         for (r = 0u; r < m; ++r) {
             for (k = 0u; k < k_or_len; ++k) {
                 uint32_t widx = ((r / 4u) * k_or_len + k) * 4u + (r % 4u);
@@ -274,12 +285,22 @@ static void mock_exec_desc(nma_mock_ctx_t *c, const uint32_t d[16])
         op == NMA_OP_RMSNORM_Q15 || op == NMA_OP_LAYERNORM_Q15 ||
         op == NMA_OP_RESIDUAL_I32 || op == NMA_OP_GELU_Q8_8 ||
         op == NMA_OP_SILU_Q8_8 || op == NMA_OP_REQUANT_I8) {
-        int32_t s0[1024], s1[1024], sb[1024], sd[1024];
+        int32_t s0[4096], s1[4096], sb[4096], sd[4096];
         uint32_t i, len = k_or_len;
-        if (len > 1024u) len = 1024u;
+        uint32_t result_bytes = op == NMA_OP_REQUANT_I8 && (flags & NMA_DESC_F_PACK_I8)
+                                ? ((len + 3u) & ~3u) : len * 4u;
+        if (!len || len > sizeof(s0) / sizeof(*s0) ||
+            (uint64_t)src0 + len * 4u > c->spad_bytes ||
+            (uint64_t)src1 + len * 4u > c->spad_bytes ||
+            (uint64_t)bias_base + len * 4u > c->spad_bytes ||
+            (uint64_t)dst + result_bytes > c->spad_bytes) {
+            mock_emit_cpl(c, task_id, NMA_CPL_STATUS_ERROR, NMA_HW_ERR_DESC, 0u, 0u);
+            return;
+        }
         for (i = 0u; i < len; ++i) {
             s0[i] = (int32_t)rd_le32(&c->spad[src0 + i * 4u]);
-            if (src1 != 0u) s1[i] = (int32_t)rd_le32(&c->spad[src1 + i * 4u]);
+            if (op == NMA_OP_RESIDUAL_I32 || op == NMA_OP_RMSNORM_Q15 || op == NMA_OP_LAYERNORM_Q15)
+                s1[i] = (int32_t)rd_le32(&c->spad[src1 + i * 4u]);
             if (bias_base != 0u) sb[i] = (int32_t)rd_le32(&c->spad[bias_base + i * 4u]);
         }
         if (op == NMA_OP_SOFTMAX_Q15) {
@@ -297,15 +318,26 @@ static void mock_exec_desc(nma_mock_ctx_t *c, const uint32_t d[16])
         } else if (op == NMA_OP_SILU_Q8_8) {
             nma_golden_silu_q8_8(s0, sd, len);
         } else {
-            int8_t req[1024];
+            int8_t req[sizeof(s0) / sizeof(*s0)] = {0};
             nma_golden_requant_i8(s0, req, len, shift, (flags & NMA_DESC_F_SFU_LUT_OR_RND) != 0u);
             if (flags & NMA_DESC_F_PACK_I8) {
-                for (i = 0u; i < len / 4u; ++i) {
+                const int tile_a = (flags & NMA_DESC_F_PACK_I8_TILE_A) != 0u;
+                if (tile_a && (!m || !n || ((m | n) & 3u) || (uint32_t)m * n != len)) {
+                    mock_emit_cpl(c, task_id, NMA_CPL_STATUS_ERROR, NMA_HW_ERR_DESC, 0u, 0u);
+                    return;
+                }
+                for (i = 0u; i < (len + 3u) / 4u; ++i) {
+                    uint32_t index = i;
+                    if (tile_a) {
+                        uint32_t row = (i * 4u) / n;
+                        uint32_t word = i % (n / 4u);
+                        index = (row / 4u) * n + word * 4u + (row % 4u);
+                    }
                     uint32_t pw = ((uint32_t)(uint8_t)req[i * 4u + 0u]) |
                                   ((uint32_t)(uint8_t)req[i * 4u + 1u] << 8) |
                                   ((uint32_t)(uint8_t)req[i * 4u + 2u] << 16) |
                                   ((uint32_t)(uint8_t)req[i * 4u + 3u] << 24);
-                    wr_le32(&c->spad[dst + i * 4u], pw);
+                    wr_le32(&c->spad[dst + index * 4u], pw);
                 }
                 mock_emit_cpl(c, task_id, NMA_CPL_STATUS_DONE, 0u, (uint32_t)req[len - 1u], len);
                 return;

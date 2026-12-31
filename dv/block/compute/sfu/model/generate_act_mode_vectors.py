@@ -87,6 +87,9 @@ def main() -> None:
         else:
             add(op, rng.randint(1, 300), rng.randint(0, 31), rng.randint(0, 1), 0, 0, 0,
                 inplace=rng.random() < 0.2)
+    # Full-size Phase 13 FFN and attention Output-to-Matrix-A bridges.
+    for m, n, shift in ((16, 256, 2), (16, 16, 9), (16, 64, 1)):
+        add(0x36, m * n, shift, 1, 1, m, n)
     with Path(a.output).open("w") as f:
         f.write(f"{len(cases)}\n")
         for op, length, shift, pack, tile_a, m, n, inplace, x, lut, out in cases:

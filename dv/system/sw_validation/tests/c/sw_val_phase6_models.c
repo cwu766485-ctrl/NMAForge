@@ -1,7 +1,11 @@
 #include "sw_val_common.h"
 #include "nma_runtime.h"
 #include "nma_models.h"
+#include "nma_operators.h"
 #include "nma_benchmark.h"
+#ifdef NMA_PHASE13
+#include "nma_resident.h"
+#endif
 
 int sw_val_run_phase6_models(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
 {
@@ -170,6 +174,13 @@ int sw_val_run_phase10(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
     guard_addr = rt.spad.limit - 4u;
     rt.spad.limit = guard_addr;
     SW_CHECK_OK(nma_spad_write32(dev, guard_addr, guard));
+#ifdef NMA_PHASE13
+    SW_CHECK(mode == NMA_RT_M3 && guarded);
+    nma_model_whole_gemm = 1;
+    nma_rows_mode = NMA_PHASE13_MODE;
+    nma_ln_groups = nma_sm_groups = nma_ffn_groups = 0;
+    nma_attn_groups = nma_pack_hits = nma_model_direct_calls = 0;
+#endif
     nma_bench_perf_reset(dev);
     reads = dpi->mmio_reads;
     writes = dpi->mmio_writes;
@@ -184,7 +195,13 @@ int sw_val_run_phase10(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         SW_CHECK(nma_gpt2_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < 16; ++i) tokens[i] = sw_prng(&rng) % cfg.vocab_size;
         nma_model_tiny_gpt2_cpu_ref_layers(&w, tokens, ref, &ref_layers[0][0]);
+#ifdef NMA_PHASE13
+        if (nma_rows_mode == 5) SW_CHECK_OK(nma_prepare_weights(&w, NULL));
+#endif
         SW_CHECK_OK(nma_model_tiny_gpt2_forward_layers(&rt, &w, tokens, hw, &report, &hw_layers[0][0]));
+#ifdef NMA_PHASE13
+        nma_release_weights();
+#endif
         nma_gpt2_weights_free(&w);
         output_count = 4096;
     } else if (case_id == 1u) {
@@ -194,7 +211,13 @@ int sw_val_run_phase10(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
         SW_CHECK(nma_vit_weights_init(&w, &cfg, seed) == 0);
         for (i = 0; i < sizeof(img); ++i) img[i] = (int8_t)sw_rand_range(&rng, -16, 15);
         nma_model_tiny_vit_cpu_ref_layers(&w, img, ref, &ref_layers[0][0]);
+#ifdef NMA_PHASE13
+        if (nma_rows_mode == 5) SW_CHECK_OK(nma_prepare_weights(NULL, &w));
+#endif
         SW_CHECK_OK(nma_model_tiny_vit_forward_layers(&rt, &w, img, hw, &report, &hw_layers[0][0]));
+#ifdef NMA_PHASE13
+        nma_release_weights();
+#endif
         nma_vit_weights_free(&w);
         output_count = 16;
     } else return 1;
@@ -217,6 +240,18 @@ int sw_val_run_phase10(nma_dev_t *dev, uint32_t seed, uint32_t case_id)
     SW_CHECK_OK(nma_spad_read32(dev, guard_addr, &val));
     SW_CHECK(val == guard);
     SW_CHECK(rt.spad.cursor == rt.spad.base && rt.spad.count == 0 && !rt.spad.fault);
+#ifdef NMA_PHASE13
+    SW_CHECK(report.cpu_macs == 0 && report.hw_macs == (case_id ? 3343360u : 3538944u));
+    SW_CHECK(!dev->recovery_required && rt.spad.guard_checks &&
+             rt.spad.guard_checks == 2u * rt.spad.total_allocations);
+    SW_CHECK(nma_model_direct_calls == 57 && nma_ln_groups == 9);
+    SW_CHECK(nma_sm_groups == (nma_rows_mode >= 2 ? 16u : 0u));
+    SW_CHECK(nma_ffn_groups == (nma_rows_mode >= 3 ? 4u : 0u));
+    SW_CHECK(nma_attn_groups == (nma_rows_mode >= 4 ? 16u : 0u));
+    SW_CHECK(nma_pack_hits == (nma_rows_mode == 5 ? 24u : 0u));
+    printf("[PHASE13_ROWS_PASS] experiment=%d ln_groups=%u sm_groups=%u direct_calls=%u\n",
+           nma_rows_mode, nma_ln_groups, nma_sm_groups, nma_model_direct_calls);
+#endif
     if (mode == NMA_RT_M4) SW_CHECK(matrix_overlap > 0);
     SW_CHECK(rt.stats.cpu_fallback_ops == 0u && perf.matrix_mac_cycles > 0u);
     printf("[PHASE10_BASELINE] mode=%u guarded=%d threshold=%u model=%s seed=%u mmio_reads=%llu mmio_writes=%llu poll_delay_cycles=%llu cpu_wait_cycles=%llu total_cycles=%llu dma_read_bytes=%u dma_write_bytes=%u matrix_busy=%u matrix_mac_cycles=%u sw_useful_macs=%llu sw_issued_macs=%llu sw_cpu_macs=%llu spad_highwater=%u outputs=%u\n",

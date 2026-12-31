@@ -1,5 +1,14 @@
 # Project update log
 
+## V1.11 Phase 13 inference experiments — 2026-12-31
+
+Added opt-in M3 batching, resident subgraphs and weight preparation for
+both default models. [Verification and reproduction](benchmark/phase13/)
+cover Host Mock transactions, XSim SFU tests, A53 cross-compilation and
+offline capture validation. VCS was license-blocked. The independent
+100 MHz build had no routed verdict at handoff. The new firmware still
+requires a board measurement.
+
 ## V1.11 RC1b board evidence — 2026-12-31
 
 Published the [2026-12-30 ZU15EG board observations](benchmark/rc1b_20261230/)

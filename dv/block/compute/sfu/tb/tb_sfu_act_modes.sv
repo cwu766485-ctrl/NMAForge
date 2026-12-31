@@ -72,7 +72,7 @@ module tb_sfu_act_modes;
             for (i = 0; i < 9; i = i + 1) rc = $fscanf(fd, "%h", h[i]);
             op = h[0]; len = h[1]; shift = h[2]; pack = h[3]; tile_a = h[4];
             m_size = h[5]; n_size = h[6]; inplace = h[7]; outw = h[8]; flag7 = 1;
-            src0 = 32'h1000; src1 = 32'h4000; dst = inplace ? src0 : 32'h8000;
+            src0 = 32'h1000; src1 = 32'h6000; dst = inplace ? src0 : 32'h8000;
             for (i = 0; i < 16384; i = i + 1) dut[1].mem.memory[i] = 32'h7ead_0000 ^ i;
             for (i = 0; i < len; i = i + 1) begin
                 rc = $fscanf(fd, "%h\n", v); dut[1].mem.memory[(src0 >> 2) + i] = v;

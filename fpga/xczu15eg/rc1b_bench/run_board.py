@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 
+sys.dont_write_bytecode=True
 stage=Path(__file__).resolve().parent
 root=Path(os.environ['RC_PACKAGE']).resolve(strict=True)
 sys.path.insert(0,str(root/'deploy'))
@@ -26,7 +27,7 @@ status=json.loads((build/'build_status.json').read_text())
 if (status['xsa_sha256']!=digest(root/'hw/cimforge_board.xsa') or
     status['stages']!={'nma_v111_full_demo':'PASS'} or
     'sw/baremetal/phase12/nma_rc_app.c' not in status['source_sha256'] or
-    (stage.name!='gemm' and len(status['source_sha256'])!=3) or
+    (stage.name!='gemm' and len(status['source_sha256'])!=3 and status.get('experiment')!='phase13') or
     any(digest(stage/'source'/name)!=value for name,value in status['source_sha256'].items())):
     raise ValueError('Build provenance mismatch')
 elf=build/'nma_v111_full_demo.elf'
@@ -50,12 +51,28 @@ with elf.open('rb') as f:
         raise ValueError('No program load segments')
 vitis=Path(os.environ['NMA_VITIS'])
 nm,=vitis.glob('gnu/aarch64/**/aarch64-none-elf-nm.exe')
+if status.get('experiment') == 'phase13':
+    if (status['fixture_sha256'] != digest(root/'models/model_fixture.h')
+        or status['config_sha256'] != digest(root/'models/nma_fpga_build_config.h')
+        or not {'sw/operators/nma_rows.c','sw/operators/nma_resident.c',
+                'sw/models/nma_model_tiny_gpt2.c','sw/models/nma_model_tiny_vit.c'}
+                <= status['source_sha256'].keys()):
+        raise ValueError('Phase 13 fixture, config or source mismatch')
+if sys.argv[1:] == ['--preflight']:
+    print('ELF and platform preflight PASS. No board access.')
+    sys.exit(0)
+if sys.argv[1:]:
+    raise SystemExit('Only --preflight or no arguments supported')
 out=stage/'evidence'/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
 out.mkdir(parents=True)
 nonce=secrets.token_hex(4)
 info={'domain':'Actual FPGA Measurement','nonce':nonce,'elf_sha256':digest(elf),
       'xsa_sha256':status['xsa_sha256'],'timer_hz':manifest['timer_hz'],
       'pl_hz':manifest['actual_pl_hz'],'reference_profile':manifest['profile']}
+if status.get('experiment') == 'phase13':
+    info['experiment']='phase13'
+    info['build_status_sha256']=digest(build/'build_status.json')
+    (out/'build_status.json').write_bytes((build/'build_status.json').read_bytes())
 (out/'run.json').write_text(json.dumps(info,indent=2)+'\n')
 env=dict(os.environ,RC_PACKAGE=str(root),RC_STAGE='8',RC_ELF=str(elf),RC_NONCE=nonce,RC_RUNTIME='3',
          RC_REPEATS='1',RC_NM=str(nm),RC_SERVER=os.environ['RC_SERVER'],RC_TIMEOUT='180',

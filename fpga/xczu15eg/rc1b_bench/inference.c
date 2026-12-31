@@ -5,6 +5,9 @@
 #include "nma_driver.h"
 #include "nma_regs.h"
 #include "nma_runtime.h"
+#ifdef NMA_PHASE13
+#include "nma_resident.h"
+#endif
 #include "nma_models.h"
 #include "nma_benchmark.h"
 #include "nma_operators.h"
@@ -57,8 +60,14 @@ static int probe(void)
 
 extern int nma_model_whole_gemm,nma_model_neon;
 extern unsigned nma_model_direct_calls;
+#ifdef NMA_PHASE13
+enum { MODES=9, WARMUPS=5, REPEATS=30 };
+static const char *const modes[]={"A53_REF","A53_NEON","M3","M3_DIRECT",
+                                  "LN","LN_SM","FFN","ATTENTION","PREPACK"};
+#else
 enum { MODES=4, WARMUPS=5, REPEATS=30 };
 static const char *const modes[]={"A53_REF","A53_NEON","M3","M3_DIRECT"};
+#endif
 static const char *const models[]={"TinyGPT2","TinyViT"};
 static int32_t output[4096],layers[4096];
 static nma_gpt2_weights_t gpt;
@@ -77,7 +86,11 @@ static int inference(unsigned model,unsigned mode,int check_layers,sample_t *sam
     nma_hw_perf_t perf;
 
     nma_model_neon=(mode==1);
-    nma_model_whole_gemm=(mode==3);
+    nma_model_whole_gemm=(mode>=3);
+#ifdef NMA_PHASE13
+    nma_rows_mode=mode>3 ? (int)mode-3 : 0;
+    nma_ln_groups=nma_sm_groups=nma_ffn_groups=nma_attn_groups=nma_pack_hits=0;
+#endif
     nma_model_direct_calls=0;
     if (mode>=2) {
         OK(nma_rt_init(&rt,&dev,NMA_POLICY_HW_ONLY));
@@ -110,7 +123,21 @@ static int inference(unsigned model,unsigned mode,int check_layers,sample_t *sam
               !rt.stats.cpu_fallback_ops && perf.matrix_mac_cycles && perf.matrix_cycles &&
               perf.dma_read_bytes && perf.dma_write_bytes);
     } else CHECK(!perf.matrix_cycles && !perf.matrix_mac_cycles && !perf.dma_read_bytes && !perf.dma_write_bytes);
-    CHECK((mode==3)==(nma_model_direct_calls>0) && end>start);
+    CHECK((mode>=3)==(nma_model_direct_calls>0) && end>start);
+#ifdef NMA_PHASE13
+    CHECK(nma_model_direct_calls==(mode>=3 ? 57u : 0u));
+    CHECK(nma_ln_groups==(mode>=4 ? 9u : 0u) && nma_sm_groups==(mode>=5 ? 16u : 0u));
+    CHECK(nma_ffn_groups==(mode>=6 ? 4u : 0u) && nma_attn_groups==(mode>=7 ? 16u : 0u));
+    CHECK(nma_pack_hits==(mode==8 ? 24u : 0u));
+    if (mode>=2) {
+        uint32_t state;
+        OK(nma_reg_read(&dev,NMA_REG_QUEUE_STATUS,&state));
+        CHECK(!dev.recovery_required && rt.spad.cursor==rt.spad.base &&
+              (state & (NMA_QUEUE_STATUS_CMD_EMPTY|NMA_QUEUE_STATUS_CPL_EMPTY|NMA_QUEUE_STATUS_BUSY))
+              ==(NMA_QUEUE_STATUS_CMD_EMPTY|NMA_QUEUE_STATUS_CPL_EMPTY));
+        if (check_layers) CHECK(rt.spad.guard_checks && rt.spad.guard_checks==2u*rt.spad.total_allocations);
+    }
+#endif
     *sample=(sample_t){end-start,perf.matrix_cycles,perf.matrix_mac_cycles,
                        perf.dma_read_bytes,perf.dma_write_bytes,nma_model_direct_calls};
     return 0;
@@ -127,6 +154,13 @@ static int run_models(void)
            (unsigned)nma_rc_nonce,RC_SEED,(unsigned long long)nma_hal_xilinx_timer_hz(),
            (unsigned long long)NMA_FPGA_PL_FREQ_HZ,WARMUPS,REPEATS);
     for (unsigned model=0;model<2;++model) {
+#ifdef NMA_PHASE13
+        const uint64_t before=hal.get_time(hal.ctx);
+        OK(nma_prepare_weights(model ? NULL : &gpt,model ? &vit : NULL));
+        const uint64_t prep=hal.get_time(hal.ctx)-before;
+        CHECK(prep>0);
+        printf("PREPACK_TICKS %08x %s %llu\n",(unsigned)nma_rc_nonce,models[model],(unsigned long long)prep);
+#endif
         for (unsigned mode=0;mode<MODES;++mode) {
             sample_t s;
             CHECK(!inference(model,mode,1,&s));
@@ -147,6 +181,9 @@ static int run_models(void)
                            (unsigned long long)s->ticks,s->matrix,s->active,s->reads,s->writes,s->direct);
                 }
         }
+#ifdef NMA_PHASE13
+        nma_release_weights();
+#endif
     }
     nma_gpt2_weights_free(&gpt);
     nma_vit_weights_free(&vit);

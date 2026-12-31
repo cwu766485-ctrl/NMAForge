@@ -55,3 +55,35 @@ python summarize_profile.py $profileCapture (Join-Path $inferenceCapture inferen
 Repeat the GEMM board command separately for an independent second capture.
 The profile linker wraps staging, submission and completion APIs. Only
 unprofiled measurements should be used for headline speedups.
+
+## Phase 13 opt-in trial
+
+The [Phase 13 report](../../../docs/benchmark/phase13/) separates software
+transaction counts from board measurements. Start with the verified package,
+Vitis environment and matching GEMM BSP workspace described above. Choose a
+new trial path outside both. From this directory in native Windows PowerShell:
+
+```powershell
+python build_phase13.py D:\nma13_trial --base D:\nma_trial\gemm\build
+python D:\nma13_trial\run_board.py --preflight
+```
+
+Preflight has no board access. Verify the UART and single board first, then
+set RC_SERVER and NMA_BOARD_UART as above. The next command resets the PS
+and programs only volatile JTAG state. Preserve the emitted evidence directory
+including build_status.json, run.json and both logs.
+
+```powershell
+python D:\nma13_trial\run_board.py
+python summarize_inference.py $newCapture
+```
+
+This 75 MHz firmware accepts only the original RC1b XSA and clocks. It
+rotates A53_REF, A53_NEON, M3, M3_DIRECT and five cumulative M3 experiments
+across five warmups and 30 steady repetitions per model. Check 18 layer
+validation records and 540 samples. All forwards check final outputs.
+Timing covers the forward function with tensor staging and waits. Model
+initialization, prepacking, output checking and UART logging are outside
+the steady timer. Report the one-time prepack cost separately. Ratios
+divide the reference median by each mode median, including values below 1.
+Use the A53 timer for elapsed time and the PL clock for matrix counters.
