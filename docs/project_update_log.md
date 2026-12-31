@@ -1,5 +1,16 @@
 # Project update log
 
+## V1.11 RC1b board evidence — 2026-12-31
+
+Published the [2026-12-30 ZU15EG board observations](benchmark/rc1b_20261230/)
+and isolated A53 GEMM, inference and profiling sources. The direct GEMM
+path reduced model time, but both full forwards remained slower than A53
+NEON. Replayed the retained captures offline and checked source hashes.
+Ported the XSDB TAP, full-width PC and PS Hello nonce fixes to the V1.11
+deployment scripts. Offline checks used `python3 -B test_deploy.py` and
+`tclsh test_jtag.tcl CASE` in `fpga/xczu15eg/deployment` (success, wrong_device,
+duplicate, bad_pc, timeout, app_fail). No new board or timing run.
+
 
 ## V1.11 Phase 8 and Phase 9 — 2026-12-18
 

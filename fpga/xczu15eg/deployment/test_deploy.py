@@ -50,6 +50,14 @@ class Rehearsal(unittest.TestCase):
         with self.assertRaisesRegex(deploy.DeploymentError,'Golden'): deploy.validate_uart(self.good.replace('RC_MODEL TinyViT M3 PASS','RC_CHECK_FAIL line=9'),7,'aabbccdd','M3')
     def test_benchmark_parse(self):
         with self.assertRaisesRegex(deploy.DeploymentError,'benchmark'): deploy.validate_uart(self.good.replace('RC_BENCH TinyViT M3 100 20 10 4 4','RC_BENCH TinyViT M3 broken'),7,'aabbccdd','M3',True)
+    def test_hello_hex_case_is_stage_specific(self):
+        log = 'RC_BEGIN stage=1 nonce=AABBCCDD\nRC_END stage=1 nonce=AABBCCDD result=0'
+        deploy.validate_uart(log, 1, 'aabbccdd', 'M0')
+        with self.assertRaises(deploy.DeploymentError):
+            deploy.validate_uart(log, 1, 'aabbccde', 'M0')
+        with self.assertRaises(deploy.DeploymentError):
+            deploy.validate_uart(log.replace('stage=1', 'stage=2'), 2, 'aabbccdd', 'M0')
+
     def test_success(self):
         deploy.validate_uart(self.good,7,'aabbccdd','M3',True)
         deploy.validate_jtag(0,'RC_JTAG_PASS nonce=aabbccdd','aabbccdd')

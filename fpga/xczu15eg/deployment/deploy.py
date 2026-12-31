@@ -101,6 +101,10 @@ def validate_uart(text, stage, nonce, runtime, benchmark=False):
     begin=f'RC_BEGIN stage={stage} nonce={nonce}'
     end=f'RC_END stage={stage} nonce={nonce} result=0'
     lines=[x.strip() for x in text.splitlines()]
+    # The standalone xil_printf used by PS Hello emits uppercase hexadecimal.
+    if stage == 1:
+        lines=[re.sub(r'^(RC_(?:BEGIN|END) stage=1 nonce=)([0-9A-Fa-f]{8})(?= |$)',
+                      lambda match: match[1]+match[2].lower(), line) for line in lines]
     if lines.count(begin)!=1 or lines.count(end)!=1 or lines.index(end)<=lines.index(begin):
         raise DeploymentError('UART timeout, stale log, or nonzero return')
     section=lines[lines.index(begin):lines.index(end)+1]

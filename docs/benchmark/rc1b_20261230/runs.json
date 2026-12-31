@@ -1,0 +1,38 @@
+{
+  "gemm1": {
+    "domain": "Actual FPGA Measurement",
+    "nonce": "3aa4e3e4",
+    "elf_sha256": "1f838dbf75611773560a040320168e11c3afa20806feb9d0173a952391041501",
+    "xsa_sha256": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de",
+    "timer_hz": 33333000,
+    "pl_hz": 74999252,
+    "reference_profile": "zu15eg_bringup_128k"
+  },
+  "gemm2": {
+    "domain": "Actual FPGA Measurement",
+    "nonce": "cf46d04e",
+    "elf_sha256": "1f838dbf75611773560a040320168e11c3afa20806feb9d0173a952391041501",
+    "xsa_sha256": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de",
+    "timer_hz": 33333000,
+    "pl_hz": 74999252,
+    "reference_profile": "zu15eg_bringup_128k"
+  },
+  "inference": {
+    "domain": "Actual FPGA Measurement",
+    "nonce": "c018e4c2",
+    "elf_sha256": "f17be061e4cdfeb12e769304db9efb21449cd4f7c109b7d1c4f41cee18570dd3",
+    "xsa_sha256": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de",
+    "timer_hz": 33333000,
+    "pl_hz": 74999252,
+    "reference_profile": "zu15eg_bringup_128k"
+  },
+  "profile": {
+    "domain": "Actual FPGA Measurement",
+    "nonce": "cc0abf14",
+    "elf_sha256": "f52cbd70ae7e72b51c2aa4baed00f8865080fbb7ca708e0f51dd94fb2b711359",
+    "xsa_sha256": "0b23e4fd6bd2aaf1091832d15a4d2c1dbef913641303e4fa46d223546707e3de",
+    "timer_hz": 33333000,
+    "pl_hz": 74999252,
+    "reference_profile": "zu15eg_bringup_128k"
+  }
+}

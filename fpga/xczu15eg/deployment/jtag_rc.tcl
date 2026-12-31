@@ -8,14 +8,25 @@ proc symaddr {name {elf ""}} {
 }
 proc expect_pc {addr label} {
     set text [rrd pc]
-    if {![regexp -nocase {pc\s*[:=]\s*(?:0x)?([0-9a-f]+)} $text -> value] || [scan $value %x] != $addr} {error "$label did not halt at expected breakpoint: $text"}
+    if {![regexp -nocase {pc\s*[:=]\s*(?:0x)?([0-9a-f]+)} $text -> value]} {
+        error "$label did not report a program counter: $text"
+    }
+    set expected [string trimleft [string range [string tolower $addr] 2 end] 0]
+    set actual [string trimleft [string tolower $value] 0]
+    if {$actual ne $expected} {
+        error "$label PC mismatch: actual=0x$actual expected=0x$expected"
+    }
+    puts "RC_PC_PASS $label 0x$actual"
 }
 proc deploy_stage {} {
     global root
     connect -url $::env(RC_SERVER)
-    set devices "[targets]\n[jtag targets]"
-    puts $devices
-    if {![string match -nocase *$::env(RC_PART)* $devices]} {error "Expected JTAG device absent"}
+    set chain [jtag targets]
+    puts "[targets]\n$chain"
+    if {$::env(RC_PART) ne "xczu15eg" ||
+        [regexp -all -nocase -line {^\s*\d+\s+xczu15(?:eg)?\s+\(idcode 14750093 irlen 12 fpga\)\s*$} $chain] != 1} {
+        error "Expected one XCZU15-family TAP with IDCODE 14750093"
+    }
     targets -set -nocase -filter {name =~ "APU*"}
     rst -system
     after 3000
